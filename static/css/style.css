@@ -192,3 +192,15 @@ html {
     z-index: 1201; /* above toasts (1100) */
     max-width: min(92vw, 480px);
 }
+
+/* Playlist name in the player bar / focus view links to the playlist page. */
+.player-playlist-link {
+    color: inherit;
+    text-decoration: none;
+}
+
+.player-playlist-link:hover,
+.player-playlist-link:focus-visible {
+    color: inherit;
+    text-decoration: underline;
+}

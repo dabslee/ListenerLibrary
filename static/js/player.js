@@ -363,6 +363,7 @@ document.addEventListener('DOMContentLoaded', function() {
     function updatePlaylistUI() {
         if (currentPlaylist && currentPlaylist.id) {
             playerPlaylistName.textContent = currentPlaylist.name;
+            playerPlaylistName.href = `/playlists/${currentPlaylist.id}/`;
             playerPlaylistInfo.style.display = 'block';
             prevTrackBtn.style.display = 'inline-block';
             nextTrackBtn.style.display = 'inline-block';
