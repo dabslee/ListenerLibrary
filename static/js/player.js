@@ -225,9 +225,90 @@ document.addEventListener('DOMContentLoaded', function() {
     }
 
 
+    // --- DURATION DISPLAY ---
+    // Prefer the element's own duration (it drives the seek bar) and fall back
+    // to the server-side value until metadata arrives or when the browser
+    // can't tell (e.g. Infinity for some streams).
+    function updateDurationDisplay() {
+        if (!durationEl) return;
+        let duration = audioPlayer.duration;
+        if (!isFinite(duration) || duration <= 0) {
+            duration = currentTrack ? currentTrack.duration : 0;
+        }
+        durationEl.textContent = formatTime(duration || 0);
+    }
+
+    // --- STREAM RECOVERY ---
+    // If the audio stream dies mid-track (network blip, laptop sleep, a stuck
+    // request), the <audio> element just stops and never retries on its own.
+    // Reload the source and resume from the last good position instead of
+    // making the listener reload the page.
+    const STALL_TIMEOUT_MS = 15000;
+    const MAX_RECOVERY_ATTEMPTS = 5;
+    const SLOW_RETRY_MS = 60000;
+    let playIntent = false;      // the listener wants audio playing
+    let lastGoodTime = 0;        // last position actually reached
+    let lastProgressAt = 0;      // when currentTime last advanced
+    let recoveryAttempts = 0;
+    let stallToastShown = false;
+    let recovering = false;      // a reload is in progress; ignore position 0
+    let recoveryStartedAt = 0;
+    let loadToken = 0;           // invalidates stale recovery callbacks
+
+    function recoverStream(forcePlay = false) {
+        if (!currentTrack || !currentTrack.stream_url) return;
+        // After a burst of quick failures, back off to one retry a minute.
+        if (!forcePlay && recoveryAttempts >= MAX_RECOVERY_ATTEMPTS) {
+            if (!stallToastShown) {
+                stallToastShown = true;
+                showToast("Lost the audio stream. Retrying — or press play to retry now.", "var(--bs-danger)");
+            }
+            if (Date.now() - recoveryStartedAt < SLOW_RETRY_MS) return;
+        }
+        if (forcePlay) { recoveryAttempts = 0; stallToastShown = false; }
+        recoveryAttempts++;
+
+        const token = ++loadToken;
+        const resumeAt = lastGoodTime;
+        const shouldPlay = forcePlay || playIntent;
+        recovering = true;
+        recoveryStartedAt = Date.now();
+        console.warn(`Recovering audio stream at ${formatTime(resumeAt)} (attempt ${recoveryAttempts})`);
+
+        audioPlayer.src = currentTrack.stream_url;
+        audioPlayer.addEventListener('loadedmetadata', () => {
+            if (token !== loadToken) return;
+            audioPlayer.currentTime = resumeAt;
+            recovering = false;
+            lastProgressAt = Date.now();
+            if (shouldPlay) {
+                audioPlayer.play().catch(e => console.error("Resume after recovery failed:", e));
+            }
+        }, { once: true });
+        audioPlayer.load();
+    }
+
+    function checkForStall() {
+        if (!playIntent || !currentTrack || audioPlayer.ended) return;
+        if (navigator.onLine === false) return; // nothing to reconnect to yet
+        const since = recovering ? recoveryStartedAt : lastProgressAt;
+        if (Date.now() - since > STALL_TIMEOUT_MS) {
+            recoverStream();
+        }
+    }
+    setInterval(checkForStall, 5000);
+    window.addEventListener('online', () => {
+        if (playIntent && (audioPlayer.error || Date.now() - lastProgressAt > 3000)) {
+            recoverStream();
+        }
+    });
+
     // --- PLAYBACK STATE MANAGEMENT ---
     async function savePlaybackState() {
         if (!currentTrack || isNaN(audioPlayer.currentTime)) return;
+        // While a source is (re)loading, currentTime reads 0 — saving it would
+        // wipe the listener's real progress.
+        if (recovering || audioPlayer.readyState === 0) return;
 
         const position = audioPlayer.currentTime;
         if (currentTrack.type === 'podcast') {
@@ -464,6 +545,18 @@ document.addEventListener('DOMContentLoaded', function() {
             startPosition = 0;
         }
 
+        // Reset recovery state for the new track and show its known length
+        // right away (the element's own duration replaces it on metadata).
+        loadToken++;
+        recovering = false;
+        recoveryAttempts = 0;
+        stallToastShown = false;
+        lastGoodTime = startPosition;
+        lastProgressAt = Date.now();
+        if (currentTimeEl) currentTimeEl.textContent = formatTime(startPosition);
+        if (seekBar) seekBar.value = (track.duration > 0) ? (startPosition / track.duration) * 100 : 0;
+        updateDurationDisplay();
+
         // --- More Robust Playback Logic ---
         // 1. Stop any current playback and reset the player's state
         audioPlayer.pause();
@@ -589,7 +682,12 @@ document.addEventListener('DOMContentLoaded', function() {
     // --- EVENT LISTENERS ---
     if (playPauseBtn) {
         playPauseBtn.addEventListener('click', () => {
-            if (audioPlayer && audioPlayer.src && audioPlayer.readyState > 0) {
+            if (!audioPlayer || !audioPlayer.src) return;
+            if (audioPlayer.error) {
+                // The stream died; pressing play should bring it back without
+                // a page reload.
+                recoverStream(true);
+            } else if (audioPlayer.readyState > 0) {
                 audioPlayer.paused ? audioPlayer.play() : audioPlayer.pause();
             }
         });
@@ -597,6 +695,8 @@ document.addEventListener('DOMContentLoaded', function() {
 
     if (audioPlayer) {
         audioPlayer.addEventListener('play', () => {
+            playIntent = true;
+            lastProgressAt = Date.now();
             if (playPauseBtn) playPauseBtn.innerHTML = '<i class="fas fa-pause"></i>';
             if (saveInterval) clearInterval(saveInterval);
             saveInterval = setInterval(savePlaybackState, 1000);
@@ -606,6 +706,9 @@ document.addEventListener('DOMContentLoaded', function() {
         });
 
         audioPlayer.addEventListener('pause', () => {
+            // Reloading the source can pause the element; that isn't the
+            // listener changing their mind.
+            if (!recovering) playIntent = false;
             if (playPauseBtn) playPauseBtn.innerHTML = '<i class="fas fa-play"></i>';
             clearInterval(saveInterval);
             savePlaybackState();
@@ -625,8 +728,14 @@ document.addEventListener('DOMContentLoaded', function() {
 
         audioPlayer.addEventListener('timeupdate', () => {
             if (!audioPlayer.duration || !currentTrack) return;
+            if (recovering) return; // currentTime is a meaningless 0 mid-reload
             const currentTime = audioPlayer.currentTime;
             const duration = audioPlayer.duration;
+            if (!audioPlayer.paused && !audioPlayer.seeking && currentTime !== lastGoodTime) {
+                if (currentTime > lastGoodTime) { recoveryAttempts = 0; stallToastShown = false; }
+                lastProgressAt = Date.now();
+            }
+            lastGoodTime = currentTime;
             if (seekBar) seekBar.value = (currentTime / duration) * 100;
             if (currentTimeEl) currentTimeEl.textContent = formatTime(currentTime);
             if (currentTrack.type === 'podcast') {
@@ -634,7 +743,24 @@ document.addEventListener('DOMContentLoaded', function() {
             }
         });
 
-        audioPlayer.addEventListener('error', (e) => console.error('Audio Player Error:', audioPlayer.error, 'Event:', e));
+        // A seek into unbuffered audio may stall before any timeupdate fires,
+        // so record the target here or recovery would resume at the old spot.
+        audioPlayer.addEventListener('seeking', () => {
+            if (!recovering) lastGoodTime = audioPlayer.currentTime;
+        });
+
+        audioPlayer.addEventListener('loadedmetadata', updateDurationDisplay);
+        audioPlayer.addEventListener('durationchange', updateDurationDisplay);
+
+        audioPlayer.addEventListener('error', (e) => {
+            console.error('Audio Player Error:', audioPlayer.error, 'Event:', e);
+            // Ignore errors from the deliberate src reset in loadAndPlayTrack.
+            if (!audioPlayer.getAttribute('src') || !currentTrack) return;
+            const token = loadToken;
+            setTimeout(() => {
+                if (token === loadToken) recoverStream(); // skip if the track changed
+            }, 1000 * Math.min(recoveryAttempts + 1, 5));
+        });
     }
 
     function updatePodcastProgressBar(trackId, currentTime, duration) {
@@ -821,6 +947,8 @@ document.addEventListener('DOMContentLoaded', function() {
             const startPosition = (currentTrack.type === 'podcast' && currentTrack.position)
                 ? currentTrack.position
                 : 0;
+            lastGoodTime = startPosition;
+            updateDurationDisplay();
 
             audioPlayer.addEventListener('canplay', () => {
                 if (isFinite(audioPlayer.duration)) {

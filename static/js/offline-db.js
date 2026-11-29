@@ -21,8 +21,16 @@
     const DB_NAME = 'listenerlibrary-offline';
     const DB_VERSION = 2;
 
+    // One shared connection per context (page or service worker). Opening a
+    // fresh connection per call leaked thousands of never-closed connections
+    // over a listening session (playback state is saved every second), which
+    // eventually made opens in the service worker stall -- and with them the
+    // audio stream requests it intercepts.
+    let dbPromise = null;
+
     function openDB() {
-        return new Promise(function (resolve, reject) {
+        if (dbPromise) return dbPromise;
+        dbPromise = new Promise(function (resolve, reject) {
             const request = indexedDB.open(DB_NAME, DB_VERSION);
             request.onupgradeneeded = function (event) {
                 const db = event.target.result;
@@ -36,9 +44,36 @@
                     db.createObjectStore('sync', { keyPath: 'key' });
                 }
             };
-            request.onsuccess = function () { resolve(request.result); };
-            request.onerror = function () { reject(request.error); };
+            request.onsuccess = function () {
+                const db = request.result;
+                // Step aside for a newer DB_VERSION opened elsewhere (e.g. an
+                // updated service worker) instead of blocking its upgrade.
+                db.onversionchange = function () {
+                    db.close();
+                    dbPromise = null;
+                };
+                db.onclose = function () { dbPromise = null; };
+                resolve(db);
+            };
+            request.onerror = function () {
+                dbPromise = null;
+                reject(request.error);
+            };
         });
+        return dbPromise;
+    }
+
+    // Start a transaction on the shared connection, reopening once if it was
+    // closed underneath us.
+    async function transaction(storeNames, mode) {
+        let db = await openDB();
+        try {
+            return db.transaction(storeNames, mode);
+        } catch (e) {
+            dbPromise = null;
+            db = await openDB();
+            return db.transaction(storeNames, mode);
+        }
     }
 
     function promisifyRequest(request) {
@@ -60,40 +95,34 @@
     }
 
     async function putTrack(track) {
-        const db = await openDB();
-        const store = db.transaction('tracks', 'readwrite').objectStore('tracks');
+        const store = (await transaction('tracks', 'readwrite')).objectStore('tracks');
         return promisifyRequest(store.put(track));
     }
 
     async function getTrack(id) {
-        const db = await openDB();
-        const store = db.transaction('tracks', 'readonly').objectStore('tracks');
+        const store = (await transaction('tracks', 'readonly')).objectStore('tracks');
         return promisifyRequest(store.get(id));
     }
 
     async function getTracks() {
-        const db = await openDB();
-        const store = db.transaction('tracks', 'readonly').objectStore('tracks');
+        const store = (await transaction('tracks', 'readonly')).objectStore('tracks');
         const result = await promisifyRequest(store.getAll());
         return result || [];
     }
 
     async function putAudio(key, blob, contentType) {
-        const db = await openDB();
-        const store = db.transaction('audio', 'readwrite').objectStore('audio');
+        const store = (await transaction('audio', 'readwrite')).objectStore('audio');
         return promisifyRequest(store.put({ key: key, blob: blob, contentType: contentType }));
     }
 
     async function getAudio(key) {
-        const db = await openDB();
-        const store = db.transaction('audio', 'readonly').objectStore('audio');
+        const store = (await transaction('audio', 'readonly')).objectStore('audio');
         return promisifyRequest(store.get(key));
     }
 
     async function deleteTrack(id, key) {
-        const db = await openDB();
+        const tx = await transaction(['tracks', 'audio'], 'readwrite');
         await new Promise(function (resolve, reject) {
-            const tx = db.transaction(['tracks', 'audio'], 'readwrite');
             tx.objectStore('tracks').delete(id);
             if (key) {
                 tx.objectStore('audio').delete(key);
@@ -104,20 +133,17 @@
     }
 
     async function putSync(record) {
-        const db = await openDB();
-        const store = db.transaction('sync', 'readwrite').objectStore('sync');
+        const store = (await transaction('sync', 'readwrite')).objectStore('sync');
         return promisifyRequest(store.put(record));
     }
 
     async function getSync(key) {
-        const db = await openDB();
-        const store = db.transaction('sync', 'readonly').objectStore('sync');
+        const store = (await transaction('sync', 'readonly')).objectStore('sync');
         return promisifyRequest(store.get(key));
     }
 
     async function getAllSync() {
-        const db = await openDB();
-        const store = db.transaction('sync', 'readonly').objectStore('sync');
+        const store = (await transaction('sync', 'readonly')).objectStore('sync');
         const result = await promisifyRequest(store.getAll());
         return result || [];
     }
