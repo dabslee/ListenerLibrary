@@ -15,7 +15,7 @@ importScripts('{% static "js/offline-db.js" %}');
 
 // Bump VERSION whenever any precached shell asset changes so installed
 // clients re-fetch them on the next visit.
-const VERSION = 'v7';
+const VERSION = 'v8';
 const SHELL_CACHE = 'll-shell-' + VERSION;
 // Unversioned so cached artwork survives shell upgrades. Must match
 // MEDIA_CACHE_NAME in offline.js.
@@ -107,25 +107,11 @@ function buildAudioResponse(request, record) {
     });
 }
 
-// Every stream request (saved or not) waits on this lookup, so it must never
-// hang: if IndexedDB doesn't answer promptly, go to the network instead of
-// leaving the <audio> element waiting forever for data.
-const AUDIO_LOOKUP_TIMEOUT_MS = 3000;
-
-function withTimeout(promise, ms) {
-    return Promise.race([
-        promise,
-        new Promise(function (_, reject) {
-            setTimeout(function () { reject(new Error('timeout')); }, ms);
-        }),
-    ]);
-}
-
 async function handleAudio(request) {
     try {
         const url = new URL(request.url);
         const key = url.origin + url.pathname;
-        const record = await withTimeout(self.OfflineDB.getAudio(key), AUDIO_LOOKUP_TIMEOUT_MS);
+        const record = await self.OfflineDB.getAudio(key);
         if (record && record.blob) {
             return buildAudioResponse(request, record);
         }

@@ -63,17 +63,8 @@
         return dbPromise;
     }
 
-    // Start a transaction on the shared connection, reopening once if it was
-    // closed underneath us.
     async function transaction(storeNames, mode) {
-        let db = await openDB();
-        try {
-            return db.transaction(storeNames, mode);
-        } catch (e) {
-            dbPromise = null;
-            db = await openDB();
-            return db.transaction(storeNames, mode);
-        }
+        return (await openDB()).transaction(storeNames, mode);
     }
 
     function promisifyRequest(request) {
