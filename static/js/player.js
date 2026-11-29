@@ -653,7 +653,41 @@ document.addEventListener('DOMContentLoaded', function() {
         audioPlayer.addEventListener('loadedmetadata', updateDurationDisplay);
         audioPlayer.addEventListener('durationchange', updateDurationDisplay);
 
-        audioPlayer.addEventListener('error', (e) => console.error('Audio Player Error:', audioPlayer.error, 'Event:', e));
+        audioPlayer.addEventListener('error', (e) => {
+            console.error('Audio Player Error:', audioPlayer.error, 'Event:', e);
+            showAudioErrorModal();
+        });
+    }
+
+    // Diagnostic dump for intermittent stream failures, to read alongside the
+    // browser's Network tab.
+    function showAudioErrorModal() {
+        const modalEl = document.getElementById('audio-error-modal');
+        if (!modalEl) return;
+        const err = audioPlayer.error;
+        const codeNames = { 1: 'MEDIA_ERR_ABORTED', 2: 'MEDIA_ERR_NETWORK', 3: 'MEDIA_ERR_DECODE', 4: 'MEDIA_ERR_SRC_NOT_SUPPORTED' };
+        const buffered = [];
+        for (let i = 0; i < audioPlayer.buffered.length; i++) {
+            buffered.push(`${formatTime(audioPlayer.buffered.start(i))}-${formatTime(audioPlayer.buffered.end(i))}`);
+        }
+        const lines = [
+            `time:          ${new Date().toISOString()}`,
+            `error:         ${err ? `${err.code} ${codeNames[err.code] || ''}` : 'none'}`,
+            `message:       ${(err && err.message) || '(none)'}`,
+            `track:         ${currentTrack ? `${currentTrack.id} "${currentTrack.name}"` : '(none)'}`,
+            `src:           ${audioPlayer.currentSrc || audioPlayer.src}`,
+            `position:      ${formatTime(audioPlayer.currentTime)} of ${formatTime(audioPlayer.duration)}`,
+            `buffered:      ${buffered.join(', ') || '(nothing)'}`,
+            `readyState:    ${audioPlayer.readyState}`,
+            `networkState:  ${audioPlayer.networkState}`,
+            `paused:        ${audioPlayer.paused}`,
+            `online:        ${navigator.onLine}`,
+            `page visible:  ${document.visibilityState}`,
+            `svc worker:    ${navigator.serviceWorker && navigator.serviceWorker.controller ? 'controlling' : 'none'}`,
+            `user agent:    ${navigator.userAgent}`,
+        ];
+        document.getElementById('audio-error-details').textContent = lines.join('\n');
+        bootstrap.Modal.getOrCreateInstance(modalEl).show();
     }
 
     function updatePodcastProgressBar(trackId, currentTime, duration) {

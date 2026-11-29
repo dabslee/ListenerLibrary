@@ -130,6 +130,21 @@
         </div>
     </div>
 
+    <div class="modal fade" id="audio-error-modal" tabindex="-1" aria-labelledby="audio-error-modal-label" aria-hidden="true">
+        <div class="modal-dialog modal-dialog-centered modal-lg">
+            <div class="modal-content">
+                <div class="modal-header">
+                    <h5 class="modal-title" id="audio-error-modal-label">Playback error</h5>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+                </div>
+                <div class="modal-body">
+                    <p class="small text-muted mb-2">The audio stream failed. Check the Network tab for the failed <code>/stream/</code> request around the time below.</p>
+                    <pre id="audio-error-details" class="small mb-0" style="white-space: pre-wrap; user-select: all;"></pre>
+                </div>
+            </div>
+        </div>
+    </div>
+
     <div class="modal fade" id="bookmarks-modal" tabindex="-1" aria-labelledby="bookmarks-modal-label" aria-hidden="true">
         <div class="modal-dialog modal-dialog-centered">
             <div class="modal-content">
