@@ -2,6 +2,7 @@ import os
 import re
 import mimetypes
 import logging
+from urllib.parse import quote
 from datetime import datetime, timezone as dt_timezone
 from django.core.paginator import Paginator
 from django.core.files.base import ContentFile
@@ -1035,10 +1036,17 @@ def stream_track(request, track_id):
         pk=track_id,
     )
     path = track.file.path
-    size = os.path.getsize(path)
     content_type, _ = mimetypes.guess_type(path)
     content_type = content_type or 'application/octet-stream'
 
+    accel_prefix = settings.MEDIA_ACCEL_REDIRECT_PREFIX
+    if accel_prefix:
+        # nginx serves the file (with Range support) from an internal location.
+        response = HttpResponse(content_type=content_type)
+        response['X-Accel-Redirect'] = accel_prefix + quote(track.file.name)
+        return response
+
+    size = os.path.getsize(path)
     range_header = request.META.get('HTTP_RANGE', '').strip()
     range_match = range_re.match(range_header)
     print("Range header raw:", request.META.get('HTTP_RANGE'))

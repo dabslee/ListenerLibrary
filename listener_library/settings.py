@@ -134,6 +134,13 @@ STATIC_ROOT = BASE_DIR / "staticfiles"
 MEDIA_URL = "/media/"
 MEDIA_ROOT = BASE_DIR / "media"
 
+# When set (production, behind nginx), track audio is handed to nginx via
+# X-Accel-Redirect to <prefix><file name> after Django checks access, so nginx
+# serves the bytes and Range requests. nginx maps the prefix to MEDIA_ROOT in an
+# `internal` location and refuses /media/tracks/ to direct requests. Unset, Django
+# streams the file itself (local dev).
+MEDIA_ACCEL_REDIRECT_PREFIX = os.environ.get('MEDIA_ACCEL_REDIRECT_PREFIX', '')
+
 
 # Default primary key field type
 # https://docs.djangoproject.com/en/5.2/ref/settings/#default-auto-field

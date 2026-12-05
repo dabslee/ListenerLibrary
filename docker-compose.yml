@@ -15,6 +15,9 @@ services:
   web:
     <<: *app
     container_name: listenerlibrary-web
+    environment:
+      # Hand track audio to host nginx (internal location → ./media).
+      MEDIA_ACCEL_REDIRECT_PREFIX: /protected-media/
 
   duration_worker:
     <<: *app
