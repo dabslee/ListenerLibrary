@@ -773,6 +773,11 @@ class RangeFileWrapper:
             self.remaining -= len(data)
             return data
 
+    def close(self):
+        # Django calls close() on streaming_content when the response ends
+        # (or the client disconnects), releasing the file handle promptly.
+        self.filelike.close()
+
 @csrf_exempt
 @require_POST
 @login_required

@@ -12,6 +12,14 @@ COPY . .
 # gunicorn >=26 wants a writable control-socket dir at $HOME/.gunicorn
 RUN mkdir -p /app/.gunicorn && chown 1000:1000 /app/.gunicorn
 EXPOSE 5000
+# gthread workers: audio streams are proxied unbuffered, so a stream handler
+# blocks in send() whenever the browser stops reading (it buffers ahead, then
+# idles for many minutes). A sync worker can't heartbeat while blocked, so the
+# arbiter killed it after --timeout ("WORKER TIMEOUT"), truncating the stream
+# and failing playback later with MEDIA_ERR_NETWORK. With threads the worker's
+# main loop keeps heartbeating, and an idle stream holds one thread instead of
+# one of only three processes.
 CMD python manage.py collectstatic --noinput && \
-    exec gunicorn listener_library.wsgi:application --bind 127.0.0.1:5000 --workers 3 --timeout 300 \
+    exec gunicorn listener_library.wsgi:application --bind 127.0.0.1:5000 \
+      --workers 3 --worker-class gthread --threads 8 --timeout 300 \
       --access-logfile - --error-logfile -
