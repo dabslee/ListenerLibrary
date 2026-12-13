@@ -14,7 +14,7 @@ from django.contrib.auth import login, authenticate
 from django.http import FileResponse, StreamingHttpResponse, JsonResponse
 from django.views.decorators.http import require_POST
 from django.views.decorators.csrf import csrf_exempt
-from .forms import TrackForm, PlaylistForm, BookmarkForm, PlaylistUploadForm, TranscriptUploadForm
+from .forms import TrackForm, TrackUploadForm, PlaylistForm, BookmarkForm, PlaylistUploadForm, TranscriptUploadForm
 from .models import Track, UserPlaybackState, PodcastProgress, Playlist, PlaylistItem, UserTrackLastPlayed, Bookmark, Transcript
 from mutagen import File as MutagenFile
 import pysrt
@@ -175,8 +175,13 @@ def upload_track(request):
     transcript_form = TranscriptUploadForm()
     transcript_form.fields['source_file'].required = False
 
+    # Arriving from a playlist's "Upload Track" button preselects that playlist
+    # and returns there afterwards. The form posts back to the same URL, so the
+    # query parameter is present on POST too.
+    from_playlist_id = request.GET.get('playlist')
+
     if request.method == 'POST':
-        form = TrackForm(request.POST, request.FILES)
+        form = TrackUploadForm(request.POST, request.FILES, user=request.user)
         transcript_form = TranscriptUploadForm(request.POST, request.FILES)
         transcript_form.fields['source_file'].required = False
         request_transcript = request.POST.get('request_transcript') == 'on'
@@ -225,6 +230,16 @@ def upload_track(request):
 
             track.save()
 
+            target_playlists = list(form.cleaned_data.get('playlists') or [])
+            for playlist in target_playlists:
+                max_order = playlist.playlistitem_set.aggregate(models.Max('order'))['order__max']
+                PlaylistItem.objects.create(
+                    playlist=playlist,
+                    track=track,
+                    order=(max_order + 1) if max_order is not None else 0,
+                )
+                playlist.touch()
+
             if transcript_file and not transcript_error:
                 transcript = Transcript(
                     track=track,
@@ -245,13 +260,17 @@ def upload_track(request):
                     }
                 )
 
+            redirect_url = reverse('track_list')
+            if from_playlist_id and any(str(p.id) == from_playlist_id for p in target_playlists):
+                redirect_url = reverse('playlist_detail', args=[from_playlist_id])
+
             if is_ajax:
                 return JsonResponse({
                     'status': 'success',
                     'message': 'Track uploaded successfully!',
-                    'redirect_url': reverse('track_list')
+                    'redirect_url': redirect_url
                 })
-            return redirect('track_list')
+            return redirect(redirect_url)
         else:
             if transcript_error:
                 transcript_form.add_error('source_file', transcript_error)
@@ -261,7 +280,10 @@ def upload_track(request):
                 errors.update(transcript_errors)
                 return JsonResponse({'status': 'error', 'errors': errors}, status=400)
     else:
-        form = TrackForm()
+        initial = {}
+        if from_playlist_id and from_playlist_id.isdigit():
+            initial['playlists'] = Playlist.objects.filter(pk=from_playlist_id, owner=request.user)
+        form = TrackUploadForm(user=request.user, initial=initial)
 
     return render(request, 'player/upload_track.html', {
         'form': form,

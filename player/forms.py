@@ -55,6 +55,21 @@ class TrackForm(forms.ModelForm):
             self.fields['file'].required = False
             self.fields['icon'].required = False
 
+class TrackUploadForm(TrackForm):
+    """TrackForm plus an optional list of the user's playlists to add the new
+    track to, so it doesn't have to be added separately after uploading."""
+    playlists = forms.ModelMultipleChoiceField(
+        queryset=Playlist.objects.none(),
+        required=False,
+        widget=forms.CheckboxSelectMultiple(attrs={'class': 'form-check-input'}),
+        label='Add to playlists',
+    )
+
+    def __init__(self, *args, user=None, **kwargs):
+        super().__init__(*args, **kwargs)
+        if user is not None:
+            self.fields['playlists'].queryset = Playlist.objects.filter(owner=user).order_by('name')
+
 class TranscriptUploadForm(forms.ModelForm):
     class Meta:
         model = Transcript

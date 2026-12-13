@@ -13,6 +13,7 @@
                 <i class="fas fa-download me-2"></i><span class="offline-label">Save for offline</span>
             </button>
             {% if is_owner %}
+            <a href="{% url 'upload_track' %}?playlist={{ playlist.id }}" class="btn btn-outline-primary"><i class="fas fa-upload me-2"></i>Upload Track</a>
             <a href="{% url 'edit_playlist' playlist.id %}" class="btn btn-primary"><i class="fas fa-pen me-2"></i>Edit Playlist Details</a>
             {% endif %}
         </div>

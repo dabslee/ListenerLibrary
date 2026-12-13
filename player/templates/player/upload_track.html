@@ -9,6 +9,7 @@
 
             <div id="form-fields">
                 {% for field in form %}
+                {% if field.name != 'playlists' %}
                 <div class="mb-3">
                     <label for="{{ field.id_for_label }}" class="form-label">
                         {{ field.label }}
@@ -24,8 +25,24 @@
                         <div class="invalid-feedback d-block">{{ error }}</div>
                     {% endfor %}
                 </div>
+                {% endif %}
                 {% endfor %}
             </div>
+
+            {% if form.playlists.field.queryset.exists %}
+            <h5 class="mb-3 mt-5">{{ form.playlists.label }} (optional)</h5>
+            <div class="mb-3 border rounded p-2" style="max-height: 220px; overflow-y: auto;">
+                {% for choice in form.playlists %}
+                <div class="form-check">
+                    {{ choice.tag }}
+                    <label class="form-check-label" for="{{ choice.id_for_label }}">{{ choice.choice_label }}</label>
+                </div>
+                {% endfor %}
+            </div>
+            {% for error in form.playlists.errors %}
+                <div class="invalid-feedback d-block">{{ error }}</div>
+            {% endfor %}
+            {% endif %}
 
             <h5 class="mb-3 mt-5">Transcript (optional)</h5>
             <div class="mb-3">
