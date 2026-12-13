@@ -90,7 +90,7 @@ def track_list(request):
         )
         pagination_html = render_to_string(
             'player/partials/pagination.html',
-            {'tracks': page_obj}
+            {'page': page_obj}
         )
         return JsonResponse({'track_html': track_html, 'pagination_html': pagination_html})
 

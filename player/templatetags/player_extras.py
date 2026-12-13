@@ -26,3 +26,9 @@ def format_bytes(value):
         return f"{value/1024**2:.1f} MB"
     else:
         return f"{value/1024**3:.1f} GB"
+
+@register.filter
+def elided_pages(page, on_each_side=1):
+    """Page numbers to show for a Page: the first and last, a window around
+    the current one, and Paginator.ELLIPSIS for the gaps."""
+    return page.paginator.get_elided_page_range(page.number, on_each_side=int(on_each_side), on_ends=1)
