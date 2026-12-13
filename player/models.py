@@ -36,6 +36,8 @@ class Track(models.Model):
     owner = models.ForeignKey(User, on_delete=models.CASCADE)
     duration = models.FloatField(default=0)
     file_size = models.BigIntegerField(default=0)
+    # Bumped whenever the track is saved (upload or edit).
+    updated_at = models.DateTimeField(auto_now=True)
 
     def __str__(self):
         return self.name

@@ -34,3 +34,29 @@ class SortingTest(TestCase):
         self.assertEqual(tracks[0].name, 'Track 2')
         self.assertEqual(tracks[1].name, 'Track 1')
         self.assertEqual(tracks[2].name, 'Track 3')
+
+
+class LastModifiedSortingTest(TestCase):
+    def setUp(self):
+        self.user = User.objects.create_user(username='testuser', password='password')
+        self.old = Track.objects.create(name='A Old', owner=self.user, type='song')
+        self.mid = Track.objects.create(name='B Mid', owner=self.user, type='song')
+        self.new = Track.objects.create(name='C New', owner=self.user, type='song')
+        now = timezone.now()
+        Track.objects.filter(pk=self.old.pk).update(updated_at=now - timedelta(days=2))
+        Track.objects.filter(pk=self.mid.pk).update(updated_at=now - timedelta(days=1))
+        Track.objects.filter(pk=self.new.pk).update(updated_at=now)
+        self.client.login(username='testuser', password='password')
+
+    def names(self):
+        response = self.client.get('/?sort=last_modified')
+        self.assertEqual(response.status_code, 200)
+        return [t.name for t in response.context['tracks'].object_list]
+
+    def test_newest_modified_first(self):
+        self.assertEqual(self.names(), ['C New', 'B Mid', 'A Old'])
+
+    def test_saving_a_track_bumps_it_to_the_top(self):
+        self.old.name = 'A Old (edited)'
+        self.old.save()
+        self.assertEqual(self.names()[0], 'A Old (edited)')

@@ -52,6 +52,8 @@ def track_list(request):
         tracks_query = tracks_query.annotate(
             user_last_played=models.Max('usertracklastplayed__last_played', filter=models.Q(usertracklastplayed__user=request.user))
         ).order_by(models.F('user_last_played').desc(nulls_last=True))
+    elif sort_option == 'last_modified':
+        tracks_query = tracks_query.order_by('-updated_at', '-id')
     else: # 'name'
         tracks_query = tracks_query.order_by('name')
 
