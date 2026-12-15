@@ -7,8 +7,9 @@
 // keeps its mutable state in plain fields so event handlers and timers
 // always see the latest values.
 
+import { ApiError } from '../api/client';
 import { getPlayback, getPlaylist, postPlayback } from '../api/endpoints';
-import type { PlaybackResponse, PlaybackState, PlaybackUpdate, PlaylistRef } from '../api/types';
+import type { PlaybackResponse, PlaybackState, PlaybackUpdate, PlaybackUpdateResponse, PlaylistRef } from '../api/types';
 import type { ToastKind } from '../components/Toasts';
 import { shuffleArray } from '../lib/format';
 import type { AudioErrorInfo, PlayableTrack, PlayerTime, PlayOptions, RemoteDevice } from './context';
@@ -50,6 +51,10 @@ interface PersistOptions {
   position?: number;
   isPlaying?: boolean;
   keepalive?: boolean;
+  /** Report this capture (taken earlier) instead of capturing now. */
+  capture?: S.Capture;
+  /** Heartbeats: recorded_at of the stored state read just before (see S.StateUpdate). */
+  seenRecordedAtMs?: number;
 }
 
 const deviceLabel = (state: PlaybackState) => state.device_name || 'another device';
@@ -60,7 +65,7 @@ export class PlayerEngine {
   private snap: EngineSnapshot = {
     track: null,
     playlist: null,
-    queue: [],
+    queue: L.EMPTY_QUEUE.queue,
     index: -1,
     shuffle: false,
     isPlaying: false,
@@ -80,15 +85,17 @@ export class PlayerEngine {
   private q: L.Queue = L.EMPTY_QUEUE;
   /**
    * Podcast positions captured on this device (live playback, unsynced
-   * offline progress) or adopted from another device: fresher than what
-   * pages were rendered with.
+   * offline progress) or adopted from another device: usually fresher than
+   * what pages were rendered with (see L.pickPodcastPosition for when not).
    */
-  private overrides = new Map<number, number>();
+  private overrides = new Map<number, L.PositionOverride>();
+  /** recorded_at of the newest state seen from another device: synced overrides older than it may be stale. */
+  private otherDeviceActivityMs = 0;
   private pending: PendingStart | null = null;
-  /** The next 'pause' event is ours (track switch, remote takeover, logout), not the user's. */
-  private suppressPause = false;
   /** Set while another device is playing what we show: its position ticks locally. */
   private remoteBase: L.RemoteBase | null = null;
+  /** This device's clock against the server's, so recorded_at compares across devices. */
+  private clock: L.ClockEstimate | null = null;
 
   // --- sync bookkeeping (epoch ms) ---
   private lastOwnMs = 0;
@@ -102,6 +109,17 @@ export class PlayerEngine {
   private postTimer: ReturnType<typeof setTimeout> | null = null;
   private restoring = false;
   private replaying = false;
+  /** A report failed: replay unsynced records once requests succeed again. */
+  private replayPending = false;
+  /** When a replay last left records queued (retries are spaced by REPLAY_RETRY_MS). */
+  private lastReplayAt = 0;
+  /**
+   * The server answered a sync request with 401: the session expired (or
+   * was logged out elsewhere). Sync requests don't log the app out (they
+   * are quiet401, so playback carries on), but heartbeats and polls stop
+   * until a sync request works again or the user changes.
+   */
+  private sessionExpired = false;
   /** Bumped by every track load; a restore that finds it changed lets the user's choice stand. */
   private loadToken = 0;
   /** Bumped whenever the queue is replaced; stale playlist fetches are dropped. */
@@ -287,7 +305,8 @@ export class PlayerEngine {
     this.update({ playbackRate: rate });
   };
 
-  getPodcastPosition = (trackId: number, fallback: number): number => this.overrides.get(trackId) ?? fallback;
+  getPodcastPosition = (trackId: number, fallback: number, fallbackRecordedAtMs?: number | null): number =>
+    this.podcastOverride(trackId, fallback, fallbackRecordedAtMs) ?? fallback;
 
   setDeviceName = (name: string): void => {
     this.update({ deviceName: saveDeviceName(name) });
@@ -303,6 +322,10 @@ export class PlayerEngine {
 
   private update(patch: Partial<EngineSnapshot>): void {
     const prev = this.snap;
+    // Nothing changed (e.g. a poll adopting the same state again): don't
+    // re-render every usePlayer() consumer.
+    const keys = Object.keys(patch) as Array<keyof EngineSnapshot>;
+    if (keys.every((key) => Object.is(prev[key], patch[key]))) return;
     const next = { ...prev, ...patch };
     // Leaving a track can change what getPodcastPosition() says about it.
     if (next.track?.id !== prev.track?.id && patch.positionsVersion === undefined) {
@@ -345,11 +368,65 @@ export class PlayerEngine {
   // ===================================================================
 
   private startPositionFor(track: PlayableTrack, opts: PlayOptions = {}): number {
+    const serverPosition = opts.position ?? track.position ?? 0;
+    const serverRecordedAt = opts.position == null ? track.position_recorded_at_ms : undefined;
     return L.resolveStartPosition(track, {
       position: opts.position,
       exact: opts.exactPosition,
-      override: this.overrides.get(track.id),
+      override: this.podcastOverride(track.id, serverPosition, serverRecordedAt),
     });
+  }
+
+  /** The override to use for a podcast instead of the server's `serverPosition`; undefined when there is none. */
+  private podcastOverride(trackId: number, serverPosition: number, serverRecordedAtMs?: number | null): number | undefined {
+    const o = this.overrides.get(trackId);
+    if (!o) return undefined;
+    return L.pickPodcastPosition(o, { position: serverPosition, recordedAtMs: serverRecordedAtMs }, this.otherDeviceActivityMs);
+  }
+
+  /** Record a podcast position; an older capture never replaces a newer one. */
+  private setOverride(trackId: number, position: number, recordedAt: number, synced: boolean): void {
+    const current = this.overrides.get(trackId);
+    if (current && current.recordedAt > recordedAt) return;
+    this.overrides.set(trackId, { position, recordedAt, synced });
+  }
+
+  /** The server has the capture recorded at `recordedAt` (unless a newer local one replaced it). */
+  private markOverrideSynced(trackId: number, recordedAt: number): void {
+    const current = this.overrides.get(trackId);
+    if (current && !current.synced && current.recordedAt <= recordedAt) this.overrides.set(trackId, { ...current, synced: true });
+  }
+
+  /**
+   * Another device reported a state: it may have moved podcasts on that this
+   * device holds synced overrides for (L.pickPodcastPosition).
+   */
+  private noteRemoteState(state: PlaybackState | null | undefined): void {
+    if (!state || !L.isOtherDevice(state, this.deviceId)) return;
+    const prevMs = this.otherDeviceActivityMs;
+    const ms = state.recorded_at_ms;
+    if (!(ms > prevMs)) return;
+    this.otherDeviceActivityMs = ms;
+    // Only re-render when some override's answer may have changed.
+    for (const o of this.overrides.values()) {
+      if (o.synced && o.recordedAt < ms && o.recordedAt >= prevMs) {
+        this.bumpPositions();
+        return;
+      }
+    }
+  }
+
+  /** Now on the server's clock (as best we know it): what recorded_at is sent as. */
+  private serverNow(): number {
+    return Math.round(Date.now() + (this.clock?.offsetMs ?? 0));
+  }
+
+  /** Run a playback request, sampling the clock offset from its server_time_ms. */
+  private async timed<T extends { server_time_ms?: number }>(request: () => Promise<T>): Promise<T> {
+    const sentAt = Date.now();
+    const res = await request();
+    this.clock = L.updateClockEstimate(this.clock, sentAt, Date.now(), Number(res?.server_time_ms));
+    return res;
   }
 
   private stepTo(index: number): void {
@@ -447,13 +524,21 @@ export class PlayerEngine {
     if (!this.remoteBase) this.emitTime(position);
   }
 
-  /** Pause without it counting as a user pause (so it isn't reported). */
+  /**
+   * Pause without it counting as a user pause (so it isn't reported). The
+   * pause is accounted for here rather than in handlePause: the 'pause'
+   * event is only queued, and a load() right after (track switch, adopting
+   * another track, logout) removes it, so it may never fire. handlePause
+   * ignores a pause it already knows about.
+   */
   private pauseQuietly(): void {
     const audio = this.audio;
-    if (audio && !audio.paused) {
-      this.suppressPause = true;
-      audio.pause();
+    // State first, so a 'pause' event (however soon it fires) finds it known.
+    if (this.snap.isPlaying) {
+      this.update({ isPlaying: false });
+      setMediaPlaybackState('paused');
     }
+    if (audio && !audio.paused) audio.pause();
   }
 
   /** The playhead, or null while a new source is loading (currentTime reads 0 then). */
@@ -475,12 +560,12 @@ export class PlayerEngine {
   };
 
   private handlePause = (): void => {
+    // Not playing as far as we know: a quiet pause (pauseQuietly) already
+    // accounted for this one.
+    const wasPlaying = this.snap.isPlaying;
     this.update({ isPlaying: false });
     setMediaPlaybackState('paused');
-    if (this.suppressPause) {
-      this.suppressPause = false;
-      return;
-    }
+    if (!wasPlaying) return;
     if (!this.audio || this.audio.ended) return; // 'ended' reports it
     this.markAction();
     this.schedulePost();
@@ -545,7 +630,10 @@ export class PlayerEngine {
   private handleKeyDown = (event: KeyboardEvent): void => {
     if (!this.snap.track) return;
     const active = document.activeElement as HTMLElement | null;
-    if (!L.shouldHandleShortcut(event, active ? active.tagName : null, !!active?.isContentEditable)) return;
+    // A focused row/handle/badge that handles keys itself (it may also have
+    // called preventDefault): Space there must not also toggle playback.
+    const inWidget = !!active?.closest?.(L.SHORTCUT_EXCLUDED_SELECTOR);
+    if (!L.shouldHandleShortcut(event, active ? active.tagName : null, !!active?.isContentEditable, inWidget)) return;
     switch (event.key) {
       case ' ':
         event.preventDefault();
@@ -581,7 +669,12 @@ export class PlayerEngine {
     const audio = this.audio;
     const track = this.snap.track;
     if (!audio || !track) return null;
-    const position = opts.position ?? this.currentPosition();
+    // While another device plays what we show, the idle element sits where
+    // the first adoption left it: report the estimate shown instead, not a
+    // stale position that would roll podcast progress back.
+    const position =
+      opts.position ??
+      (this.remoteBase ? L.tickRemote(this.remoteBase, Date.now(), this.duration()).position : this.currentPosition());
     if (position == null) return null;
     return {
       track,
@@ -589,7 +682,7 @@ export class PlayerEngine {
       playlist: this.snap.playlist,
       shuffle: this.snap.shuffle,
       isPlaying: opts.isPlaying ?? !audio.paused,
-      recordedAt: Date.now(),
+      recordedAt: this.serverNow(),
     };
   }
 
@@ -600,32 +693,76 @@ export class PlayerEngine {
    */
   private async persist(mode: 'local' | 'state' | 'podcast', opts: PersistOptions = {}): Promise<void> {
     const userId = this.userId;
-    const c = this.capture(opts);
+    const c = opts.capture ?? this.capture(opts);
     if (!userId || !c) return;
     if (mode === 'state' && !this.isActive()) return;
-    if (c.track.type === 'podcast') this.overrides.set(c.track.id, c.position);
+    if (c.track.type === 'podcast') this.setOverride(c.track.id, c.position, c.recordedAt, false);
     const wrote = S.writeCapture(userId, c);
 
     let body: PlaybackUpdate | null = null;
     if (mode === 'state') {
-      body = S.stateBody(c, this.device());
-      this.lastOwnMs = Math.max(this.lastOwnMs, c.recordedAt);
-      this.lastPostMs = c.recordedAt;
+      body = S.stateBody(c, this.device(), opts.seenRecordedAtMs);
+      this.lastPostMs = Date.now();
     } else if (mode === 'podcast' && c.track.type === 'podcast') {
       body = { track_id: c.track.id, position: c.position, recorded_at: c.recordedAt, podcast_only: true };
     }
     if (!body) return;
+    const update = body;
 
     this.postsInFlight++;
     try {
-      const [local] = await Promise.all([wrote, postPlayback(body, { keepalive: opts.keepalive })]);
+      const [local, res] = await Promise.all([wrote, this.timed(() => postPlayback(update, { keepalive: opts.keepalive }))]);
       if (local) await S.markCaptureSynced(c, mode === 'state' ? 'all' : 'podcast');
-    } catch {
+      if (userId !== this.userId) return;
+      if (c.track.type === 'podcast') this.markOverrideSynced(c.track.id, c.recordedAt);
+      this.noteRemoteState(res.state);
+      if (mode === 'state') this.afterStateReport(c, res, opts.seenRecordedAtMs != null);
+      this.noteSyncSuccess();
+    } catch (err) {
       // Offline or server unreachable: the unsynced local copy is replayed
-      // when connectivity returns.
+      // when connectivity returns ('online', or the next request that works).
+      if (userId !== this.userId) return;
+      this.noteSyncFailure(err);
+      if (mode === 'state') this.lastOwnMs = Math.max(this.lastOwnMs, c.recordedAt);
+      this.replayPending = true;
     } finally {
       this.postsInFlight--;
     }
+  }
+
+  /**
+   * Bookkeeping after the server answered a state report. Only a report the
+   * server applied counts as our newest state: one it rejected (an older
+   * recorded_at, the active-device guard, a heartbeat that lost to a
+   * takeover) must not hide the state that beat it from decideRemote.
+   */
+  private afterStateReport(c: S.Capture, res: PlaybackUpdateResponse, heartbeat: boolean): void {
+    const state = res.state;
+    if (res.applied_state !== false) {
+      // The server may have clamped recorded_at: compare against what it stored.
+      const stored = state && !L.isOtherDevice(state, this.deviceId) ? state.recorded_at_ms : c.recordedAt;
+      this.lastOwnMs = Math.max(this.lastOwnMs, stored);
+      return;
+    }
+    // A heartbeat lost: another device took over after we read the state.
+    // Hand over now rather than at the next heartbeat (unless more reports
+    // of ours are on the way, which the response may predate).
+    if (heartbeat && this.postsInFlight === 1 && !this.postTimer && state) {
+      this.handleRemote({ state, server_time_ms: res.server_time_ms }, false);
+    }
+  }
+
+  /** A request worked: if earlier reports failed, push what was queued meanwhile. */
+  private noteSyncSuccess(): void {
+    this.sessionExpired = false;
+    if (this.replayPending && Date.now() - this.lastReplayAt >= L.REPLAY_RETRY_MS) void this.replay();
+  }
+
+  /** A sync request failed; on a 401, stop background sync and say so once. */
+  private noteSyncFailure(err: unknown): void {
+    if (!(err instanceof ApiError) || err.status !== 401 || this.sessionExpired) return;
+    this.sessionExpired = true;
+    this.toast('Your session has expired. Log in again to keep playback in sync across devices.', 'warning');
   }
 
   /** Report soon, coalescing bursts (seek-bar drags, play right after a track change). */
@@ -649,7 +786,9 @@ export class PlayerEngine {
     const playing = !audio.paused;
     if (playing) void this.persist('local');
     if (this.remoteBase) this.tickRemoteEstimate(now);
-    if (this.restoring) return;
+    // Expired session: keep saving locally, but don't poll the server every
+    // few seconds for more 401s. Focus, 'online' and user actions still try.
+    if (this.restoring || this.sessionExpired) return;
     const action = L.syncAction(document.visibilityState === 'visible', playing, now - this.lastPostMs, now - this.lastPollAt);
     if (action === 'heartbeat') void this.heartbeat();
     else if (action === 'poll') void this.poll(false);
@@ -658,10 +797,22 @@ export class PlayerEngine {
   /** While playing: check whether another device took over, else report our state. */
   private async heartbeat(): Promise<void> {
     if (this.pollInFlight) return;
-    this.lastPostMs = Date.now(); // no second heartbeat while this one is in flight
+    const startedAt = Date.now();
+    this.lastPostMs = startedAt; // no second heartbeat while this one is in flight
+    const token = this.loadToken;
+    // Report the state as of the read, not as of its answer: a takeover
+    // captured after the read started is then newer than this report, so
+    // newest-wins keeps it even when the read didn't see it yet.
+    const before = this.capture({});
     const remote = await this.fetchRemote();
     if (remote && this.handleRemote(remote, false) === 'yield') return;
-    if (this.audio && !this.audio.paused) await this.persist('state');
+    if (!this.audio || this.audio.paused) return;
+    // A track change or user action meanwhile: capture afresh.
+    const reuse = before && token === this.loadToken && this.lastActionAt < startedAt;
+    await this.persist('state', {
+      capture: reuse ? before : undefined,
+      seenRecordedAtMs: remote ? (remote.state?.recorded_at_ms ?? 0) : undefined,
+    });
   }
 
   private async poll(allowSameDevice: boolean): Promise<void> {
@@ -678,11 +829,14 @@ export class PlayerEngine {
     const startedAt = Date.now();
     this.lastPollAt = startedAt;
     try {
-      const res = await getPlayback();
+      const res = await this.timed(() => getPlayback());
       if (userId !== this.userId) return null;
+      this.noteRemoteState(res.state);
+      this.noteSyncSuccess();
       const pendingPosts = this.postsInFlight + (this.postTimer ? 1 : 0);
       return L.shouldIgnorePoll(pendingPosts, this.lastActionAt, startedAt) ? null : res;
-    } catch {
+    } catch (err) {
+      if (userId === this.userId) this.noteSyncFailure(err);
       return null;
     } finally {
       this.pollInFlight = false;
@@ -726,7 +880,9 @@ export class PlayerEngine {
     const playing = L.remoteIsPlaying(state, serverTimeMs);
     const position = L.estimateRemotePosition({ ...state, is_playing: playing }, serverTimeMs, track.duration);
     // Pages show (and playTrack resumes from) the other device's progress.
-    if (track.type === 'podcast') this.overrides.set(track.id, position);
+    // It came from the server: a synced override, as of the remote report.
+    if (track.type === 'podcast') this.setOverride(track.id, position, state.recorded_at_ms, true);
+    this.noteRemoteState(state);
     // While the other device plays, tick its position locally rather than
     // seeking the idle element on every report; the element catches up on
     // takeover or when the other device pauses.
@@ -748,8 +904,13 @@ export class PlayerEngine {
       reuseSource: true,
       seek: !this.remoteBase,
     });
+    // Keep the current object when nothing changed (adoption repeats every few seconds).
+    const current = this.snap.remoteDevice;
+    const name = deviceLabel(state);
+    const unchanged =
+      fromOther && current && current.deviceId === state.device_id && current.name === name && current.isPlaying === playing;
     this.update({
-      remoteDevice: fromOther ? { deviceId: state.device_id, name: deviceLabel(state), isPlaying: playing } : null,
+      remoteDevice: unchanged ? current : fromOther ? { deviceId: state.device_id, name, isPlaying: playing } : null,
     });
     this.emitTime(position);
   }
@@ -843,18 +1004,19 @@ export class PlayerEngine {
     try {
       const local = await S.readLocal(userId);
       if (userId !== this.userId) return;
-      local.podcastOverrides.forEach((position, trackId) => this.overrides.set(trackId, position));
+      local.podcastOverrides.forEach((o, trackId) => this.setOverride(trackId, o.position, o.recordedAt, false));
       this.lastOwnMs = Math.max(this.lastOwnMs, local.state?.recordedAt ?? 0);
       // Push any progress recorded while offline back to the server.
       void this.replay();
 
       let cloud: PlaybackResponse | null = null;
       try {
-        cloud = await getPlayback();
+        cloud = await this.timed(() => getPlayback());
       } catch {
         /* offline: local state only */
       }
       if (userId !== this.userId) return;
+      this.noteRemoteState(cloud?.state);
       this.lastPollAt = Date.now();
       this.bumpPositions();
       if (token !== this.loadToken) return; // the user already started something
@@ -898,21 +1060,33 @@ export class PlayerEngine {
     const userId = this.userId;
     if (this.replaying || !userId || navigator.onLine === false) return;
     this.replaying = true;
+    this.replayPending = false;
     try {
-      const cleared = await S.replayOffline(userId, {
+      const result = await S.replayOffline(userId, {
         device: this.device(),
-        post: (body) => postPlayback(body),
+        post: (body) => this.timed(() => postPlayback(body)),
         skipState: () => !!this.audio && !this.audio.paused,
       });
-      if (cleared.length && userId === this.userId) {
+      if (userId !== this.userId) return;
+      if (result.incomplete) this.retryReplayLater();
+      for (const { trackId, recordedAt } of result.applied) this.markOverrideSynced(trackId, recordedAt);
+      if (result.cleared.length) {
         // The cloud had fresher progress for these podcasts; stop
         // preferring our stale local position.
-        for (const id of cleared) this.overrides.delete(id);
+        for (const id of result.cleared) this.overrides.delete(id);
         this.bumpPositions();
       }
+    } catch {
+      if (userId === this.userId) this.retryReplayLater();
     } finally {
       this.replaying = false;
     }
+  }
+
+  /** Records are still queued after a replay: try again, but not on every request. */
+  private retryReplayLater(): void {
+    this.replayPending = true;
+    this.lastReplayAt = Date.now();
   }
 
   /** Logged out (or another user): stop, forget everything, report nothing. */
@@ -925,13 +1099,25 @@ export class PlayerEngine {
     this.remoteBase = null;
     this.q = L.EMPTY_QUEUE;
     this.overrides.clear();
+    this.otherDeviceActivityMs = 0;
+    this.replayPending = false;
+    this.sessionExpired = false;
     this.lastOwnMs = this.lastAdoptedMs = this.lastPostMs = this.lastPollAt = this.lastActionAt = this.activeUntil = 0;
     if (audio) {
       this.pauseQuietly();
       audio.removeAttribute('src');
       audio.load();
     }
-    this.update({ track: null, playlist: null, queue: [], index: -1, shuffle: false, remoteDevice: null, audioError: null });
+    this.update({
+      track: null,
+      playlist: null,
+      queue: L.EMPTY_QUEUE.queue,
+      index: -1,
+      shuffle: false,
+      isPlaying: false,
+      remoteDevice: null,
+      audioError: null,
+    });
     this.emitTime(0, 0);
   }
 

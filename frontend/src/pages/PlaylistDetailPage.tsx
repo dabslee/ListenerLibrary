@@ -12,7 +12,7 @@ import {
   type DragEndEvent,
 } from '@dnd-kit/core';
 import { arrayMove, SortableContext, sortableKeyboardCoordinates, verticalListSortingStrategy } from '@dnd-kit/sortable';
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
 import { ApiError } from '../api/client';
 import { getPlaylist, removePlaylistTrack, reorderPlaylist } from '../api/endpoints';
@@ -49,6 +49,18 @@ function PlaylistDetailView({ id }: { id: number }) {
   const [toRemove, setToRemove] = useState<Track | null>(null);
   const [removing, setRemoving] = useState(false);
   const [toDelete, setToDelete] = useState<PlaylistRef | null>(null);
+
+  // Stable row callbacks (the rows are memoized). Rows play the list shown,
+  // which is filtered when a title search is active, as the old page did.
+  const { playPlaylist } = player;
+  const playRow = useCallback(
+    (track: Track) => {
+      if (!playlist) return;
+      const index = playlist.items.findIndex((t) => t.id === track.id);
+      if (index >= 0) playPlaylist({ id: playlist.id, name: playlist.name }, playlist.items, index);
+    },
+    [playlist, playPlaylist],
+  );
 
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 4 } }),
@@ -257,7 +269,7 @@ function PlaylistDetailView({ id }: { id: number }) {
           <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={onDragEnd}>
             <SortableContext items={items.map((t) => t.id)} strategy={verticalListSortingStrategy}>
               <ul id="playlist-tracks" className="list-group">
-                {items.map((track, index) => {
+                {items.map((track) => {
                   const isCurrent = player.currentTrack?.id === track.id;
                   return (
                     <PlaylistTrackRow
@@ -267,9 +279,9 @@ function PlaylistDetailView({ id }: { id: number }) {
                       sortable={sortable}
                       isCurrent={isCurrent}
                       highlighted={isCurrent && inThisPlaylist}
-                      isPlaying={player.isPlaying}
-                      onPlay={() => playFrom(index)}
-                      onRemove={() => setToRemove(track)}
+                      isPlaying={isCurrent && player.isPlaying}
+                      onPlay={playRow}
+                      onRemove={setToRemove}
                     />
                   );
                 })}

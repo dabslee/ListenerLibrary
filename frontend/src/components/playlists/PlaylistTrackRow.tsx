@@ -1,7 +1,8 @@
 import { useSortable } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
-import type { CSSProperties, KeyboardEvent } from 'react';
+import { memo, type CSSProperties, type KeyboardEvent } from 'react';
 import type { Track } from '../../api/types';
+import { isRowActivationKey } from '../../lib/rowKeys';
 import { useOfflineTrack } from '../../offline';
 import PodcastProgress from '../tracks/ProgressBar';
 import TrackIcon from '../tracks/TrackIcon';
@@ -16,9 +17,11 @@ interface Props {
   isCurrent: boolean;
   /** ...and it is playing from this playlist (row is highlighted). */
   highlighted: boolean;
+  /** The player is playing (only read when isCurrent; pass false otherwise so other rows don't re-render). */
   isPlaying: boolean;
-  onPlay(): void;
-  onRemove(): void;
+  /** Pass stable callbacks: the row is memoized. */
+  onPlay(track: Track): void;
+  onRemove(track: Track): void;
 }
 
 /**
@@ -26,7 +29,7 @@ interface Props {
  * Its layout differs from the library's TrackRow (drag handle, remove button,
  * no track menu), but it shares TrackIcon, TrackTitle and PodcastProgress.
  */
-export default function PlaylistTrackRow({
+function PlaylistTrackRow({
   track,
   isOwner,
   sortable,
@@ -49,9 +52,9 @@ export default function PlaylistTrackRow({
   };
 
   const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
-    if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) {
+    if (e.target === e.currentTarget && isRowActivationKey(e)) {
       e.preventDefault();
-      onPlay();
+      onPlay(track);
     }
   };
 
@@ -64,7 +67,7 @@ export default function PlaylistTrackRow({
         aria-label={`Remove ${track.name} from playlist`}
         onClick={(e) => {
           e.stopPropagation();
-          onRemove();
+          onRemove(track);
         }}
       >
         <i className="fas fa-xmark"></i>
@@ -83,14 +86,10 @@ export default function PlaylistTrackRow({
       data-testid={`track-item-${track.id}`}
       aria-current={highlighted ? 'true' : undefined}
     >
-      <div
-        className="flex-grow-1 d-flex align-items-center"
-        style={{ cursor: 'pointer' }}
-        role="button"
-        tabIndex={0}
-        onClick={onPlay}
-        onKeyDown={onKeyDown}
-      >
+      {/* The drag handle and the mobile remove button are siblings of the
+          clickable (role="button") area, not inside it: children of a
+          button are presentational to assistive technology. */}
+      <div className="flex-grow-1 d-flex align-items-center">
         {isOwner && (
           <i
             ref={setActivatorNodeRef}
@@ -98,24 +97,33 @@ export default function PlaylistTrackRow({
             // touch-action: none lets touch drags reorder instead of scrolling the page.
             style={{ cursor: sortable ? 'move' : 'default', touchAction: 'none' }}
             title={sortable ? 'Drag to reorder' : 'Clear the title search to reorder'}
-            onClick={(e) => e.stopPropagation()}
             {...attributes}
             {...listeners}
+            aria-label={`Reorder ${track.name}`}
           ></i>
         )}
-        <TrackIcon className="me-3" iconUrl={track.icon_url} name={track.name} size={40} radius={4} offline={offline} />
-        <div>
-          <TrackTitle track={track} className="mb-0">
-            {isCurrent && (
-              <i
-                className={`fas ${isPlaying ? 'fa-volume-high' : 'fa-pause'} ms-2 text-primary`}
-                title={isPlaying ? 'Now playing' : 'Paused'}
-              ></i>
-            )}
-          </TrackTitle>
-          {track.artist && <small className="text-muted">By {track.artist}</small>}
+        <div
+          className="flex-grow-1 d-flex align-items-center"
+          style={{ cursor: 'pointer' }}
+          role="button"
+          tabIndex={0}
+          onClick={() => onPlay(track)}
+          onKeyDown={onKeyDown}
+        >
+          <TrackIcon className="me-3" iconUrl={track.icon_url} name={track.name} size={40} radius={4} offline={offline} />
+          <div>
+            <TrackTitle track={track} className="mb-0">
+              {isCurrent && (
+                <i
+                  className={`fas ${isPlaying ? 'fa-volume-high' : 'fa-pause'} ms-2 text-primary`}
+                  title={isPlaying ? 'Now playing' : 'Paused'}
+                ></i>
+              )}
+            </TrackTitle>
+            {track.artist && <small className="text-muted">By {track.artist}</small>}
+          </div>
         </div>
-        {isOwner && removeButton('mb-2 d-lg-none d-block flex-grow-1 text-end')}
+        {isOwner && removeButton('mb-2 d-lg-none d-block text-end')}
       </div>
       <div className="d-flex flex-row align-items-center justify-content-end" style={{ minWidth: 150 }}>
         {track.type === 'podcast' && (
@@ -126,3 +134,5 @@ export default function PlaylistTrackRow({
     </li>
   );
 }
+
+export default memo(PlaylistTrackRow);

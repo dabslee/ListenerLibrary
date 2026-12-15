@@ -7,6 +7,7 @@ file uploads, which are multipart.
 """
 import json
 import logging
+import math
 import os
 from datetime import datetime, timedelta, timezone as dt_timezone
 from functools import wraps
@@ -15,10 +16,11 @@ import pysrt
 from django.conf import settings
 from django.contrib.auth import login as auth_login, logout as auth_logout
 from django.contrib.auth.forms import AuthenticationForm, UserCreationForm
+from django.core.exceptions import RequestDataTooBig, SuspiciousOperation
 from django.core.files.base import ContentFile
 from django.core.paginator import Paginator
 from django.db import models, transaction
-from django.http import Http404, JsonResponse, QueryDict
+from django.http import Http404, JsonResponse as DjangoJsonResponse, QueryDict
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from django.views.csrf import csrf_failure as django_csrf_failure
@@ -26,14 +28,15 @@ from django.views.decorators.csrf import csrf_exempt, ensure_csrf_cookie
 from mutagen import File as MutagenFile
 
 from .forms import BookmarkForm, PlaylistForm, PlaylistUploadForm, TrackForm, TranscriptUploadForm
+from .media_types import is_audio_filename, unsupported_audio_message
 from .models import (
     Bookmark, Playlist, PlaylistItem, PodcastProgress, Track, Transcript,
-    UserPlaybackState, UserProfile, UserTrackLastPlayed,
+    UserPlaybackState, UserProfile, UserTrackLastPlayed, delete_file_if_unused,
 )
 from .serializers import (
-    bookmark_dto, playback_state_dto, playlist_detail, playlist_ref, playlist_summary_dto,
-    serialize_tracks, storage_info, storage_limit, storage_usage, track_dto, track_option_dto,
-    transcript_dto, user_dto, with_playlist_stats,
+    accessible_playlist_ids, accessible_track_ids, bookmark_dto, playback_state_dto, playlist_detail,
+    playlist_ref, playlist_summary_dto, serialize_tracks, storage_info, storage_limit, storage_usage,
+    track_dto, track_option_dto, transcript_dto, user_dto, with_playlist_stats,
 )
 
 TRACKS_PER_PAGE = 10
@@ -47,9 +50,29 @@ SEARCH_MAX_RESULTS = 20
 ACTIVE_DEVICE_WINDOW = timedelta(seconds=30)
 # PlaylistItem.order is a PositiveIntegerField (a 32-bit integer in Postgres).
 MAX_ORDER = 2147483647
+# Most track ids one playlist save or reorder may send. Bounds the work per
+# request (a JSON body isn't limited by DATA_UPLOAD_MAX_NUMBER_FIELDS) and
+# stays far below Postgres's 65535 bind parameters for the pk__in lookup.
+MAX_PLAYLIST_TRACKS = 5000
+# Largest transcript (.srt) upload read into memory. A multi-hour podcast's
+# SRT is well under 1 MB.
+MAX_SRT_BYTES = 10 * 1024 * 1024
 
 
 # --- Plumbing ---
+
+class JsonResponse(DjangoJsonResponse):
+    """JsonResponse that refuses NaN and Infinity. json.dumps would otherwise
+    write bare NaN/Infinity tokens, which the browser's JSON.parse rejects, so
+    one bad float would make a whole response unreadable. Inputs are validated
+    (_float) and the serializers clamp stored floats, so this only fires on a
+    new bug, and then as a logged JSON 500 (api_view) rather than a corrupt
+    body."""
+
+    def __init__(self, data, *args, json_dumps_params=None, **kwargs):
+        params = {'allow_nan': False, **(json_dumps_params or {})}
+        super().__init__(data, *args, json_dumps_params=params, **kwargs)
+
 
 class ApiError(Exception):
     """Raised inside a view to return {error, errors} with a status code."""
@@ -97,7 +120,9 @@ def _parse_body(request):
 def api_view(*methods, auth=True):
     """Wrap a JSON API view: 405 for other methods (with Allow), 401 JSON when
     `auth` and the user is anonymous (never a login redirect), the parsed body
-    in request.data, and ApiError / Http404 turned into {error, errors}."""
+    in request.data, and ApiError / Http404 turned into {error, errors}. Any
+    other exception is logged and becomes a JSON 500, so API clients never
+    get Django's HTML error page."""
     def decorator(view):
         @wraps(view)
         def wrapper(request, *args, **kwargs):
@@ -114,6 +139,16 @@ def api_view(*methods, auth=True):
                 return error_response(e.status, e.message, e.errors)
             except Http404:
                 return error_response(404, 'Not found.')
+            except RequestDataTooBig:
+                return error_response(413, 'Request body too large.')
+            except SuspiciousOperation as e:
+                # Too many fields/files, malformed multipart, etc.: Django
+                # itself answers these with a 400.
+                logging.warning(f"Bad API request to {request.path}: {e}")
+                return error_response(400, 'Bad request.')
+            except Exception:
+                logging.exception(f"Unhandled error in API view {request.method} {request.path}")
+                return error_response(500, 'Server error. Please try again.')
         return wrapper
     return decorator
 
@@ -146,22 +181,33 @@ def _bool(value):
 
 
 def _int(value):
-    """int(value), or None when missing or not an integer."""
+    """int(value), or None when missing or not an integer. JSON's 1e400 and
+    Infinity parse to float('inf'), which int() refuses with OverflowError."""
     if value is None or value == '' or isinstance(value, bool):
         return None
     try:
         return int(value)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return None
 
 
 def _float(value):
+    """float(value), or None when missing, malformed or not finite (NaN,
+    Infinity, 1e400): those can't be written back out as JSON."""
     if value is None or value == '' or isinstance(value, bool):
         return None
     try:
-        return float(value)
-    except (TypeError, ValueError):
+        result = float(value)
+    except (TypeError, ValueError, OverflowError):
         return None
+    return result if math.isfinite(result) else None
+
+
+def _position(value):
+    """A playback position in seconds: None when invalid (see _float);
+    negative values are clamped to 0."""
+    result = _float(value)
+    return None if result is None else max(result, 0.0)
 
 
 def _optional_id(data, key):
@@ -219,6 +265,8 @@ def _read_srt(srt_file):
     """(content, error) for an uploaded transcript file."""
     if not srt_file.name.lower().endswith('.srt'):
         return None, "Only .srt files are supported for upload."
+    if srt_file.size > MAX_SRT_BYTES:
+        return None, f"Transcript files must be under {MAX_SRT_BYTES // (1024 * 1024)} MB."
     try:
         content = srt_file.read().decode('utf-8')
         pysrt.from_string(content)
@@ -406,6 +454,8 @@ def track_detail(request, track_id):
 
     # Every field is optional: start from the current values and apply
     # whatever was sent. Omitted files keep the current audio / icon.
+    # Names of the stored files, read before the form assigns new uploads.
+    old_files = {'file': track.file.name, 'icon': track.icon.name if track.icon else ''}
     data = {'name': track.name, 'artist': track.artist or '', 'type': track.type}
     for key in data:
         if key in request.POST:
@@ -423,6 +473,12 @@ def track_detail(request, track_id):
         edited.file_size = audio_file.size
         edited.duration = _audio_duration(audio_file)
     edited.save()
+    # A replaced audio file or icon is no longer counted by the storage
+    # quota, so it must not stay on disk.
+    for field_name, old_name in old_files.items():
+        new_file = getattr(edited, field_name)
+        if old_name and old_name != (new_file.name if new_file else ''):
+            delete_file_if_unused(Track, field_name, old_name)
     return JsonResponse({'track': track_dto(edited, request.user)})
 
 
@@ -432,6 +488,8 @@ def track_detail(request, track_id):
 def track_transcript(request, track_id):
     track = _owned_track(request, track_id)
     action = request.data.get('action')
+    # The source file stored so far; replaced below, so deleted afterwards.
+    old_source = Transcript.objects.filter(track=track).values_list('source_file', flat=True).first() or ''
 
     if action == 'request':
         transcript, _ = Transcript.objects.update_or_create(
@@ -444,13 +502,14 @@ def track_transcript(request, track_id):
             raise validation_error(form_errors(form))
         srt_file = request.FILES['source_file']
         transcript, _ = Transcript.objects.get_or_create(track=track)
-        transcript.source_file = srt_file
         content, error = _read_srt(srt_file)
         if error:
-            # Saved as a failed transcript so the error shows in the UI.
+            # Saved as a failed transcript so the error shows in the UI. The
+            # rejected file itself is not stored.
             transcript.status = 'failed'
             transcript.error_message = error
         else:
+            transcript.source_file = srt_file
             transcript.content = content
             transcript.status = 'completed'
             transcript.error_message = None
@@ -458,6 +517,9 @@ def track_transcript(request, track_id):
     else:
         raise validation_error({'action': ["Expected 'request' or 'upload'."]})
 
+    current_source = transcript.source_file.name if transcript.source_file else ''
+    if old_source and old_source != current_source:
+        delete_file_if_unused(Transcript, 'source_file', old_source)
     return JsonResponse({'transcript': transcript_dto(transcript)})
 
 
@@ -567,12 +629,16 @@ def _parse_playlist_tracks(request, user):
     raw = _getlist(request.data, 'tracks')
     if not raw:
         return [], ['This field is required.']
+    if len(raw) > MAX_PLAYLIST_TRACKS:
+        return [], [f'A playlist can have at most {MAX_PLAYLIST_TRACKS} tracks.']
     ids = []
+    seen = set()
     for value in raw:
         track_id = _int(value)
         if track_id is None:
             return [], [f'"{value}" is not a valid track id.']
-        if track_id not in ids:
+        if track_id not in seen:
+            seen.add(track_id)
             ids.append(track_id)
     owned = set(Track.objects.filter(owner=user, pk__in=ids).values_list('pk', flat=True))
     missing = [i for i in ids if i not in owned]
@@ -657,6 +723,9 @@ def upload_playlist(request):
     uploaded_tracks = request.FILES.getlist('tracks')
     if not uploaded_tracks:
         raise validation_error({'__all__': ["Please select at least one track file."]})
+    unsupported = [f.name for f in uploaded_tracks if not is_audio_filename(f.name)]
+    if unsupported:
+        raise validation_error({'tracks': [unsupported_audio_message(name) for name in unsupported]})
 
     limit_error = _storage_error(user, sum(f.size for f in uploaded_tracks), 'these tracks')
     if limit_error:
@@ -734,6 +803,8 @@ def playlist_detail_view(request, playlist_id):
 def reorder_playlist(request, playlist_id):
     playlist = _owned_playlist(request, playlist_id)
     raw = request.data.get('track_ids')
+    if isinstance(raw, list) and len(raw) > MAX_PLAYLIST_TRACKS:
+        raise validation_error({'track_ids': [f'A playlist can have at most {MAX_PLAYLIST_TRACKS} tracks.']})
     track_ids = [_int(v) for v in raw] if isinstance(raw, list) else None
     if track_ids is None or None in track_ids:
         raise validation_error({'track_ids': ['Expected a list of track ids.']})
@@ -803,7 +874,10 @@ def _recorded_at(raw, now):
     if raw is None:
         return now
     try:
-        recorded = datetime.fromtimestamp(float(raw) / 1000.0, tz=dt_timezone.utc)
+        ms = float(raw)
+        if not math.isfinite(ms):
+            return now
+        recorded = datetime.fromtimestamp(ms / 1000.0, tz=dt_timezone.utc)
     except (TypeError, ValueError, OverflowError, OSError):
         return now
     return min(recorded, now)
@@ -822,18 +896,29 @@ def _another_device_is_playing(state, device_id, now):
     )
 
 
-def _update_playback(request):
+def _update_playback(request, legacy=False):
+    """Record a playback report. `legacy` (the CSRF-exempt pre-React URL)
+    ignores is_playing and the device fields: the old player never sent
+    them, so a request carrying them there can only be forged, and without
+    them it can never make another device hand off."""
     user = request.user
     data = request.data
     track_id = _int(data.get('track_id'))
-    position = _float(data.get('position'))
+    position = _position(data.get('position'))
     if track_id is None or position is None:
         raise ApiError(400, 'Missing or invalid track_id or position.')
     playlist_id = _optional_id(data, 'playlist_id')
     shuffle = _bool(data.get('shuffle', False))
-    is_playing = _bool(data.get('is_playing', False))
-    device_id = str(data.get('device_id') or '')[:64]
-    device_name = str(data.get('device_name') or '')[:100]
+    if legacy:
+        is_playing, device_id, device_name = False, '', ''
+    else:
+        is_playing = _bool(data.get('is_playing', False))
+        device_id = str(data.get('device_id') or '')[:64]
+        device_name = str(data.get('device_name') or '')[:100]
+    # Heartbeats send the recorded_at (epoch ms) of the stored state they
+    # last read, so a takeover by another device after that read is not
+    # overwritten (see the rule below). User-initiated reports omit it.
+    seen_ms = None if legacy else _int(data.get('seen_recorded_at_ms'))
     # When replaying queued per-podcast progress, only touch PodcastProgress
     # (and last-played), not the user's single "current track" state.
     podcast_only = _bool(data.get('podcast_only'))
@@ -857,9 +942,17 @@ def _update_playback(request):
             newer = existing is None or recorded_dt >= existing.recorded_at
             # A paused or idle device can't clobber the device that is
             # playing; a device that starts playing always takes over.
-            blocked = (
-                existing is not None and not is_playing
-                and _another_device_is_playing(existing, device_id, now)
+            blocked = existing is not None and (
+                (not is_playing and _another_device_is_playing(existing, device_id, now))
+                # A heartbeat that hasn't seen another device's newer report
+                # loses to it: that device took over after the heartbeat's
+                # read, and the heartbeat's device will hand over on reply.
+                or (
+                    seen_ms is not None
+                    and existing.device_id
+                    and existing.device_id != device_id
+                    and existing.recorded_at_ms > seen_ms
+                )
             )
             if newer and not blocked:
                 UserPlaybackState.objects.update_or_create(
@@ -910,10 +1003,19 @@ def playback(request):
 # CSRF cookie rotated on re-login), so it stays exempt during the rollout.
 # It only records playback progress for tracks the session user can reach.
 # The new frontend uses /api/playback/, which requires the CSRF token.
+#
+# What stands in for the CSRF check: the body must be application/json (the
+# old player always sent that). A cross-origin page can only send JSON after
+# a CORS preflight, which this server never grants, whereas a plain HTML form
+# or a no-cors fetch (form-encoded or text/plain) needs none. Device fields
+# and is_playing are ignored here (see _update_playback). Remove this alias
+# once the old service worker is no longer in use.
 @csrf_exempt
 @api_view('POST')
 def legacy_update_playback_state(request):
-    return _update_playback(request)
+    if request.content_type != 'application/json':
+        return error_response(415, 'Expected an application/json body.')
+    return _update_playback(request, legacy=True)
 
 
 # --- Bookmarks ---
@@ -922,8 +1024,13 @@ def legacy_update_playback_state(request):
 def bookmarks(request):
     user = request.user
     if request.method == 'GET':
-        queryset = Bookmark.objects.filter(user=user).select_related('track', 'playlist').order_by('name', 'id')
-        return JsonResponse([bookmark_dto(b) for b in queryset], safe=False)
+        queryset = list(
+            Bookmark.objects.filter(user=user).select_related('track', 'playlist').order_by('name', 'id')
+        )
+        # One query each for which tracks/playlists the user can still reach.
+        track_ids = accessible_track_ids(user, [b.track_id for b in queryset])
+        playlist_ids = accessible_playlist_ids(user, [b.playlist_id for b in queryset])
+        return JsonResponse([bookmark_dto(b, user, track_ids, playlist_ids) for b in queryset], safe=False)
 
     data = request.data
     form = BookmarkForm(data={'name': data.get('name', '')})
@@ -935,7 +1042,7 @@ def bookmarks(request):
     track_id = _optional_id(data, 'track_id')
     if track_id is not None:
         # Explicit state from the client (what this device is playing now).
-        position = _float(data.get('position', 0))
+        position = _position(data.get('position', 0))
         if position is None:
             raise validation_error({'position': ['Enter a number.']})
         playlist_id = _optional_id(data, 'playlist_id')
@@ -948,15 +1055,19 @@ def bookmarks(request):
         bookmark.shuffle = _bool(data.get('shuffle', False))
     else:
         state = UserPlaybackState.objects.select_related('track', 'playlist').filter(user=user).first()
-        if state is None or state.track is None:
+        # The stored state may name a track or playlist the user has since
+        # lost access to (removed as an accessor).
+        if state is None or state.track_id not in accessible_track_ids(user, [state.track_id]):
             raise ApiError(400, 'No current playback state to bookmark.')
         bookmark.track = state.track
         bookmark.position = state.last_played_position
-        bookmark.playlist = state.playlist
+        bookmark.playlist = (
+            state.playlist if state.playlist_id in accessible_playlist_ids(user, [state.playlist_id]) else None
+        )
         bookmark.shuffle = state.shuffle
 
     bookmark.save()
-    return JsonResponse({'bookmark': bookmark_dto(bookmark)}, status=201)
+    return JsonResponse({'bookmark': bookmark_dto(bookmark, user)}, status=201)
 
 
 @api_view('DELETE')
@@ -968,23 +1079,32 @@ def bookmark_detail(request, bookmark_id):
 
 @api_view('POST')
 def play_bookmark(request, bookmark_id):
-    """Make the bookmark the current playback state. The caller starts playing
-    it right away, so it is recorded as playing on the caller's device: other
-    devices see the newer state and hand off."""
+    """Make the bookmark the current playback state, on the caller's device.
+
+    It is recorded as not playing (yet). The caller autoplays it, and its
+    player reports is_playing itself once audio actually starts. Recording
+    is_playing here, before the client has played anything, would make the
+    device that is really playing hand off even when the caller's play()
+    is then refused (autoplay policy), leaving nothing playing anywhere."""
     user = request.user
     bookmark = get_object_or_404(Bookmark.objects.select_related('track', 'playlist'), pk=bookmark_id, user=user)
-    if not bookmark.track:
+    # The bookmark may name a track the user can no longer reach (removed as
+    # an accessor of its playlist): treat it like a deleted track.
+    if not bookmark.track or bookmark.track_id not in accessible_track_ids(user, [bookmark.track_id]):
         raise ApiError(404, 'Bookmark has no associated track.')
+    playlist = (
+        bookmark.playlist if bookmark.playlist_id in accessible_playlist_ids(user, [bookmark.playlist_id]) else None
+    )
 
     UserPlaybackState.objects.update_or_create(
         user=user,
         defaults={
             'track': bookmark.track,
             'last_played_position': bookmark.position,
-            'playlist': bookmark.playlist,
+            'playlist': playlist,
             'shuffle': bookmark.shuffle,
             'recorded_at': timezone.now(),
-            'is_playing': True,
+            'is_playing': False,
             'device_id': str(request.data.get('device_id') or '')[:64],
             'device_name': str(request.data.get('device_name') or '')[:100],
         },

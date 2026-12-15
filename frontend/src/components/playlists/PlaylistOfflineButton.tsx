@@ -24,7 +24,8 @@ export default function PlaylistOfflineButton({ tracks }: { tracks: Track[] }) {
     label = offline.savedCount > 0 ? `Save remaining (${offline.total - offline.savedCount})` : 'Save for offline';
   }
 
-  // removeAll() asks for confirmation itself, as the old button did.
+  // removeAll() asks for confirmation itself, as the old button did. Both
+  // report storage failures (IndexedDB / Cache API) with a toast.
   const onClick = () => void (offline.allSaved ? offline.removeAll() : offline.saveAll());
 
   return (

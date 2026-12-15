@@ -1,7 +1,7 @@
 // Bookmarks modal (port of raw_base.html's #bookmarks-modal): save the
 // current position under a name, play a saved bookmark, delete one.
 
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Modal } from 'react-bootstrap';
 import { ApiError } from '../api/client';
 import { createBookmark, deleteBookmark, listBookmarks, playBookmark } from '../api/endpoints';
@@ -20,9 +20,16 @@ function CreateBookmarkForm({ onCreated }: { onCreated: (b: Bookmark) => void })
   const { position } = usePlayerTime();
   const toast = useToast();
   const [name, setName] = useState('');
+  // A ref as well as state: a second submit (double-click, Enter twice) can
+  // arrive before the re-render that disables the button.
+  const busyRef = useRef(false);
+  const [busy, setBusy] = useState(false);
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
+    if (busyRef.current) return;
+    busyRef.current = true;
+    setBusy(true);
     try {
       // What this device shows now; without a track the server falls back
       // to the stored playback state.
@@ -37,11 +44,14 @@ function CreateBookmarkForm({ onCreated }: { onCreated: (b: Bookmark) => void })
     } catch (err) {
       console.error('Error:', err);
       toast(errorMessage(err), 'error');
+    } finally {
+      busyRef.current = false;
+      setBusy(false);
     }
   };
 
   return (
-    <form id="create-bookmark-form" onSubmit={submit}>
+    <form id="create-bookmark-form" onSubmit={submit} aria-busy={busy}>
       <div className="input-group mb-3">
         <div className="d-flex flex-column">
           <div className="col-auto">
@@ -59,7 +69,7 @@ function CreateBookmarkForm({ onCreated }: { onCreated: (b: Bookmark) => void })
               value={name}
               onChange={(e) => setName(e.target.value)}
             />
-            <button className="btn btn-primary" type="submit">
+            <button className="btn btn-primary" type="submit" disabled={busy}>
               Save
             </button>
           </div>
@@ -73,6 +83,9 @@ export default function BookmarksModal({ show, onHide }: { show: boolean; onHide
   const player = usePlayer();
   const toast = useToast();
   const [bookmarks, setBookmarks] = useState<Bookmark[] | null>(null);
+  // The bookmark being started: further play clicks are ignored until it has loaded.
+  const playingRef = useRef<number | null>(null);
+  const [playingId, setPlayingId] = useState<number | null>(null);
 
   // Fresh list every time the modal opens.
   useEffect(() => {
@@ -94,6 +107,9 @@ export default function BookmarksModal({ show, onHide }: { show: boolean; onHide
   }, [show, toast]);
 
   const play = async (bookmark: Bookmark) => {
+    if (playingRef.current !== null) return;
+    playingRef.current = bookmark.id;
+    setPlayingId(bookmark.id);
     try {
       const { state } = await playBookmark(bookmark.id, { device_id: player.deviceId, device_name: player.deviceName });
       toast('Playback state updated.', 'success');
@@ -102,6 +118,9 @@ export default function BookmarksModal({ show, onHide }: { show: boolean; onHide
     } catch (err) {
       console.error('Error:', err);
       toast(errorMessage(err), 'error');
+    } finally {
+      playingRef.current = null;
+      setPlayingId(null);
     }
   };
 
@@ -146,6 +165,7 @@ export default function BookmarksModal({ show, onHide }: { show: boolean; onHide
                     type="button"
                     className="btn btn-sm btn-outline-primary play-bookmark-btn"
                     title="Play bookmark"
+                    disabled={playingId !== null}
                     onClick={() => void play(b)}
                   >
                     <i className="fas fa-play"></i>

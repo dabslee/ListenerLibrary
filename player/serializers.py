@@ -4,18 +4,47 @@ Shapes match the DTOs in docs/react-port.md (and frontend/src/api/types.ts).
 URLs are root-relative. Functions that serialize many tracks take
 pre-fetched lookup maps so a page of tracks costs a fixed number of queries.
 """
+import math
+
 from django.core.exceptions import ObjectDoesNotExist
 from django.db.models import Count, FloatField, Q, Sum, Value
 from django.db.models.functions import Coalesce
 from django.urls import reverse
 
-from .models import PlaylistItem, PodcastProgress, Track, UserTrackLastPlayed
+from .models import Playlist, PlaylistItem, PodcastProgress, Track, UserTrackLastPlayed
 
 GB = 1024 * 1024 * 1024
 
 
 def iso(dt):
     return dt.isoformat() if dt else None
+
+
+def finite(value, default=0):
+    """A stored float as a JSON-safe number: NaN/Infinity (rows written before
+    the API validated positions) become `default`. json.dumps would write
+    them as bare NaN/Infinity, which the browser's JSON.parse rejects."""
+    if value is None:
+        return default
+    return value if math.isfinite(value) else default
+
+
+def accessible_track_ids(user, track_ids):
+    """The subset of track_ids the user may still play (own, or in a playlist
+    shared with them). Bookmarks and the playback state keep a track that
+    was reachable when they were written; access can be revoked since."""
+    ids = {i for i in track_ids if i is not None}
+    if not ids:
+        return set()
+    return set(Track.objects.accessible_by(user).filter(pk__in=ids).values_list('pk', flat=True))
+
+
+def accessible_playlist_ids(user, playlist_ids):
+    """The subset of playlist_ids the user owns or is an accessor of."""
+    ids = {i for i in playlist_ids if i is not None}
+    if not ids:
+        return set()
+    return set(Playlist.objects.accessible_by(user).filter(pk__in=ids).values_list('pk', flat=True))
 
 
 def file_url(field):
@@ -64,10 +93,14 @@ def _transcript_status(track):
 
 def track_maps(user, track_ids):
     """Bulk-fetch this user's podcast progress and last-played times for the
-    given tracks, as {track_id: value} maps for track_dto."""
-    progress_map = dict(
-        PodcastProgress.objects.filter(user=user, track_id__in=track_ids).values_list('track_id', 'position')
-    )
+    given tracks, as {track_id: value} maps for track_dto. Progress values
+    are (position, recorded_at) pairs."""
+    progress_map = {
+        track_id: (position, recorded_at)
+        for track_id, position, recorded_at in PodcastProgress.objects.filter(
+            user=user, track_id__in=track_ids,
+        ).values_list('track_id', 'position', 'recorded_at')
+    }
     last_played_map = dict(
         UserTrackLastPlayed.objects.filter(user=user, track_id__in=track_ids).values_list('track_id', 'last_played')
     )
@@ -91,18 +124,26 @@ def track_dto(track, user, progress_map=None, last_played_map=None, playlist_ids
     if progress_map is None or last_played_map is None:
         progress_map, last_played_map = track_maps(user, [track.id])
     is_owner = track.owner_id == user.id
+    is_podcast = track.type == 'podcast'
+    position, position_recorded_at = progress_map.get(track.id, (0, None))
     data = {
         'id': track.id,
         'name': track.name,
         'artist': track.artist,
         'type': track.type,
-        'duration': track.duration or 0,
+        'duration': finite(track.duration),
         'file_size': track.file_size or 0,
         'icon_url': file_url(track.icon),
         'stream_url': reverse('stream_track', args=[track.id]),
         'download_url': reverse('download_track', args=[track.id]) if is_owner else None,
         # Resume positions are only kept for podcasts.
-        'position': progress_map.get(track.id, 0) if track.type == 'podcast' else 0,
+        'position': finite(position) if is_podcast else 0,
+        # When that position was recorded (epoch ms on the server clock; 0
+        # when there is none), so a client holding its own newer local
+        # progress can resolve newest-wins against page data.
+        'position_recorded_at_ms': (
+            int(position_recorded_at.timestamp() * 1000) if is_podcast and position_recorded_at else 0
+        ),
         'last_played': iso(last_played_map.get(track.id)),
         'transcript_status': _transcript_status(track),
         'is_owner': is_owner,
@@ -167,7 +208,7 @@ def playlist_summary_dto(playlist, user):
         'is_owner': playlist.owner_id == user.id,
         'owner_username': playlist.owner.username,
         'track_count': track_count,
-        'total_duration': total_duration,
+        'total_duration': finite(total_duration),
         'updated_at': iso(playlist.updated_at),
     }
 
@@ -188,12 +229,20 @@ def playlist_detail(playlist, user, search=None):
 # --- Playback state and bookmarks ---
 
 def playback_state_dto(state, user):
+    """The stored state, minus a track or playlist the user can no longer
+    reach (track: null makes clients ignore it)."""
     if state is None:
         return None
+    track = state.track
+    if track is not None and track.owner_id != user.id and not accessible_track_ids(user, [track.id]):
+        track = None
+    playlist = state.playlist
+    if playlist is not None and playlist.owner_id != user.id and not accessible_playlist_ids(user, [playlist.id]):
+        playlist = None
     return {
-        'track': track_dto(state.track, user) if state.track else None,
-        'position': state.last_played_position,
-        'playlist': playlist_ref(state.playlist),
+        'track': track_dto(track, user) if track else None,
+        'position': finite(state.last_played_position),
+        'playlist': playlist_ref(playlist),
         'shuffle': state.shuffle,
         'is_playing': state.is_playing,
         'device_id': state.device_id,
@@ -202,12 +251,22 @@ def playback_state_dto(state, user):
     }
 
 
-def bookmark_dto(bookmark):
+def bookmark_dto(bookmark, user, track_ids=None, playlist_ids=None):
+    """A bookmark for its user. A track or playlist the user can no longer
+    reach shows as null, like a deleted one. track_ids / playlist_ids are the
+    accessible ids (accessible_*_ids) when serializing many; without them
+    this bookmark's are looked up."""
+    if track_ids is None:
+        track_ids = accessible_track_ids(user, [bookmark.track_id])
+    if playlist_ids is None:
+        playlist_ids = accessible_playlist_ids(user, [bookmark.playlist_id])
+    track = bookmark.track if bookmark.track_id in track_ids else None
+    playlist = bookmark.playlist if bookmark.playlist_id in playlist_ids else None
     return {
         'id': bookmark.id,
         'name': bookmark.name,
-        'track': {'id': bookmark.track.id, 'name': bookmark.track.name} if bookmark.track else None,
-        'position': bookmark.position,
-        'playlist': playlist_ref(bookmark.playlist),
+        'track': {'id': track.id, 'name': track.name} if track else None,
+        'position': finite(bookmark.position),
+        'playlist': playlist_ref(playlist),
         'shuffle': bookmark.shuffle,
     }

@@ -8,6 +8,7 @@ import './styles/themes.css';
 import App from './App';
 import { AuthProvider } from './auth/AuthContext';
 import { AppModalsProvider } from './components/AppModals';
+import { AppErrorBoundary } from './components/ErrorBoundary';
 import { ToastProvider } from './components/Toasts';
 import { registerServiceWorker } from './offline';
 import { PlayerProvider } from './player/PlayerProvider';
@@ -19,16 +20,18 @@ registerServiceWorker();
 // auth (so it knows whose state to sync).
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
-    <BrowserRouter>
-      <ToastProvider>
-        <AuthProvider>
-          <PlayerProvider>
-            <AppModalsProvider>
-              <App />
-            </AppModalsProvider>
-          </PlayerProvider>
-        </AuthProvider>
-      </ToastProvider>
-    </BrowserRouter>
+    <AppErrorBoundary>
+      <BrowserRouter>
+        <ToastProvider>
+          <AuthProvider>
+            <PlayerProvider>
+              <AppModalsProvider>
+                <App />
+              </AppModalsProvider>
+            </PlayerProvider>
+          </AuthProvider>
+        </ToastProvider>
+      </BrowserRouter>
+    </AppErrorBoundary>
   </StrictMode>,
 );

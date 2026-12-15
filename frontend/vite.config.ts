@@ -12,7 +12,10 @@ export default defineConfig(({ command }) => ({
   build: {
     outDir: 'dist',
     emptyOutDir: true,
-    sourcemap: true,
+    // No source maps by default: dist/ is collected into /static/ and served
+    // publicly, one 2.7 MB map per deploy. BUILD_SOURCEMAP=1 npm run build
+    // writes them for a local debugging build.
+    sourcemap: process.env.BUILD_SOURCEMAP === '1',
   },
   server: {
     port: 5173,

@@ -231,6 +231,17 @@ export function summarizePlaylist(snap: OfflineSnapshot, ids: readonly number[])
   };
 }
 
+/**
+ * Content types that can't be a track's audio: a page (the login page, or
+ * the SPA shell it is served as), an API error, plain text. Same rule as
+ * isPlayableRecord in public/sw.js. Anything else is accepted, since Django
+ * guesses the type from the file name and may answer application/octet-stream
+ * or video/* for audio files.
+ */
+export function isNonAudioContentType(contentType: string): boolean {
+  return /^\s*text\/|html|json|xml/i.test(contentType);
+}
+
 // ---- Streaming fetch with progress -------------------------------------------
 async function fetchWithProgress(
   fetchFn: typeof fetch,
@@ -240,6 +251,13 @@ async function fetchWithProgress(
   const response = await fetchFn(url, { credentials: 'same-origin' });
   if (!response.ok) throw new Error(`HTTP ${response.status}`);
   const contentType = response.headers.get('Content-Type') || 'application/octet-stream';
+  // A lost session turns the stream URL into a redirect to /login/, which
+  // fetch follows to a 200 HTML page. Storing that would make the service
+  // worker answer the track with HTML from then on, online too.
+  if (response.redirected || isNonAudioContentType(contentType)) {
+    void response.body?.cancel().catch(() => {});
+    throw new Error(`Not audio: ${response.redirected ? 'redirected to ' + response.url : contentType}`);
+  }
   const total = parseInt(response.headers.get('Content-Length') || '0', 10) || 0;
 
   if (!response.body || typeof response.body.getReader !== 'function') {
@@ -399,6 +417,7 @@ export function createOfflineStore(deps: StoreDeps): OfflineStore {
         setProgress(track, loadedBytes, total);
       });
 
+      if (!result.blob.size) throw new Error('Empty response');
       await db.putAudio(key, result.blob, result.contentType);
       await db.putTrack({ ...track, size: result.blob.size, key, savedAt: deps.now() });
 

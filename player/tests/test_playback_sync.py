@@ -1,5 +1,6 @@
 from datetime import timedelta
 
+from django.conf import settings
 from django.test import Client
 from django.utils import timezone
 
@@ -276,6 +277,45 @@ class ActiveDeviceGuardTests(ApiTestCase):
         self.assertEqual(PodcastProgress.objects.get(user=self.user, track=podcast).position, 40)
 
 
+    def test_heartbeat_loses_to_a_takeover_it_has_not_seen(self):
+        # The laptop's heartbeat read the state before the phone took over;
+        # its capture is newer than the takeover but must not undo it.
+        self.playing_elsewhere(age=timedelta(seconds=1))
+        stored = UserPlaybackState.objects.get(user=self.user)
+        seen = ms(stored.recorded_at) - 2000
+        data = self.post_state(
+            is_playing=True, recorded_at=ms(timezone.now()), seen_recorded_at_ms=seen,
+        ).json()
+        self.assertFalse(data['applied_state'])
+        self.assertEqual(UserPlaybackState.objects.get(user=self.user).device_id, 'phone')
+        self.assertEqual(data['state']['device_id'], 'phone')
+
+    def test_heartbeat_that_saw_the_stored_state_applies(self):
+        self.playing_elsewhere(age=timedelta(seconds=1))
+        stored = UserPlaybackState.objects.get(user=self.user)
+        data = self.post_state(is_playing=True, seen_recorded_at_ms=ms(stored.recorded_at)).json()
+        self.assertTrue(data['applied_state'])
+        self.assertEqual(UserPlaybackState.objects.get(user=self.user).device_id, 'laptop')
+
+    def test_heartbeat_over_its_own_newer_state_applies(self):
+        # The stored row is this device's own: nothing to protect.
+        self.playing_elsewhere(age=timedelta(seconds=1))
+        data = self.post_state(device_id='phone', is_playing=True, seen_recorded_at_ms=0).json()
+        self.assertTrue(data['applied_state'])
+
+    def test_heartbeat_with_no_stored_state_applies(self):
+        self.assertTrue(self.post_state(is_playing=True, seen_recorded_at_ms=0).json()['applied_state'])
+
+    def test_legacy_alias_ignores_seen_recorded_at(self):
+        UserPlaybackState.objects.create(
+            user=self.user, track=self.song, last_played_position=100,
+            recorded_at=timezone.now() - timedelta(seconds=60), device_id='phone',
+        )
+        data = self.post_json(LEGACY_URL, {
+            'track_id': self.other_song.id, 'position': 3, 'seen_recorded_at_ms': 0,
+        }).json()
+        self.assertTrue(data['applied_state'])
+
 class PlaybackCsrfTests(ApiTestCase):
     def setUp(self):
         self.user = self.make_user()
@@ -291,7 +331,7 @@ class PlaybackCsrfTests(ApiTestCase):
 
     def test_new_endpoint_accepts_token(self):
         self.csrf_client.get('/api/session/')
-        token = self.csrf_client.cookies['csrftoken'].value
+        token = self.csrf_client.cookies[settings.CSRF_COOKIE_NAME].value
         response = self.post_json(
             PLAYBACK_URL, {'track_id': self.song.id, 'position': 1},
             client=self.csrf_client, HTTP_X_CSRFTOKEN=token,

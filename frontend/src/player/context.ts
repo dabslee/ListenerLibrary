@@ -13,6 +13,12 @@ import type { PlaybackState, PlaylistRef, Track } from '../api/types';
  */
 export type PlayableTrack = Pick<Track, 'id' | 'name' | 'artist' | 'type' | 'duration' | 'icon_url' | 'stream_url'> & {
   position?: number;
+  /**
+   * When the server recorded `position` (epoch ms, server clock), if the API
+   * says. Lets newest-wins decide between it and this device's saved
+   * progress; without it the player falls back to heuristics.
+   */
+  position_recorded_at_ms?: number | null;
 };
 
 export interface PlayOptions {
@@ -46,6 +52,13 @@ export interface AudioErrorInfo {
   details: string;
 }
 
+export interface SleepTimerApi {
+  state: SleepTimerState;
+  start(minutes: number): void;
+  cancel(): void;
+  togglePause(): void;
+}
+
 export interface PlayerApi {
   // --- state ---
   currentTrack: PlayableTrack | null;
@@ -60,7 +73,6 @@ export interface PlayerApi {
   hasNext: boolean;
   /** Set while the state shown came from another device and this one hasn't taken over. */
   remoteDevice: RemoteDevice | null;
-  sleepTimer: SleepTimerState;
   audioError: AudioErrorInfo | null;
   deviceId: string;
   deviceName: string;
@@ -81,10 +93,13 @@ export interface PlayerApi {
   toggleShuffle(): void;
   setPlaybackRate(rate: number): void;
 
-  /** Best-known progress for a podcast: live/local position, else `fallback` (the server value). */
-  getPodcastPosition(trackId: number, fallback: number): number;
+  /**
+   * Best-known progress for a podcast: live/local position, else `fallback`
+   * (the server value). Pass the server value's recorded_at when known.
+   */
+  getPodcastPosition(trackId: number, fallback: number, fallbackRecordedAtMs?: number | null): number;
 
-  // --- sleep timer ---
+  // --- sleep timer (stable; the countdown itself is in useSleepTimerControls()) ---
   startSleepTimer(minutes: number): void;
   cancelSleepTimer(): void;
   toggleSleepTimerPause(): void;
@@ -93,6 +108,23 @@ export interface PlayerApi {
   setDeviceName(name: string): void;
   clearAudioError(): void;
 }
+
+/** The playback actions alone. All stable: the value never changes. */
+export type PlayerActions = Pick<
+  PlayerApi,
+  | 'playTrack'
+  | 'playPlaylist'
+  | 'loadPlaybackState'
+  | 'play'
+  | 'pause'
+  | 'togglePlay'
+  | 'seek'
+  | 'skip'
+  | 'next'
+  | 'prev'
+  | 'toggleShuffle'
+  | 'setPlaybackRate'
+>;
 
 /** Fast-changing time info, split out so lists don't re-render 4x a second. */
 export interface PlayerTime {
@@ -103,6 +135,13 @@ export interface PlayerTime {
 
 export const PlayerContext = createContext<PlayerApi | null>(null);
 export const PlayerTimeContext = createContext<PlayerTime>({ position: 0, duration: 0 });
+/**
+ * The stable playback actions, for components that only start playback
+ * (track rows): unlike usePlayer(), they don't re-render when state changes.
+ */
+export const PlayerActionsContext = createContext<PlayerActions | null>(null);
+/** The sleep timer, split out because its countdown ticks every second. */
+export const SleepTimerContext = createContext<SleepTimerApi | null>(null);
 
 export function usePlayer(): PlayerApi {
   const ctx = useContext(PlayerContext);
@@ -110,6 +149,20 @@ export function usePlayer(): PlayerApi {
   return ctx;
 }
 
+/** Stable playback actions; using these doesn't subscribe to player state. */
+export function usePlayerActions(): PlayerActions {
+  const ctx = useContext(PlayerActionsContext);
+  if (!ctx) throw new Error('usePlayerActions must be used inside PlayerProvider');
+  return ctx;
+}
+
 export function usePlayerTime(): PlayerTime {
   return useContext(PlayerTimeContext);
+}
+
+/** The sleep timer and its countdown. Only the few components that show it should subscribe. */
+export function useSleepTimerControls(): SleepTimerApi {
+  const ctx = useContext(SleepTimerContext);
+  if (!ctx) throw new Error('useSleepTimerControls must be used inside PlayerProvider');
+  return ctx;
 }

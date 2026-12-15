@@ -56,3 +56,16 @@ class StreamTrackTests(ApiTestCase):
         response = self.client.get(self.url)
         self.assertEqual(response.status_code, 302)
         self.assertTrue(response['Location'].startswith('/login/?next='))
+
+    def test_anonymous_navigation_is_redirected_to_spa_login(self):
+        response = self.client.get(self.url, headers={'Sec-Fetch-Mode': 'navigate'})
+        self.assertEqual(response.status_code, 302)
+
+    def test_anonymous_media_or_fetch_request_gets_401_not_login_page(self):
+        # An <audio> element (no-cors) or the offline download fetch (cors)
+        # must not receive the login page's HTML in place of audio.
+        for mode in ('no-cors', 'cors', 'same-origin'):
+            response = self.client.get(self.url, headers={'Sec-Fetch-Mode': mode})
+            self.assertEqual(response.status_code, 401, mode)
+            self.assertNotIn('Location', response)
+            self.assertEqual(response['Content-Type'], 'text/plain')

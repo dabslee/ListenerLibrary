@@ -54,7 +54,7 @@ class TrackListTests(ApiTestCase):
 
     def test_track_dto(self):
         podcast = self.make_track(self.user, 'Episode', type='podcast', artist='Host', duration=61.5)
-        PodcastProgress.objects.create(user=self.user, track=podcast, position=30)
+        progress = PodcastProgress.objects.create(user=self.user, track=podcast, position=30)
         Transcript.objects.create(track=podcast, status='pending')
         [dto] = self.client.get('/api/tracks/').json()['results']
         self.assertEqual(dto['id'], podcast.id)
@@ -66,10 +66,17 @@ class TrackListTests(ApiTestCase):
         self.assertEqual(dto['stream_url'], f'/track/{podcast.id}/stream/')
         self.assertEqual(dto['download_url'], f'/track/{podcast.id}/download/')
         self.assertEqual(dto['position'], 30)
+        self.assertEqual(dto['position_recorded_at_ms'], int(progress.recorded_at.timestamp() * 1000))
         self.assertIsNone(dto['last_played'])
         self.assertEqual(dto['transcript_status'], 'pending')
         self.assertTrue(dto['is_owner'])
         self.assertEqual(dto['playlist_ids'], [])
+
+    def test_position_recorded_at_is_zero_without_progress(self):
+        self.make_track(self.user, 'Song', type='song')
+        [dto] = self.client.get('/api/tracks/').json()['results']
+        self.assertEqual(dto['position'], 0)
+        self.assertEqual(dto['position_recorded_at_ms'], 0)
 
     def test_list_query_count_is_constant(self):
         def count_queries():

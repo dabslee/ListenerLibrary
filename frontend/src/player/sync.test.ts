@@ -46,7 +46,7 @@ describe('local capture', () => {
     const local = await readLocal(user);
     expect(local.state).toMatchObject({ key: 'playbackState', userId: user, position: 120, recordedAt: 1_000, synced: false });
     expect(local.state?.track).toMatchObject({ id: 7, stream_url: '/track/7/stream/', type: 'podcast' });
-    expect(local.podcastOverrides.get(7)).toBe(120);
+    expect(local.podcastOverrides.get(7)).toEqual({ position: 120, recordedAt: 1_000 });
   });
 
   it('stops overriding once synced', async () => {
@@ -70,6 +70,12 @@ describe('local capture', () => {
       ...device,
     });
   });
+
+  it('adds what a heartbeat read before reporting', () => {
+    expect(stateBody(capture(), device, 900)).toMatchObject({ recorded_at: 1_000, seen_recorded_at_ms: 900 });
+    expect(stateBody(capture(), device, 0)).toMatchObject({ seen_recorded_at_ms: 0 });
+    expect('seen_recorded_at_ms' in stateBody(capture(), device)).toBe(false);
+  });
 });
 
 describe('replayOffline', () => {
@@ -77,8 +83,8 @@ describe('replayOffline', () => {
     const user = newUser();
     await writeCapture(user, capture());
     const post = vi.fn(async (_b: PlaybackUpdate) => ok());
-    const cleared = await replayOffline(user, { device, post });
-    expect(cleared).toEqual([]);
+    const result = await replayOffline(user, { device, post });
+    expect(result).toEqual({ cleared: [], applied: [{ trackId: 7, recordedAt: 1_000 }], incomplete: false });
     const bodies = post.mock.calls.map(([b]) => b);
     expect(bodies).toContainEqual({ track_id: 7, position: 120, recorded_at: 1_000, podcast_only: true });
     expect(bodies).toContainEqual(expect.objectContaining({ track_id: 7, is_playing: false, device_id: 'dev' }));
@@ -88,19 +94,21 @@ describe('replayOffline', () => {
   it('reports podcasts where the cloud was fresher', async () => {
     const user = newUser();
     await writeCapture(user, capture());
-    const cleared = await replayOffline(user, { device, post: async (b) => ok(!b.podcast_only) });
-    expect(cleared).toEqual([7]);
+    const result = await replayOffline(user, { device, post: async (b) => ok(!b.podcast_only) });
+    expect(result.cleared).toEqual([7]);
+    expect(result.applied).toEqual([]);
   });
 
   it('drops 404s, keeps other failures queued, stops when offline', async () => {
     const user = newUser();
     await writeCapture(user, capture());
-    await replayOffline(user, {
+    const first = await replayOffline(user, {
       device,
       post: async (b) => {
         throw new ApiError(b.podcast_only ? 404 : 500, 'nope');
       },
     });
+    expect(first.incomplete).toBe(true);
     let records = (await db.getAllSync()).filter((r) => r.userId === user);
     expect(records.find((r) => r.key === 'podcast:7')?.synced).toBe(true);
     expect(records.find((r) => r.key === 'playbackState')?.synced).toBe(false);
@@ -108,7 +116,7 @@ describe('replayOffline', () => {
     const post = vi.fn(async () => {
       throw new TypeError('Failed to fetch');
     });
-    await replayOffline(user, { device, post });
+    expect((await replayOffline(user, { device, post })).incomplete).toBe(true);
     expect(post).toHaveBeenCalledTimes(1);
     records = (await db.getAllSync()).filter((r) => r.userId === user);
     expect(records.find((r) => r.key === 'playbackState')?.synced).toBe(false);
@@ -123,7 +131,9 @@ describe('replayOffline', () => {
     await writeCapture(other, capture({ recordedAt: 2_000 }));
     await writeCapture(user, capture({ track: { ...podcast, type: 'song' } }));
     const post = vi.fn(async (_b: PlaybackUpdate) => ok());
-    await replayOffline(user, { device, post, skipState: () => true });
+    const result = await replayOffline(user, { device, post, skipState: () => true });
     expect(post).not.toHaveBeenCalled();
+    // Skipped while playing is not a failure to retry: the heartbeat reports the state.
+    expect(result.incomplete).toBe(false);
   });
 });

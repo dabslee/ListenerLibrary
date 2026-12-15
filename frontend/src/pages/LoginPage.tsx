@@ -1,18 +1,27 @@
 // Login (port of registration/login.html). Once the session has a user,
 // whether from this form or an existing login, go to ?next= (or home).
 
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { Link, Navigate, useSearchParams } from 'react-router';
 import { ApiError } from '../api/client';
-import { useAuth } from '../auth/AuthContext';
+import { useAuth, useOfflineGuest } from '../auth/AuthContext';
+import { resolveNext, type NextTarget } from '../lib/nextUrl';
 
-/** Only follow same-site paths, never "//host" or absolute URLs (open redirect). */
-function safeNext(next: string | null): string {
-  return next && next.startsWith('/') && !next.startsWith('//') ? next : '/';
+/** Leave the SPA for a Django-served ?next= (a download, an accounts page). */
+function ServerRedirect({ href }: { href: string }) {
+  useEffect(() => {
+    window.location.replace(href);
+  }, [href]);
+  return null;
+}
+
+function AfterLogin({ target }: { target: NextTarget }) {
+  return target.kind === 'server' ? <ServerRedirect href={target.href} /> : <Navigate to={target.path} replace />;
 }
 
 export default function LoginPage() {
   const { user, login } = useAuth();
+  const offlineGuest = useOfflineGuest();
   const [params] = useSearchParams();
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
@@ -20,7 +29,7 @@ export default function LoginPage() {
   const [submitting, setSubmitting] = useState(false);
 
   if (user === undefined) return null; // session probe in flight
-  if (user) return <Navigate to={safeNext(params.get('next'))} replace />;
+  if (user) return <AfterLogin target={resolveNext(params.get('next'), window.location.origin)} />;
 
   const onSubmit = async (e: FormEvent) => {
     e.preventDefault();
@@ -50,6 +59,12 @@ export default function LoginPage() {
         <div className="card mt-4">
           <div className="card-body">
             <h2 className="card-title text-center mb-4">Log In</h2>
+            {offlineGuest && (
+              <div className="alert alert-warning small">
+                The server can't be reached right now, so logging in may not work. Tracks saved on this device are still available in{' '}
+                <Link to="/downloads/">Downloads</Link>.
+              </div>
+            )}
             <form onSubmit={onSubmit}>
               {errors.length > 0 && (
                 <div className="alert alert-danger">

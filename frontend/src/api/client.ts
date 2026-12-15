@@ -32,6 +32,12 @@ export function getCookie(name: string): string | null {
   return null;
 }
 
+/** The CSRF token Django expects in X-CSRFToken. Production names the
+ *  cookie __Host-csrftoken (see settings.py); DEBUG keeps csrftoken. */
+export function getCsrfToken(): string | null {
+  return getCookie('__Host-csrftoken') ?? getCookie('csrftoken');
+}
+
 type Body = FormData | object | undefined;
 
 // Listeners told when any request comes back 401 (session expired).
@@ -59,7 +65,7 @@ export async function request<T>(method: string, url: string, body?: Body, opts:
     payload = JSON.stringify(body);
   }
   if (method !== 'GET' && method !== 'HEAD') {
-    const token = getCookie('csrftoken');
+    const token = getCsrfToken();
     if (token) headers['X-CSRFToken'] = token;
   }
 

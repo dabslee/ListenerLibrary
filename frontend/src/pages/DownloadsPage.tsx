@@ -3,13 +3,14 @@
 // offline.js's renderDownloadsPage. Works offline: the list comes from
 // IndexedDB and the service worker serves the saved audio.
 
-import { useMemo, useState } from 'react';
+import { memo, useMemo, useState } from 'react';
 import { Link } from 'react-router';
 import type { OfflineTrack } from '../offline/db';
 import { useOfflineSnapshot, useOfflineTrack } from '../offline';
 import type { DownloadTrack, ProgressEntry } from '../offline/store';
 import { formatTime } from '../lib/format';
-import { usePlayer, type PlayableTrack } from '../player/context';
+import { isRowActivationKey } from '../lib/rowKeys';
+import { usePlayerActions, type PlayableTrack } from '../player/context';
 
 /** Sizes as the old Downloads page showed them: "12.3 MB", "1.25 GB". */
 function formatStoredBytes(bytes: number | undefined): string {
@@ -71,13 +72,15 @@ function toPlayable(track: OfflineTrack): PlayableTrack {
   };
 }
 
-function SavedItem({ track }: { track: OfflineTrack }) {
-  const player = usePlayer();
+// Memoized, and only uses the stable player actions: download progress
+// re-renders the page often, and the saved rows needn't follow.
+const SavedItem = memo(function SavedItem({ track }: { track: OfflineTrack }) {
+  const { playTrack } = usePlayerActions();
   const playable = useMemo(() => toPlayable(track), [track]);
   const { remove } = useOfflineTrack(playable);
   // Podcasts resume from the player's best-known position (no `position`
   // passed), like the old page's playTrack(..., 0, ...) did.
-  const play = () => player.playTrack(playable);
+  const play = () => playTrack(playable);
 
   return (
     <div className="list-group-item d-flex justify-content-between align-items-center">
@@ -88,7 +91,7 @@ function SavedItem({ track }: { track: OfflineTrack }) {
         tabIndex={0}
         onClick={play}
         onKeyDown={(e) => {
-          if (e.key === 'Enter' || e.key === ' ') {
+          if (e.target === e.currentTarget && isRowActivationKey(e)) {
             e.preventDefault();
             play();
           }
@@ -122,7 +125,7 @@ function SavedItem({ track }: { track: OfflineTrack }) {
       </button>
     </div>
   );
-}
+});
 
 export default function DownloadsPage() {
   const snap = useOfflineSnapshot();

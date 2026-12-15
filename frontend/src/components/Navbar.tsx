@@ -5,10 +5,11 @@
 import { useState, type KeyboardEvent } from 'react';
 import { Badge, Nav, Navbar as BsNavbar, NavDropdown } from 'react-bootstrap';
 import { Link, NavLink, useLocation, useNavigate } from 'react-router';
-import { useAuth } from '../auth/AuthContext';
+import { useAuth, useOfflineGuest } from '../auth/AuthContext';
 import { parseTheme, THEMES, useTheme } from '../lib/theme';
-import { usePlayer } from '../player/context';
+import { useSleepTimerControls } from '../player/context';
 import { useAppModals } from './AppModals';
+import { useToast } from './Toasts';
 
 /** Sleep timer countdown as m:ss (minutes are not rolled into hours, as before). */
 function formatCountdown(ms: number): string {
@@ -20,7 +21,11 @@ function formatCountdown(ms: number): string {
 
 export default function Navbar() {
   const { user, logout } = useAuth();
-  const { sleepTimer } = usePlayer();
+  const offlineGuest = useOfflineGuest();
+  const toast = useToast();
+  // The countdown ticks every second: read it from the sleep-timer context so
+  // only the navbar re-renders, not every usePlayer() consumer.
+  const { state: sleepTimer } = useSleepTimerControls();
   const { openSleepTimer, openBookmarks } = useAppModals();
   const [theme, setTheme] = useTheme();
   const location = useLocation();
@@ -43,6 +48,9 @@ export default function Navbar() {
   const onTimerBadgeKey = (e: KeyboardEvent) => {
     if (e.key === 'Enter' || e.key === ' ') {
       e.preventDefault();
+      // Space here opens the timer; keep it from also reaching the player's
+      // document-level Space = play/pause shortcut.
+      e.stopPropagation();
       showSleepTimer();
     }
   };
@@ -50,6 +58,10 @@ export default function Navbar() {
   const handleLogout = async () => {
     try {
       await logout();
+    } catch {
+      // AuthContext has already logged this device out; the server session
+      // could not be ended (offline, or the server is down).
+      toast('Could not reach the server; you are logged out on this device only.', 'warning');
     } finally {
       navigate('/login/');
     }
@@ -168,6 +180,11 @@ export default function Navbar() {
             ) : (
               user === null && (
                 <>
+                  {offlineGuest && (
+                    <Nav.Link as={NavLink} to="/downloads/">
+                      Downloads
+                    </Nav.Link>
+                  )}
                   <Nav.Link as={NavLink} to="/login/">
                     Login
                   </Nav.Link>

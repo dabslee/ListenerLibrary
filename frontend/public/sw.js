@@ -4,7 +4,11 @@
  * Served by Django from the site root (/sw.js, with Service-Worker-Allowed: /
  * and Cache-Control: no-cache) so its scope covers the whole origin. Django
  * replaces __SW_VERSION__ with a hash of the built index.html, so every
- * deploy installs a fresh worker that precaches the new bundles.
+ * frontend deploy installs a fresh worker that precaches the new bundles.
+ * A deploy that changes only the backend keeps the same version, so nothing
+ * here may depend on a new version to pick up a changed file: only the
+ * content-hashed bundles (/static/assets/) are served cache-first; other
+ * static files go to the network first.
  *
  * Responsibilities:
  *   1. Precache the SPA shell (/ plus the hashed bundles it references) so
@@ -35,6 +39,19 @@ const SHELL_EXTRAS = ['/static/images/logo.png', '/manifest.webmanifest'];
 
 const STREAM_RE = /^\/track\/\d+\/stream\/?$/;
 
+// How long a network-first request may take before the cached copy is used
+// instead. Offline, fetch fails at once; this covers connections that are up
+// but pass no traffic (captive Wi-Fi, one bar on a train), where fetch can
+// hang for minutes and navigator.onLine stays true. With nothing cached the
+// request keeps waiting for the network.
+const NETWORK_TIMEOUT_MS = 4000;
+// The session probe has no cached copy (see API_NO_CACHE_RE); past this it
+// fails like a network error, which AuthContext treats as offline: it uses
+// the user it remembered instead of rendering nothing until fetch gives up.
+// API calls made after that still reach the server, and a 401 logs out.
+const SESSION_TIMEOUT_MS = 6000;
+const SESSION_PATH = '/api/session/';
+
 // API GETs that must always hit the network:
 //   /api/session/   AuthContext treats a failed probe as "offline" and falls
 //                   back to the user it remembered; a cached answer would hide
@@ -59,14 +76,67 @@ function routeRequest(request, url, origin) {
     if (STREAM_RE.test(path)) return 'audio';
     if (path.startsWith('/media/')) return 'media';
     if (path.startsWith('/api/')) {
+        if (path === SESSION_PATH) return 'session';
         if (API_NO_CACHE_RE.test(path) || url.searchParams.get('search')) return null;
         return 'api';
     }
     if (request.mode === 'navigate') {
         return DJANGO_PAGE_RE.test(path) ? null : 'navigate';
     }
+    // Content-hashed bundles and fonts: a changed file gets a new name.
+    if (path.startsWith('/static/assets/')) return 'asset';
+    // Django admin's own CSS/JS (admin pages are controlled clients too):
+    // never served from a cache that a Django upgrade wouldn't invalidate.
+    if (path.startsWith('/static/admin/')) return null;
+    // Unhashed files (logo, manifest) can change in a backend-only deploy.
     if (path.startsWith('/static/') || path === '/manifest.webmanifest') return 'static';
     return null;
+}
+
+const TIMED_OUT = { timedOut: true };
+
+// Settle like `promise`, or resolve with TIMED_OUT after `ms` if it hasn't
+// settled by then (the promise itself keeps running).
+function withTimeout(promise, ms) {
+    return new Promise(function (resolve, reject) {
+        const timer = setTimeout(function () { resolve(TIMED_OUT); }, ms);
+        promise.then(
+            function (value) { clearTimeout(timer); resolve(value); },
+            function (err) { clearTimeout(timer); reject(err); }
+        );
+    });
+}
+
+// Network-first with a deadline. `network` is the in-flight fetch; `fallback`
+// returns the cached copy (or undefined). The network answer wins if it comes
+// within NETWORK_TIMEOUT_MS; a network error, or a timeout with something
+// cached, uses the fallback. With nothing cached it keeps waiting for the
+// network, and a network error becomes Response.error() so callers see a
+// network failure (not an HTTP status) and treat it as offline.
+async function networkFirst(network, fallback) {
+    let result;
+    try {
+        result = await withTimeout(network, NETWORK_TIMEOUT_MS);
+    } catch (e) {
+        return (await fallback()) || Response.error();
+    }
+    if (result !== TIMED_OUT) return result;
+    const cached = await fallback();
+    if (cached) return cached;
+    try {
+        return await network;
+    } catch (e) {
+        return (await fallback()) || Response.error();
+    }
+}
+
+// A saved record that can't be the track's audio: the login page or SPA shell
+// stored by a download made after the session ended, or an empty body. Same
+// content-type rule as isNonAudioContentType in src/offline/store.ts.
+function isPlayableRecord(record) {
+    if (!record || !record.blob || !record.blob.size) return false;
+    const type = record.contentType || record.blob.type || '';
+    return !/^\s*text\/|html|json|xml/i.test(type);
 }
 
 // Script/style URLs of the built bundles referenced by index.html.
@@ -188,7 +258,9 @@ async function handleAudio(request) {
         const url = new URL(request.url);
         const key = url.origin + url.pathname;
         const record = await self.OfflineDB.getAudio(key);
-        if (record && record.blob) {
+        // A bad record falls through to the network, so the track still
+        // plays online (the user can re-save it from the Downloads page).
+        if (isPlayableRecord(record)) {
             return buildAudioResponse(request, record);
         }
     } catch (e) {
@@ -199,8 +271,8 @@ async function handleAudio(request) {
 
 // Cache-first: serve from `cacheName`, else fetch and store successful
 // responses. Used for artwork (so saved tracks show their icon offline) and
-// for /static/ (hashed bundles are immutable; the rest change only with a
-// deploy, which brings a new shell cache).
+// for the content-hashed bundles under /static/assets/, which never change
+// under the same name.
 async function cacheFirst(request, cacheName) {
     const cache = await caches.open(cacheName);
     const cached = await cache.match(request);
@@ -217,39 +289,62 @@ async function cacheFirst(request, cacheName) {
 }
 
 // Network-first for API reads, falling back to the last good response so the
-// library, playlists and transcripts show while offline.
-async function handleApi(request) {
+// library, playlists and transcripts show while offline or on a connection
+// too slow to answer in time. The fetch keeps running after a timeout
+// (`waitUntil` keeps the worker alive for it) and still refreshes the cache.
+async function handleApi(request, waitUntil) {
     const cache = await caches.open(API_CACHE);
-    try {
-        const response = await fetch(request);
+    const network = fetch(request).then(function (response) {
         if (response.ok) {
-            cache.put(request, response.clone());
-        } else if (response.status === 401 || response.status === 404) {
+            return cache.put(request, response.clone()).catch(function () { /* ignore */ })
+                .then(function () { return response; });
+        }
+        if (response.status === 401 || response.status === 404) {
             cache.delete(request);
         }
         return response;
-    } catch (e) {
-        const cached = await cache.match(request);
-        // Nothing cached: fail like the network did, so callers still see a
-        // network error (not an HTTP status) and treat it as offline.
-        return cached || Response.error();
-    }
+    });
+    waitUntil(network.catch(function () { /* handled below */ }));
+    return networkFirst(network, function () { return cache.match(request); });
 }
 
 // Network-first for page navigations, falling back to the cached SPA shell,
-// which routes client-side (so every SPA route opens offline).
+// which routes client-side (so every SPA route opens offline, and opens on a
+// connection that passes no traffic instead of staying blank).
 async function handleNavigation(request) {
-    try {
-        return await fetch(request);
-    } catch (e) {
+    const response = await networkFirst(fetch(request), async function () {
         const cache = await caches.open(SHELL_CACHE);
-        const shell = await cache.match(SHELL_URL);
-        if (shell) return shell;
-        return new Response('You are offline.', {
-            status: 503,
-            headers: { 'Content-Type': 'text/plain' },
-        });
-    }
+        return cache.match(SHELL_URL);
+    });
+    if (response.type !== 'error') return response;
+    return new Response('You are offline.', {
+        status: 503,
+        headers: { 'Content-Type': 'text/plain' },
+    });
+}
+
+// Unhashed static files (logo, manifest): network-first so a backend-only
+// deploy's changes show up, with the precached copy for offline use.
+async function handleStatic(request, waitUntil) {
+    const cache = await caches.open(SHELL_CACHE);
+    const network = fetch(request).then(function (response) {
+        if (response.ok) {
+            return cache.put(request, response.clone()).catch(function () { /* ignore */ })
+                .then(function () { return response; });
+        }
+        return response;
+    });
+    waitUntil(network.catch(function () { /* handled below */ }));
+    return networkFirst(network, function () { return cache.match(request); });
+}
+
+// The session probe: never cached, but given a deadline (see
+// SESSION_TIMEOUT_MS). A late answer is dropped; its Set-Cookie still applies.
+async function handleSession(request) {
+    const result = await withTimeout(fetch(request), SESSION_TIMEOUT_MS).catch(function () {
+        return Response.error();
+    });
+    return result === TIMED_OUT ? Response.error() : result;
 }
 
 self.addEventListener('fetch', function (event) {
@@ -264,12 +359,15 @@ self.addEventListener('fetch', function (event) {
         return;
     }
 
+    const waitUntil = function (promise) { event.waitUntil(promise); };
     switch (routeRequest(request, url, self.location.origin)) {
         case 'audio': event.respondWith(handleAudio(request)); break;
         case 'media': event.respondWith(cacheFirst(request, MEDIA_CACHE)); break;
-        case 'api': event.respondWith(handleApi(request)); break;
+        case 'api': event.respondWith(handleApi(request, waitUntil)); break;
+        case 'session': event.respondWith(handleSession(request)); break;
         case 'navigate': event.respondWith(handleNavigation(request)); break;
-        case 'static': event.respondWith(cacheFirst(request, SHELL_CACHE)); break;
+        case 'asset': event.respondWith(cacheFirst(request, SHELL_CACHE)); break;
+        case 'static': event.respondWith(handleStatic(request, waitUntil)); break;
         default: break; // network, untouched
     }
 });

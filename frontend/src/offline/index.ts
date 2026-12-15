@@ -131,6 +131,11 @@ function fractionOf(snap: OfflineSnapshot, id: number | null): number | null {
   return id == null ? null : (snap.progress.get(id)?.fraction ?? null);
 }
 
+/** ": message" for a toast, or "." when the error has none. */
+function errorReason(err: unknown): string {
+  return err instanceof Error && err.message ? `: ${err.message}` : '.';
+}
+
 /** Offline status + actions for a whole playlist's tracks. */
 export function useOfflinePlaylist(tracks: PlayableTrack[]): OfflinePlaylistState {
   const toast = useToast();
@@ -141,7 +146,14 @@ export function useOfflinePlaylist(tracks: PlayableTrack[]): OfflinePlaylistStat
 
   const saveAll = useCallback(async () => {
     if (runActive) return;
-    const result = await store.savePlaylist(tracks.filter((t) => t.stream_url).map(toDownloadTrack));
+    let result: Awaited<ReturnType<typeof store.savePlaylist>>;
+    try {
+      result = await store.savePlaylist(tracks.filter((t) => t.stream_url).map(toDownloadTrack));
+    } catch (err) {
+      console.error('Error saving playlist:', err);
+      toast(`Could not save the playlist${errorReason(err)}`, 'error');
+      return;
+    }
     if (!result) return; // everything already saved or downloading
     if (result.failed) {
       toast(`Playlist saved with ${result.failed} failed track${result.failed === 1 ? '' : 's'}.`, 'error');
@@ -153,7 +165,13 @@ export function useOfflinePlaylist(tracks: PlayableTrack[]): OfflinePlaylistStat
   const removeAll = useCallback(async () => {
     if (runActive) return;
     if (!window.confirm('Remove all downloaded tracks in this playlist from this device?')) return;
-    await store.removePlaylist(ids);
+    try {
+      await store.removePlaylist(ids);
+    } catch (err) {
+      console.error('Error removing playlist downloads:', err);
+      toast(`Could not remove the downloads${errorReason(err)}`, 'error');
+      return;
+    }
     toast('Playlist downloads removed.', 'success');
   }, [runActive, ids, toast]);
 

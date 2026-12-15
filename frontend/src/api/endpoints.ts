@@ -24,7 +24,7 @@ import type {
 } from './types';
 
 // --- Session / auth ---
-export const getSession = () => api.get<SessionInfo>('/api/session/', { quiet401: true });
+export const getSession = (opts: RequestOptions = {}) => api.get<SessionInfo>('/api/session/', { quiet401: true, ...opts });
 export const login = (username: string, password: string) =>
   api.post<{ user: User }>('/api/auth/login/', { username, password }, { quiet401: true });
 export const logout = () => api.post<{ status: string }>('/api/auth/logout/');
@@ -98,9 +98,15 @@ export const removePlaylistTrack = (playlistId: number, trackId: number) =>
   api.del<{ status: string; message: string }>(`/api/playlists/${playlistId}/tracks/${trackId}/`);
 
 // --- Playback sync ---
-export const getPlayback = (opts?: RequestOptions) => api.get<PlaybackResponse>('/api/playback/', opts);
+// Background requests (heartbeat, polls, offline replay): a 401 here must not
+// log the app out, because logging out resets the player and would cut off
+// the audio mid-listen. The engine treats a 401 like any other sync failure;
+// the next request the user makes (navigation, an action) reports the
+// expired session as usual.
+export const getPlayback = (opts?: RequestOptions) =>
+  api.get<PlaybackResponse>('/api/playback/', { quiet401: true, ...opts });
 export const postPlayback = (update: PlaybackUpdate, opts?: RequestOptions) =>
-  api.post<PlaybackUpdateResponse>('/api/playback/', update, opts);
+  api.post<PlaybackUpdateResponse>('/api/playback/', update, { quiet401: true, ...opts });
 
 // --- Bookmarks ---
 export const listBookmarks = () => api.get<Bookmark[]>('/api/bookmarks/');

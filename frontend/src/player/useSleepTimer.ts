@@ -4,7 +4,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ToastKind } from '../components/Toasts';
-import type { SleepTimerState } from './context';
+import type { SleepTimerApi, SleepTimerState } from './context';
 
 const END_KEY = 'sleepTimerEndTime';
 const PAUSED_KEY = 'isSleepTimerPaused';
@@ -59,13 +59,9 @@ function save(values: Record<string, string | null>): void {
 
 const clearSaved = () => save({ [END_KEY]: null, [PAUSED_KEY]: null, [REMAINING_KEY]: null });
 
-export interface SleepTimerControls {
-  state: SleepTimerState;
-  start(minutes: number): void;
-  cancel(): void;
-  togglePause(): void;
-}
+export type SleepTimerControls = SleepTimerApi;
 
+/** The timer state and its actions; the actions are stable (they don't change as the countdown ticks). */
 export function useSleepTimer(onExpire: () => void, toast: (message: string, kind?: ToastKind) => void): SleepTimerControls {
   const [initial] = useState(() => {
     const s = storage();
@@ -76,6 +72,11 @@ export function useSleepTimer(onExpire: () => void, toast: (message: string, kin
   useEffect(() => {
     onExpireRef.current = onExpire;
   }, [onExpire]);
+  // togglePause reads the latest state from here, so it needn't change every second.
+  const timerRef = useRef(timer);
+  useEffect(() => {
+    timerRef.current = timer;
+  }, [timer]);
 
   useEffect(() => {
     if (initial.expired) clearSaved();
@@ -115,6 +116,7 @@ export function useSleepTimer(onExpire: () => void, toast: (message: string, kin
   }, [toast]);
 
   const togglePause = useCallback(() => {
+    const timer = timerRef.current;
     if (timer.endsAt == null) return;
     if (!timer.paused) {
       const remainingMs = Math.max(0, timer.endsAt - Date.now());
@@ -127,7 +129,7 @@ export function useSleepTimer(onExpire: () => void, toast: (message: string, kin
       setTimer({ endsAt: end, paused: false, remainingMs: timer.remainingMs });
       toast('Sleep timer resumed.');
     }
-  }, [timer, toast]);
+  }, [toast]);
 
   return useMemo(() => ({ state: timer, start, cancel, togglePause }), [timer, start, cancel, togglePause]);
 }

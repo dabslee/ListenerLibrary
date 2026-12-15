@@ -2,7 +2,7 @@
 // controls, plus the current track's transcript when it has one, with the
 // current line highlighted and followed, click-to-seek and search.
 
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router';
 import { getTranscriptSegments } from '../api/endpoints';
 import type { TranscriptSegment } from '../api/types';
@@ -75,22 +75,87 @@ function Artwork({ url }: { url: string }) {
   );
 }
 
-/** Center `line` in the scrollable transcript. */
-function scrollToLine(container: HTMLElement | null, line: HTMLElement | null | undefined) {
+/** Center line `index` in the scrollable transcript. */
+function scrollToLine(container: HTMLElement | null, index: number) {
+  const line = container?.querySelector<HTMLElement>(`[data-index="${index}"]`);
   if (!container || !line) return;
   const elementTop = line.offsetTop - container.offsetTop;
   container.scrollTo({ top: elementTop - container.clientHeight / 2 + line.clientHeight / 2, behavior: 'smooth' });
 }
 
+/**
+ * Follows playback time (about 4 times a second) and reports the active
+ * line only when it changes, so the transcript itself doesn't re-render
+ * on every timeupdate.
+ */
+function ActiveLineWatcher({
+  segments,
+  onChange,
+}: {
+  segments: readonly TranscriptSegment[];
+  onChange: (index: number) => void;
+}) {
+  const { position } = usePlayerTime();
+  const index = useMemo(() => activeSegmentIndex(segments, position), [segments, position]);
+  useEffect(() => onChange(index), [index, onChange]);
+  return null;
+}
+
+type LineState = '' | ' active' | ' past';
+
+/** One transcript line; memoized, so only lines whose props change re-render. */
+const TranscriptLine = memo(function TranscriptLine({
+  segment,
+  index,
+  state,
+  term,
+  onJump,
+}: {
+  segment: TranscriptSegment;
+  index: number;
+  state: LineState;
+  term: string;
+  onJump: (segment: TranscriptSegment) => void;
+}) {
+  const hidden = !!term && !matchesTerm(segment.text, term);
+  return (
+    <div
+      data-index={index}
+      className={`transcript-line${state}${hidden ? ' d-none' : ''}`}
+      role="button"
+      tabIndex={0}
+      onClick={() => onJump(segment)}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          // Space would otherwise scroll the transcript.
+          e.preventDefault();
+          onJump(segment);
+        }
+      }}
+    >
+      {term
+        ? splitHighlight(segment.text, term).map((part, j) =>
+            part.match ? (
+              <span key={j} className="highlight-match">
+                {part.text}
+              </span>
+            ) : (
+              part.text
+            ),
+          )
+        : segment.text}
+    </div>
+  );
+});
+
 /** Transcript card for one track (remounted per track, so search and auto-scroll reset). */
 function TranscriptPanel({ trackId }: { trackId: number }) {
   const { seek, play } = usePlayer();
-  const { position } = usePlayerTime();
   const [segments, setSegments] = useState<TranscriptSegment[]>([]);
   const [query, setQuery] = useState('');
   const [autoScroll, setAutoScroll] = useState(true);
+  const [activeIndex, setActiveIndex] = useState(-1);
   const contentRef = useRef<HTMLDivElement>(null);
-  const lineRefs = useRef<Array<HTMLDivElement | null>>([]);
 
   useEffect(() => {
     const ctrl = new AbortController();
@@ -106,19 +171,43 @@ function TranscriptPanel({ trackId }: { trackId: number }) {
   }, [trackId]);
 
   const term = query.toLowerCase();
-  const activeIndex = useMemo(() => activeSegmentIndex(segments, position), [segments, position]);
 
   // Follow the current line while auto-scroll is on.
   useEffect(() => {
-    if (autoScroll && activeIndex >= 0) scrollToLine(contentRef.current, lineRefs.current[activeIndex]);
+    if (autoScroll && activeIndex >= 0) scrollToLine(contentRef.current, activeIndex);
   }, [autoScroll, activeIndex]);
 
-  // Searching jumps to the first match (auto-scroll is switched off in onChange).
+  // Searching jumps to the first match (auto-scroll is switched off in onSearch).
   useEffect(() => {
     if (!term) return;
     const first = segments.findIndex((s) => matchesTerm(s.text, term));
-    if (first >= 0) scrollToLine(contentRef.current, lineRefs.current[first]);
+    if (first >= 0) scrollToLine(contentRef.current, first);
   }, [term, segments]);
+
+  const jumpTo = useCallback(
+    (segment: TranscriptSegment) => {
+      seek(segment.start);
+      play();
+      setAutoScroll(true);
+    },
+    [seek, play],
+  );
+
+  // Rebuilt only when the active line, the search or the segments change.
+  const lines = useMemo(
+    () =>
+      segments.map((segment, i) => (
+        <TranscriptLine
+          key={i}
+          segment={segment}
+          index={i}
+          state={i === activeIndex ? ' active' : i < activeIndex ? ' past' : ''}
+          term={term}
+          onJump={jumpTo}
+        />
+      )),
+    [segments, activeIndex, term, jumpTo],
+  );
 
   if (!segments.length) return null;
 
@@ -128,14 +217,9 @@ function TranscriptPanel({ trackId }: { trackId: number }) {
     if (t && segments.some((s) => matchesTerm(s.text, t))) setAutoScroll(false);
   };
 
-  const jumpTo = (segment: TranscriptSegment) => {
-    seek(segment.start);
-    play();
-    setAutoScroll(true);
-  };
-
   return (
     <div className="col-lg-5 mt-4 mt-lg-0" id="transcript-container">
+      <ActiveLineWatcher segments={segments} onChange={setActiveIndex} />
       <div className="card h-100">
         <div className="card-header d-flex justify-content-between align-items-center">
           <h5 className="mb-0">Transcript</h5>
@@ -162,37 +246,7 @@ function TranscriptPanel({ trackId }: { trackId: number }) {
             />
           </div>
           <div id="transcript-content" ref={contentRef} className="overflow-auto p-3 flex-grow-1" style={{ scrollBehavior: 'smooth' }}>
-            {segments.map((segment, i) => {
-              const hidden = !!term && !matchesTerm(segment.text, term);
-              const state = i === activeIndex ? ' active' : i < activeIndex ? ' past' : '';
-              return (
-                <div
-                  key={i}
-                  ref={(el) => {
-                    lineRefs.current[i] = el;
-                  }}
-                  className={`transcript-line${state}${hidden ? ' d-none' : ''}`}
-                  role="button"
-                  tabIndex={0}
-                  onClick={() => jumpTo(segment)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter') jumpTo(segment);
-                  }}
-                >
-                  {term
-                    ? splitHighlight(segment.text, term).map((part, j) =>
-                        part.match ? (
-                          <span key={j} className="highlight-match">
-                            {part.text}
-                          </span>
-                        ) : (
-                          part.text
-                        ),
-                      )
-                    : segment.text}
-                </div>
-              );
-            })}
+            {lines}
           </div>
           {!autoScroll && (
             <button

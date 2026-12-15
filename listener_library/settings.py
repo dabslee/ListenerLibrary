@@ -177,11 +177,30 @@ STORAGE_LIMIT_GB_TOTAL = secrets.total_storage_limit_gb
 # JSON 403 for /api/ requests (the SPA shows the message), Django's page elsewhere.
 CSRF_FAILURE_VIEW = "player.api.csrf_failure"
 SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO', 'https')
+# Only the exact https origin the app is served from. Trusting http:// or
+# every *.brandonssandbox.com origin let a sibling subdomain (or a network
+# attacker injecting into any plain-http one) pass the Origin check with a
+# csrftoken cookie it had tossed onto .brandonssandbox.com. Same-origin
+# requests (local development included) pass Django's Origin check without
+# being listed here. Override with a comma-separated CSRF_TRUSTED_ORIGINS
+# environment variable if the app moves.
 CSRF_TRUSTED_ORIGINS = [
-    "https://brandonssandbox.com",
-    "http://brandonssandbox.com",
-    "https://*.brandonssandbox.com",
-    "http://*.brandonssandbox.com",
-    "http://localhost",
-    "http://127.0.0.1",
+    origin.strip()
+    for origin in os.environ.get('CSRF_TRUSTED_ORIGINS', 'https://listen.brandonssandbox.com').split(',')
+    if origin.strip()
 ]
+
+# Production is HTTPS-only (host nginx redirects http to https): keep the
+# session and CSRF cookies off plain-http requests, and tell browsers to use
+# https. No includeSubDomains, since that would also bind the other
+# brandonssandbox.com sites. Off with DEBUG so runserver over http still works.
+# The CSRF cookie gets the __Host- prefix: browsers then refuse it unless it
+# is Secure, host-only and Path=/, so a sibling *.brandonssandbox.com site
+# can't plant one. The frontend reads __Host-csrftoken, falling back to
+# csrftoken for DEBUG. The session cookie keeps its name: renaming it would
+# log every user out once on deploy.
+if not DEBUG:
+    SESSION_COOKIE_SECURE = True
+    CSRF_COOKIE_SECURE = True
+    CSRF_COOKIE_NAME = '__Host-csrftoken'
+    SECURE_HSTS_SECONDS = int(os.environ.get('SECURE_HSTS_SECONDS', 60 * 60 * 24 * 30))

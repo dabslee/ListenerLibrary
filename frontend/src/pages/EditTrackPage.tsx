@@ -11,6 +11,7 @@ import { useToast } from '../components/Toasts';
 import TrackFields, { summaryErrors, type TrackFieldValues } from '../components/tracks/TrackFields';
 import { isTranscriptActive, TranscriptActionsDropdown } from '../components/tracks/TranscriptActions';
 import TranscriptStatusBadge from '../components/tracks/TranscriptStatusBadge';
+import { usePolling } from '../lib/usePolling';
 
 const POLL_INTERVAL_MS = 5000;
 
@@ -30,16 +31,18 @@ function TranscriptCard({
   const status = transcript?.status;
   const active = status ? isTranscriptActive(status) : false;
 
-  // Poll while the transcription is queued or running.
-  useEffect(() => {
-    if (!active) return;
-    const timer = window.setInterval(() => {
-      getTrack(trackId)
-        .then((r) => onChange(r.transcript))
-        .catch((err: unknown) => console.error('Error polling status:', err));
-    }, POLL_INTERVAL_MS);
-    return () => window.clearInterval(timer);
-  }, [active, trackId, onChange]);
+  // Poll while the transcription is queued or running. Local changes (upload,
+  // request, cancel, retry) go through applyLocal, which drops any poll that
+  // was already out so its older status can't overwrite theirs.
+  const fetchTrack = useCallback(() => getTrack(trackId), [trackId]);
+  const invalidatePolls = usePolling(active, POLL_INTERVAL_MS, fetchTrack, (r) => onChange(r.transcript));
+  const applyLocal = useCallback(
+    (t: Transcript | null) => {
+      invalidatePolls();
+      onChange(t);
+    },
+    [invalidatePolls, onChange],
+  );
 
   const onUpload = async (e: FormEvent) => {
     e.preventDefault();
@@ -47,7 +50,7 @@ function TranscriptCard({
     setBusy(true);
     try {
       const { transcript: t } = await uploadTranscript(trackId, srt);
-      onChange(t);
+      applyLocal(t);
       setSrt(null);
       setSrtKey((k) => k + 1);
       // An invalid SRT is stored as a failed transcript with the reason.
@@ -65,7 +68,7 @@ function TranscriptCard({
     setBusy(true);
     try {
       const { transcript: t } = await requestTranscript(trackId);
-      onChange(t);
+      applyLocal(t);
       toast('Auto-transcription requested.', 'success');
     } catch (err) {
       toast(err instanceof ApiError ? err.message : 'Unable to request transcription.', 'error');
@@ -94,7 +97,7 @@ function TranscriptCard({
                   trackId={trackId}
                   status={transcript.status}
                   exportUrl={transcript.export_url}
-                  onChange={onChange}
+                  onChange={applyLocal}
                 />
               </div>
             </div>

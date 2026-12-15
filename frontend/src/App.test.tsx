@@ -1,0 +1,161 @@
+import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
+import { MemoryRouter, Outlet } from 'react-router';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import App from './App';
+import { onUnauthorized } from './api/client';
+import * as endpoints from './api/endpoints';
+import { AuthProvider, SESSION_PROBE_TIMEOUT_MS } from './auth/AuthContext';
+
+vi.mock('./api/endpoints', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('./api/endpoints')>()),
+  getSession: vi.fn(),
+}));
+
+// Pages and chrome are stubbed: these tests are about routing and auth.
+vi.mock('./components/Layout', () => ({ default: () => <Outlet /> }));
+const { stub } = vi.hoisted(() => ({
+  stub: (name: string) => ({ default: () => <p>{name} page</p> }),
+}));
+vi.mock('./pages/DownloadsPage', () => stub('Downloads'));
+vi.mock('./pages/TracksPage', () => stub('Tracks'));
+vi.mock('./pages/PlaylistsPage', () => stub('Playlists'));
+vi.mock('./pages/EditTrackPage', () => stub('EditTrack'));
+vi.mock('./pages/FocusPlayerPage', () => stub('Focus'));
+vi.mock('./pages/PlaylistDetailPage', () => stub('PlaylistDetail'));
+vi.mock('./pages/PlaylistFormPage', () => stub('PlaylistForm'));
+vi.mock('./pages/ProfilePage', () => stub('Profile'));
+vi.mock('./pages/TranscriptsPage', () => stub('Transcripts'));
+vi.mock('./pages/UploadPlaylistPage', () => stub('UploadPlaylist'));
+vi.mock('./pages/UploadTrackPage', () => stub('UploadTrack'));
+
+const getSession = vi.mocked(endpoints.getSession);
+
+function setOnline(online: boolean) {
+  Object.defineProperty(window.navigator, 'onLine', { configurable: true, get: () => online });
+}
+
+function renderAt(path: string) {
+  return render(
+    <MemoryRouter initialEntries={[path]}>
+      <AuthProvider>
+        <App />
+      </AuthProvider>
+    </MemoryRouter>,
+  );
+}
+
+beforeEach(() => {
+  localStorage.clear();
+  setOnline(true);
+});
+afterEach(() => {
+  // Unmount: a mounted AuthProvider would also answer the next test's events.
+  cleanup();
+  vi.clearAllMocks();
+  vi.unstubAllGlobals();
+});
+
+describe('offline guest (no cached user)', () => {
+  it('opens Downloads instead of the login page when the session probe fails', async () => {
+    getSession.mockRejectedValue(new TypeError('Failed to fetch'));
+    setOnline(false);
+    renderAt('/');
+    expect(await screen.findByText('Downloads page')).toBeTruthy();
+  });
+
+  it('renders Downloads for a logged-out user once the device is offline', async () => {
+    getSession.mockResolvedValue({ authenticated: false, user: null });
+    setOnline(false);
+    renderAt('/downloads/');
+    expect(await screen.findByText('Downloads page')).toBeTruthy();
+  });
+
+  it('still sends a logged-out user to /login/ while online', async () => {
+    getSession.mockResolvedValue({ authenticated: false, user: null });
+    renderAt('/downloads/');
+    expect(await screen.findByRole('heading', { name: 'Log In' })).toBeTruthy();
+  });
+
+  it('keeps the cached user on an offline launch', async () => {
+    localStorage.setItem('ll-user', JSON.stringify({ id: 1, username: 'u' }));
+    getSession.mockRejectedValue(new TypeError('Failed to fetch'));
+    setOnline(false);
+    renderAt('/playlists/');
+    expect(await screen.findByText('Playlists page')).toBeTruthy();
+  });
+});
+
+describe('session probe', () => {
+  it('gives up on a probe that never answers and starts with the cached user', async () => {
+    vi.useFakeTimers();
+    try {
+      localStorage.setItem('ll-user', JSON.stringify({ id: 1, username: 'u' }));
+      let signal: AbortSignal | undefined;
+      getSession.mockImplementation((opts) => {
+        signal = opts?.signal;
+        return new Promise((_, reject) => signal?.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError'))));
+      });
+      renderAt('/playlists/');
+      expect(screen.queryByText('Playlists page')).toBeNull();
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(SESSION_PROBE_TIMEOUT_MS);
+      });
+      expect(signal?.aborted).toBe(true);
+      expect(screen.getByText('Playlists page')).toBeTruthy();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('probes again when the browser comes back online', async () => {
+    getSession.mockRejectedValueOnce(new TypeError('Failed to fetch'));
+    setOnline(false);
+    renderAt('/');
+    expect(await screen.findByText('Downloads page')).toBeTruthy();
+
+    getSession.mockResolvedValue({ authenticated: true, user: { id: 1, username: 'u' } });
+    setOnline(true);
+    act(() => {
+      window.dispatchEvent(new Event('online'));
+    });
+    await waitFor(() => expect(getSession).toHaveBeenCalledTimes(2));
+  });
+});
+
+describe('login ?next=', () => {
+  beforeEach(() => getSession.mockResolvedValue({ authenticated: true, user: { id: 1, username: 'u' } }));
+
+  it('follows a same-site SPA path', async () => {
+    renderAt('/login/?next=%2Fplaylists%2F');
+    expect(await screen.findByText('Playlists page')).toBeTruthy();
+  });
+
+  it('goes home for paths that would resolve off-site', async () => {
+    for (const next of ['/%5Cevil.com', '/%09/evil.com', '//evil.com']) {
+      const { unmount } = renderAt(`/login/?next=${next}`);
+      expect(await screen.findByText('Tracks page')).toBeTruthy();
+      unmount();
+    }
+  });
+});
+
+describe('playback sync requests', () => {
+  it('do not log the app out on a 401 (which would stop the audio)', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response(JSON.stringify({ error: 'Authentication required' }), { status: 401 })),
+    );
+    const listener = vi.fn();
+    const off = onUnauthorized(listener);
+    await expect(endpoints.getPlayback()).rejects.toMatchObject({ status: 401 });
+    await expect(
+      endpoints.postPlayback({ track_id: 1, position: 3, recorded_at: 1, podcast_only: true }, { keepalive: true }),
+    ).rejects.toMatchObject({ status: 401 });
+    expect(listener).not.toHaveBeenCalled();
+
+    // Other requests still report an expired session.
+    await expect(endpoints.listBookmarks()).rejects.toMatchObject({ status: 401 });
+    await waitFor(() => expect(listener).toHaveBeenCalledTimes(1));
+    off();
+  });
+});

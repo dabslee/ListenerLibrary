@@ -159,6 +159,41 @@ describe('saveTrack', () => {
     expect(s.sent.at(-1)).toEqual({ type: 'end', id: 1, changed: false });
   });
 
+  it('refuses to store a login redirect / HTML page as audio (session ended)', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    // fetch followed the 302 to /login/, which the SPA serves as index.html.
+    const loginPage = () => {
+      const resp = new Response('<!DOCTYPE html><html></html>', {
+        status: 200,
+        headers: { 'Content-Type': 'text/html; charset=utf-8' },
+      });
+      Object.defineProperty(resp, 'redirected', { value: true });
+      return resp;
+    };
+    const s = setup(vi.fn(async () => loginPage()));
+    expect(await s.store.saveTrack(track(1))).toBe('failed');
+    expect(s.tracks.size).toBe(0);
+    expect(s.audio.size).toBe(0);
+    expect(s.sent.at(-1)).toEqual({ type: 'end', id: 1, changed: false });
+
+    // Same for an HTML (or JSON error) body without a redirect, and for an empty body.
+    const html = setup(vi.fn(async () => new Response('<html></html>', { headers: { 'Content-Type': 'text/html' } })));
+    expect(await html.store.saveTrack(track(2))).toBe('failed');
+    const jsonErr = setup(vi.fn(async () => new Response('{}', { headers: { 'Content-Type': 'application/json' } })));
+    expect(await jsonErr.store.saveTrack(track(3))).toBe('failed');
+    const empty = setup(vi.fn(async () => new Response(new Uint8Array(0), { headers: { 'Content-Type': 'audio/mpeg' } })));
+    expect(await empty.store.saveTrack(track(4))).toBe('failed');
+    expect(html.audio.size + jsonErr.audio.size + empty.audio.size).toBe(0);
+  });
+
+  it('accepts audio whatever type Django guessed for the file', async () => {
+    for (const type of ['audio/mpeg', 'audio/mp4', 'video/mp4', 'application/ogg', 'application/octet-stream']) {
+      const s = setup(vi.fn(async () => new Response(new Uint8Array(4), { headers: { 'Content-Type': type } })));
+      expect(await s.store.saveTrack(track(9))).toBe('saved');
+      expect(s.audio.get('http://localhost/track/9/stream/')?.contentType).toBe(type);
+    }
+  });
+
   it('is busy while the same track downloads here or in another tab', async () => {
     const r = controllableResponse(10);
     const s = setup(vi.fn(async () => r.response));

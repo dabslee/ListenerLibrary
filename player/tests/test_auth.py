@@ -1,5 +1,6 @@
 import re
 
+from django.conf import settings
 from django.contrib.auth.models import User
 from django.core import mail
 from django.test import Client, override_settings
@@ -47,7 +48,7 @@ class AnonymousTests(ApiTestCase):
     def test_session_when_anonymous_sets_csrf_cookie(self):
         response = self.client.get('/api/session/')
         self.assertEqual(response.json(), {'authenticated': False, 'user': None})
-        self.assertIn('csrftoken', response.cookies)
+        self.assertIn(settings.CSRF_COOKIE_NAME, response.cookies)
 
     def test_wrong_method_is_405(self):
         response = self.client.delete('/api/session/')
@@ -134,7 +135,7 @@ class CsrfTests(ApiTestCase):
 
     def token(self):
         self.client.get('/api/session/')
-        return self.client.cookies['csrftoken'].value
+        return self.client.cookies[settings.CSRF_COOKIE_NAME].value
 
     def test_login_requires_csrf(self):
         payload = {'username': 'listener', 'password': 'secret-pass-123'}

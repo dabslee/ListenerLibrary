@@ -62,8 +62,18 @@ export function podcastRecord(userId: string, c: Capture): PodcastSyncRecord {
   };
 }
 
+/**
+ * A live state report. `seen_recorded_at_ms` (heartbeats only): the
+ * recorded_at of the stored state the heartbeat read just before reporting.
+ * The server rejects the heartbeat (applied_state: false) when another
+ * device has written the state since, so a device that keeps playing can't
+ * take the state back from one that just took over. A user-initiated play
+ * leaves it out and always takes over.
+ */
+export type StateUpdate = PlaybackUpdate;
+
 /** The live POST body for a capture. */
-export function stateBody(c: Capture, device: DeviceInfo): PlaybackUpdate {
+export function stateBody(c: Capture, device: DeviceInfo, seenRecordedAtMs?: number): StateUpdate {
   return {
     track_id: c.track.id,
     position: c.position,
@@ -72,6 +82,7 @@ export function stateBody(c: Capture, device: DeviceInfo): PlaybackUpdate {
     is_playing: c.isPlaying,
     recorded_at: c.recordedAt,
     ...device,
+    ...(seenRecordedAtMs != null ? { seen_recorded_at_ms: seenRecordedAtMs } : {}),
   };
 }
 
@@ -100,7 +111,7 @@ export interface LocalState {
   /** This user's last captured playback state, synced or not. */
   state: PlaybackSyncRecord | null;
   /** Unsynced podcast positions, fresher than what the server has. */
-  podcastOverrides: Map<number, number>;
+  podcastOverrides: Map<number, { position: number; recordedAt: number }>;
 }
 
 export async function readLocal(userId: string): Promise<LocalState> {
@@ -111,7 +122,7 @@ export async function readLocal(userId: string): Promise<LocalState> {
       if (e.key === 'playbackState') result.state = e as PlaybackSyncRecord;
       else if (e.key.startsWith('podcast:') && !e.synced) {
         const p = e as PodcastSyncRecord;
-        result.podcastOverrides.set(p.trackId, p.position);
+        result.podcastOverrides.set(p.trackId, { position: p.position, recordedAt: p.recordedAt });
       }
     }
   } catch {
@@ -132,20 +143,28 @@ export interface ReplayOptions {
   skipState?: () => boolean;
 }
 
+export interface ReplayResult {
+  /** Podcasts whose local position should stop overriding the server's (the cloud had fresher progress). */
+  cleared: number[];
+  /** Podcast progress the server accepted: the server has it now. */
+  applied: Array<{ trackId: number; recordedAt: number }>;
+  /** Some records are still queued after a transient failure: retry later. */
+  incomplete: boolean;
+}
+
 /**
  * Replay playback state captured while offline. The server compares each
  * record's recorded_at against what it already has and keeps the newer
  * one, so replaying stale data can never clobber progress made on another
- * device in the meantime. Returns the podcast ids whose local position
- * should stop overriding the server's (the cloud had fresher progress).
+ * device in the meantime.
  */
-export async function replayOffline(userId: string, opts: ReplayOptions): Promise<number[]> {
-  const cleared: number[] = [];
+export async function replayOffline(userId: string, opts: ReplayOptions): Promise<ReplayResult> {
+  const result: ReplayResult = { cleared: [], applied: [], incomplete: false };
   let entries;
   try {
     entries = (await db.getAllSync()).filter((e) => e.userId === userId && !e.synced);
   } catch {
-    return cleared;
+    return result;
   }
   for (const entry of entries) {
     if (entry.key === 'playbackState' && opts.skipState?.()) continue;
@@ -162,14 +181,19 @@ export async function replayOffline(userId: string, opts: ReplayOptions): Promis
         // Track deleted / bad record: drop it. Anything else (auth, server
         // error) stays queued for a later retry.
         if (isPermanentReplayFailure(err.status)) await db.markSynced(entry.key, entry.recordedAt).catch(() => false);
+        else result.incomplete = true;
         continue;
       }
       // Still offline or transient failure: retried on the next 'online'
-      // event or page load.
+      // event, page load, or successful request.
+      result.incomplete = true;
       break;
     }
     await db.markSynced(entry.key, entry.recordedAt).catch(() => false);
-    if (body.podcast_only && data.applied_podcast === false) cleared.push(body.track_id);
+    if (body.podcast_only) {
+      if (data.applied_podcast === false) result.cleared.push(body.track_id);
+      else result.applied.push({ trackId: body.track_id, recordedAt: entry.recordedAt });
+    }
   }
-  return cleared;
+  return result;
 }

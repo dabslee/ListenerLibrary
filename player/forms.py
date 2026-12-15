@@ -3,9 +3,20 @@
 The React frontend renders its own inputs, so these forms only validate and
 save; they carry no widgets.
 """
-from django import forms
+import unicodedata
 
+from django import forms
+from django.core.files.uploadedfile import UploadedFile
+
+from .media_types import is_audio_filename, unsupported_audio_message
 from .models import Bookmark, Playlist, Track, Transcript
+
+
+def validate_audio_upload(upload):
+    """Reject uploads whose extension isn't a known audio type (see
+    player/media_types.py)."""
+    if not is_audio_filename(upload.name):
+        raise forms.ValidationError(unsupported_audio_message(upload.name))
 
 
 class TrackForm(forms.ModelForm):
@@ -20,6 +31,21 @@ class TrackForm(forms.ModelForm):
         if self.instance and self.instance.pk:
             self.fields['file'].required = False
             self.fields['icon'].required = False
+
+    def clean_name(self):
+        # The name becomes the transcript export's filename (a header), so
+        # line breaks and other control characters are not allowed.
+        name = self.cleaned_data['name']
+        if any(unicodedata.category(ch) == 'Cc' for ch in name):
+            raise forms.ValidationError("Names can't contain line breaks or other control characters.")
+        return name
+
+    def clean_file(self):
+        # Only a new upload is checked; an unchanged file (editing) is kept.
+        upload = self.cleaned_data.get('file')
+        if isinstance(upload, UploadedFile):
+            validate_audio_upload(upload)
+        return upload
 
 
 class PlaylistForm(forms.ModelForm):

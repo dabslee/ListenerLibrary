@@ -1,7 +1,9 @@
-from django.db import models
+import logging
+
+from django.db import models, transaction
 from django.contrib.auth.models import User
 from django.utils import timezone
-from django.db.models.signals import post_save
+from django.db.models.signals import post_delete, post_save
 from django.dispatch import receiver
 from django.conf import settings
 from django.core.validators import MinValueValidator
@@ -180,3 +182,45 @@ class Bookmark(models.Model):
 
     def __str__(self):
         return f"{self.user.username}'s bookmark: {self.name}"
+
+# --- Stored files follow their rows ---
+#
+# Django never deletes an uploaded file on its own, so without this a deleted
+# track, replaced audio or replaced transcript left its file on disk where
+# the storage quota (which sums Track.file_size) no longer counted it.
+
+def delete_file_if_unused(model, field_name, name):
+    """Delete the stored file `name` of model.field_name once the current
+    transaction commits (so a rollback never loses a file still in use),
+    unless some row of that model still points at it."""
+    if not name:
+        return
+    storage = model._meta.get_field(field_name).storage
+
+    def delete():
+        if model.objects.filter(**{field_name: name}).exists():
+            return
+        try:
+            storage.delete(name)
+        except Exception:
+            logging.exception(f"Could not delete stored file {name}")
+
+    transaction.on_commit(delete)
+
+
+# Model -> its FileField/ImageField names.
+FILE_FIELDS = {
+    Track: ('file', 'icon'),
+    Transcript: ('source_file',),
+    Playlist: ('image',),
+}
+
+
+def _delete_files_of(sender, instance, **kwargs):
+    for field_name in FILE_FIELDS[sender]:
+        field_file = getattr(instance, field_name)
+        delete_file_if_unused(sender, field_name, field_file.name if field_file else '')
+
+
+for _model in FILE_FIELDS:
+    post_delete.connect(_delete_files_of, sender=_model, dispatch_uid=f'delete_files_{_model.__name__}')

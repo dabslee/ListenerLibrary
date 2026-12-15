@@ -3,7 +3,7 @@
 // download file, edit, delete (with confirmation), transcript actions and
 // "Add to Playlist" toggles with checkmarks.
 
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Modal } from 'react-bootstrap';
 import { Link } from 'react-router';
 import { deleteTrack, togglePlaylistTrack } from '../../api/endpoints';
@@ -56,22 +56,39 @@ export default function TrackMenu({ track, offline, playlists, onTrackChange, on
   // Membership is kept locally so checkmarks update even if the parent
   // doesn't pass onTrackChange.
   const [memberOf, setMemberOf] = useState<number[]>(track.playlist_ids ?? []);
-  useEffect(() => setMemberOf(track.playlist_ids ?? []), [track.playlist_ids]);
+  // The latest membership, for toggles whose answers arrive out of order.
+  const memberRef = useRef(memberOf);
+  useEffect(() => {
+    memberRef.current = track.playlist_ids ?? [];
+    setMemberOf(memberRef.current);
+  }, [track.playlist_ids]);
+  // Playlists with a toggle in flight. The endpoint toggles, so a second
+  // click before the first answer would undo it: ignore it instead.
+  const inFlight = useRef(new Set<number>());
+  const [busy, setBusy] = useState<ReadonlySet<number>>(() => new Set());
 
   const close = () => setOpen(false);
 
   const togglePlaylist = async (playlistId: number) => {
+    if (inFlight.current.has(playlistId)) return;
+    inFlight.current.add(playlistId);
+    setBusy(new Set(inFlight.current));
     try {
       const res = await togglePlaylistTrack(playlistId, track.id);
       toast(res.message, 'success');
+      const current = memberRef.current;
       const next =
         res.action === 'added'
-          ? Array.from(new Set([...memberOf, playlistId]))
-          : memberOf.filter((id) => id !== playlistId);
+          ? Array.from(new Set([...current, playlistId]))
+          : current.filter((id) => id !== playlistId);
+      memberRef.current = next;
       setMemberOf(next);
       onTrackChange?.({ ...track, playlist_ids: next });
     } catch {
       toast('An error occurred.', 'error');
+    } finally {
+      inFlight.current.delete(playlistId);
+      setBusy(new Set(inFlight.current));
     }
   };
 
@@ -169,10 +186,16 @@ export default function TrackMenu({ track, offline, playlists, onTrackChange, on
                       key={p.id}
                       type="button"
                       className="list-group-item list-group-item-action d-flex justify-content-between align-items-center"
+                      disabled={busy.has(p.id)}
+                      aria-busy={busy.has(p.id) || undefined}
                       onClick={() => void togglePlaylist(p.id)}
                     >
                       {p.name}
-                      {memberOf.includes(p.id) && <i className="fas fa-check text-success ms-2"></i>}
+                      {busy.has(p.id) ? (
+                        <i className="fas fa-spinner fa-spin text-secondary ms-2" aria-hidden="true"></i>
+                      ) : (
+                        memberOf.includes(p.id) && <i className="fas fa-check text-success ms-2"></i>
+                      )}
                     </button>
                   ))
                 )}

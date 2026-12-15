@@ -1,12 +1,21 @@
 // App-wide player. Renders the single <audio> element and exposes the
-// player through PlayerContext / PlayerTimeContext (see context.ts). It sits
+// player through PlayerContext / PlayerTimeContext / SleepTimerContext (see
+// context.ts): fast-changing values (playback time, the sleep-timer
+// countdown) have their own contexts so lists don't re-render with them. It sits
 // above the routed pages, so navigating never interrupts playback; the
 // playback logic itself lives in PlayerEngine (engine.ts).
 
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useAuth } from '../auth/AuthContext';
 import { useToast } from '../components/Toasts';
-import { PlayerContext, PlayerTimeContext, type PlayerApi } from './context';
+import {
+  PlayerActionsContext,
+  PlayerContext,
+  PlayerTimeContext,
+  SleepTimerContext,
+  type PlayerActions,
+  type PlayerApi,
+} from './context';
 import { PlayerEngine } from './engine';
 import { hasNext, hasPrev } from './logic';
 import { useSleepTimer } from './useSleepTimer';
@@ -35,6 +44,25 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     toast('Playback paused by sleep timer.');
   }, [engine, toast]);
   const sleep = useSleepTimer(onSleepTimerExpired, toast);
+  const seek = useCallback((seconds: number) => engine.seek(seconds), [engine]);
+
+  const actions = useMemo<PlayerActions>(
+    () => ({
+      playTrack: engine.playTrack,
+      playPlaylist: engine.playPlaylist,
+      loadPlaybackState: engine.loadPlaybackState,
+      play: engine.play,
+      pause: engine.pause,
+      togglePlay: engine.togglePlay,
+      seek,
+      skip: engine.skip,
+      next: engine.next,
+      prev: engine.prev,
+      toggleShuffle: engine.toggleShuffle,
+      setPlaybackRate: engine.setPlaybackRate,
+    }),
+    [engine, seek],
+  );
 
   const api = useMemo<PlayerApi>(
     () => ({
@@ -48,26 +76,15 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       hasPrev: hasPrev(snap.queue.length, snap.index),
       hasNext: hasNext(snap.queue.length, snap.index),
       remoteDevice: snap.remoteDevice,
-      sleepTimer: sleep.state,
       audioError: snap.audioError,
       deviceId: engine.deviceId,
       deviceName: snap.deviceName,
 
-      playTrack: engine.playTrack,
-      playPlaylist: engine.playPlaylist,
-      loadPlaybackState: engine.loadPlaybackState,
-      play: engine.play,
-      pause: engine.pause,
-      togglePlay: engine.togglePlay,
-      seek: (seconds: number) => engine.seek(seconds),
-      skip: engine.skip,
-      next: engine.next,
-      prev: engine.prev,
-      toggleShuffle: engine.toggleShuffle,
-      setPlaybackRate: engine.setPlaybackRate,
+      ...actions,
       // A new function whenever positions change (snap.positionsVersion), so
       // memoized consumers re-read it.
-      getPodcastPosition: (trackId: number, fallback: number) => engine.getPodcastPosition(trackId, fallback),
+      getPodcastPosition: (trackId: number, fallback: number, fallbackRecordedAtMs?: number | null) =>
+        engine.getPodcastPosition(trackId, fallback, fallbackRecordedAtMs),
 
       startSleepTimer: sleep.start,
       cancelSleepTimer: sleep.cancel,
@@ -76,15 +93,20 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       setDeviceName: engine.setDeviceName,
       clearAudioError: engine.clearAudioError,
     }),
-    [engine, snap, sleep],
+    // sleep.start/cancel/togglePause are stable.
+    [engine, snap, actions, sleep.start, sleep.cancel, sleep.togglePause],
   );
 
   return (
-    <PlayerContext.Provider value={api}>
-      <PlayerTimeContext.Provider value={time}>
-        {children}
-        <audio id="audio-player" ref={audioRef} className="d-none" />
-      </PlayerTimeContext.Provider>
-    </PlayerContext.Provider>
+    <PlayerActionsContext.Provider value={actions}>
+      <PlayerContext.Provider value={api}>
+        <SleepTimerContext.Provider value={sleep}>
+          <PlayerTimeContext.Provider value={time}>
+            {children}
+            <audio id="audio-player" ref={audioRef} className="d-none" />
+          </PlayerTimeContext.Provider>
+        </SleepTimerContext.Provider>
+      </PlayerContext.Provider>
+    </PlayerActionsContext.Provider>
   );
 }

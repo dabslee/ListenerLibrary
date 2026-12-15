@@ -29,6 +29,14 @@ export const REMOTE_STALE_MS = 30000;
 export const NEAR_END_SECONDS = 10;
 /** Play/pause/seek/shuffle POSTs are coalesced over this delay (e.g. dragging the seek bar). */
 export const POST_DEBOUNCE_MS = 250;
+/**
+ * After a report failed (server down, deploy, captive portal: navigator.onLine
+ * stays true, so no 'online' event), unsynced records are replayed on the next
+ * successful request, at most this often.
+ */
+export const REPLAY_RETRY_MS = 30000;
+/** A clock-offset sample is replaced by a slower (less precise) one only after this long. */
+export const CLOCK_RESAMPLE_MS = 60000;
 
 // --- start positions ---
 
@@ -51,6 +59,73 @@ export function resolveStartPosition(
   let position = opts.position ?? track.position ?? 0;
   if (!opts.exact && track.type === 'podcast' && opts.override != null) position = opts.override;
   return applyNearEndRestart(position, track.duration);
+}
+
+/** A podcast position this device captured, adopted or has queued offline. */
+export interface PositionOverride {
+  position: number;
+  /** Capture time (server clock, as sent as recorded_at). */
+  recordedAt: number;
+  /** The server has (or had) this position: it is not progress only this device knows about. */
+  synced: boolean;
+}
+
+/**
+ * The best-known position for a podcast, given this device's override and
+ * the server value a page was rendered with.
+ *
+ * - When the server value carries its recorded_at, newest wins.
+ * - An unsynced override is progress the server hasn't seen: it wins.
+ * - A synced override wins while no other device has been active since it
+ *   was recorded: then the server can't have anything newer, and pages may
+ *   have been rendered before it (an SPA page stays mounted for hours).
+ * - Otherwise another device may have moved on since. Neither value is known
+ *   to be fresh (the page may be older still), so take the further one:
+ *   podcasts are mostly listened to forward, and this never rolls back
+ *   progress made elsewhere when the page data has it.
+ */
+export function pickPodcastPosition(
+  override: PositionOverride | undefined,
+  server: { position: number; recordedAtMs?: number | null },
+  otherDeviceActivityMs: number,
+): number {
+  if (!override) return server.position;
+  if (server.recordedAtMs != null) return override.recordedAt > server.recordedAtMs ? override.position : server.position;
+  if (!override.synced || override.recordedAt >= otherDeviceActivityMs) return override.position;
+  return Math.max(override.position, server.position);
+}
+
+/**
+ * This device's clock relative to the server's, from one request/response
+ * pair: the server's time is assumed to be taken halfway through the round
+ * trip, so the estimate is good to ±rttMs/2.
+ */
+export interface ClockEstimate {
+  /** Add to Date.now() to get server time. */
+  offsetMs: number;
+  rttMs: number;
+  /** Local time of the sample. */
+  atMs: number;
+}
+
+/**
+ * Fold a new sample into the estimate. The most precise (shortest round
+ * trip) sample is kept; a less precise one replaces it once the kept one is
+ * CLOCK_RESAMPLE_MS old (drift) or when the two can't both be right (the
+ * device clock was changed).
+ */
+export function updateClockEstimate(
+  prev: ClockEstimate | null,
+  sentAtMs: number,
+  receivedAtMs: number,
+  serverTimeMs: number,
+): ClockEstimate | null {
+  if (!isFinite(serverTimeMs) || serverTimeMs <= 0 || receivedAtMs < sentAtMs) return prev;
+  const rttMs = receivedAtMs - sentAtMs;
+  const sample = { offsetMs: serverTimeMs - (sentAtMs + receivedAtMs) / 2, rttMs, atMs: receivedAtMs };
+  if (!prev || rttMs <= prev.rttMs || receivedAtMs - prev.atMs >= CLOCK_RESAMPLE_MS) return sample;
+  const disagree = Math.abs(sample.offsetMs - prev.offsetMs) > (rttMs + prev.rttMs) / 2 + 1;
+  return disagree ? sample : prev;
 }
 
 /**
@@ -309,13 +384,32 @@ export function formatCountdown(ms: number): string {
   return `${m}:${s < 10 ? '0' : ''}${s}`;
 }
 
-/** Keyboard shortcuts are ignored while typing or when a control has focus, as before. */
+/**
+ * Focused elements (or their ancestors) that handle keys themselves: listbox
+ * options, menu items, sliders, tabs, and dnd-kit sortable handles (Space
+ * starts a keyboard drag, arrows move it).
+ *
+ * Not role="button": track rows take focus when clicked but only activate on
+ * Enter, so Space and the arrows there stay the player shortcuts, as on the
+ * old pages (whose rows never took focus). A role="button" element that does
+ * handle Space (the sleep-timer badge, transcript lines) calls
+ * preventDefault, which shouldHandleShortcut respects.
+ */
+export const SHORTCUT_EXCLUDED_SELECTOR =
+  '[role="option"],[role="menuitem"],[role="slider"],[role="tab"],[aria-roledescription]';
+
+/**
+ * Keyboard shortcuts are ignored while typing or when a control has focus, as
+ * before, and when something else already handled the key (preventDefault).
+ */
 export function shouldHandleShortcut(
-  event: Pick<KeyboardEvent, 'metaKey' | 'ctrlKey' | 'altKey'>,
+  event: Pick<KeyboardEvent, 'metaKey' | 'ctrlKey' | 'altKey'> & { defaultPrevented?: boolean },
   activeTagName: string | null,
   activeIsEditable = false,
+  activeIsWidget = false,
 ): boolean {
-  if (activeIsEditable) return false;
+  if (event.defaultPrevented) return false;
+  if (activeIsEditable || activeIsWidget) return false;
   if (activeTagName && ['input', 'select', 'textarea', 'button'].includes(activeTagName.toLowerCase())) return false;
   return !(event.metaKey || event.ctrlKey || event.altKey);
 }

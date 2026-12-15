@@ -5,6 +5,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useState, t
 import { onUnauthorized } from '../api/client';
 import * as endpoints from '../api/endpoints';
 import type { User } from '../api/types';
+import { useOnlineStatus } from '../offline';
 
 interface AuthState {
   /** undefined while the first session probe is in flight */
@@ -20,6 +21,14 @@ interface AuthState {
 const AuthContext = createContext<AuthState | null>(null);
 
 const CACHED_USER_KEY = 'll-user';
+
+/**
+ * How long the session probe may take before the app starts without it. A
+ * connection that passes no traffic (captive portal, dead Wi-Fi) never
+ * fails on its own. The service worker gives up on the probe after 6 s;
+ * this covers pages it doesn't control (first visit, no worker support).
+ */
+export const SESSION_PROBE_TIMEOUT_MS = 8000;
 
 function readCachedUser(): User | null {
   try {
@@ -49,21 +58,34 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const refresh = useCallback(async () => {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), SESSION_PROBE_TIMEOUT_MS);
     try {
-      const s = await endpoints.getSession();
+      const s = await endpoints.getSession({ signal: controller.signal });
       setOffline(false);
       applyUser(s.authenticated ? s.user : null);
     } catch {
-      // Network failure (offline PWA launch): keep the last known user so
-      // downloads and locally-saved playback still work.
+      // Network failure or no answer in time (offline PWA launch): keep the
+      // last known user so downloads and locally-saved playback still work.
       setOffline(true);
-      setUser(readCachedUser());
+      setUser((current) => (current === undefined ? readCachedUser() : current));
+    } finally {
+      clearTimeout(timer);
     }
   }, [applyUser]);
 
   useEffect(() => {
     void refresh();
   }, [refresh]);
+
+  // A failed probe is retried when the browser reports it is back online,
+  // so an app started offline picks up the real session state.
+  useEffect(() => {
+    if (!offline) return;
+    const retry = () => void refresh();
+    window.addEventListener('online', retry);
+    return () => window.removeEventListener('online', retry);
+  }, [offline, refresh]);
 
   useEffect(() => onUnauthorized(() => applyUser(null)), [applyUser]);
 
@@ -74,10 +96,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       refresh,
       async login(username, password) {
         const r = await endpoints.login(username, password);
+        setOffline(false);
         applyUser(r.user);
       },
       async register(username, p1, p2) {
         const r = await endpoints.register(username, p1, p2);
+        setOffline(false);
         applyUser(r.user);
       },
       async logout() {
@@ -100,4 +124,16 @@ export function useAuth(): AuthState {
   const ctx = useContext(AuthContext);
   if (!ctx) throw new Error('useAuth must be used inside AuthProvider');
   return ctx;
+}
+
+/**
+ * Logged out (or the session expired) and offline: there is no way to log in
+ * right now, but the tracks saved on this device are still playable, so the
+ * Downloads page and the player stay available (the old service worker
+ * served the precached Downloads page whatever the session state).
+ */
+export function useOfflineGuest(): boolean {
+  const { user, offline } = useAuth();
+  const online = useOnlineStatus();
+  return user === null && (offline || !online);
 }

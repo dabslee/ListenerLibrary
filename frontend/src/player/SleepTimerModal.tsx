@@ -4,11 +4,16 @@
 import { useState } from 'react';
 import { Modal } from 'react-bootstrap';
 import { useToast } from '../components/Toasts';
-import { usePlayer } from './context';
+import { useSleepTimerControls } from './context';
 import { formatCountdown } from './logic';
 
 export default function SleepTimerModal({ show, onHide }: { show: boolean; onHide: () => void }) {
-  const { sleepTimer, startSleepTimer, cancelSleepTimer, toggleSleepTimerPause } = usePlayer();
+  const {
+    state: sleepTimer,
+    start: startSleepTimer,
+    cancel: cancelSleepTimer,
+    togglePause: toggleSleepTimerPause,
+  } = useSleepTimerControls();
   const toast = useToast();
   const [minutes, setMinutes] = useState('');
   const active = sleepTimer.endsAt !== null || sleepTimer.paused;

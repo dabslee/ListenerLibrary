@@ -15,16 +15,20 @@ import {
   hasNext,
   hasPrev,
   isPermanentReplayFailure,
+  pickPodcastPosition,
   pickRestoreSource,
   remoteIsPlaying,
   replayBody,
   resolveStartPosition,
   restoreStartPosition,
+  SHORTCUT_EXCLUDED_SELECTOR,
   shouldHandleShortcut,
   shouldIgnorePoll,
   syncAction,
   tickRemote,
   toggleQueueOrder,
+  updateClockEstimate,
+  CLOCK_RESAMPLE_MS,
   type RemoteDecisionInput,
 } from './logic';
 
@@ -308,6 +312,24 @@ describe('display helpers', () => {
     expect(shouldHandleShortcut(plain, null)).toBe(true);
   });
 
+  it('skips shortcuts another handler took, and on handles that handle keys themselves', () => {
+    const plain = { metaKey: false, ctrlKey: false, altKey: false };
+    expect(shouldHandleShortcut({ ...plain, defaultPrevented: true }, 'BODY')).toBe(false);
+    expect(shouldHandleShortcut(plain, 'DIV', false, true)).toBe(false);
+
+    document.body.innerHTML = `
+      <div id="row" role="button" tabindex="0"><span id="inner">x</span></div>
+      <i id="handle" role="button" aria-roledescription="sortable" tabindex="0"></i>
+      <div id="plain" tabindex="0"></div>`;
+    const inWidget = (id: string) => !!document.getElementById(id)!.closest(SHORTCUT_EXCLUDED_SELECTOR);
+    // Rows only activate on Enter: Space there is still play/pause.
+    expect(inWidget('row')).toBe(false);
+    expect(inWidget('inner')).toBe(false);
+    expect(inWidget('handle')).toBe(true);
+    expect(inWidget('plain')).toBe(false);
+    document.body.innerHTML = '';
+  });
+
   it('formats the audio error dump', () => {
     const text = formatAudioDiagnostics({
       now: new Date('2026-01-02T03:04:05Z'),
@@ -331,5 +353,56 @@ describe('display helpers', () => {
     expect(text).toContain('buffered:      0:00-1:10');
     expect(text).toContain('svc worker:    controlling');
     expect(text.split('\n')).toHaveLength(14);
+  });
+});
+
+describe('podcast positions', () => {
+  const synced = (position: number, recordedAt: number) => ({ position, recordedAt, synced: true });
+
+  it('uses the server value when there is no override', () => {
+    expect(pickPodcastPosition(undefined, { position: 42 }, 0)).toBe(42);
+  });
+
+  it('decides newest-wins when the server value has a timestamp', () => {
+    expect(pickPodcastPosition(synced(600, 1_000), { position: 2400, recordedAtMs: 2_000 }, 0)).toBe(2400);
+    expect(pickPodcastPosition(synced(600, 3_000), { position: 2400, recordedAtMs: 2_000 }, 0)).toBe(600);
+    expect(pickPodcastPosition({ position: 600, recordedAt: 1_000, synced: false }, { position: 0, recordedAtMs: 2_000 }, 0)).toBe(0);
+  });
+
+  it('prefers unsynced progress, and synced progress while no other device was active since', () => {
+    // A page rendered before this device played on: its value is older.
+    expect(pickPodcastPosition({ position: 600, recordedAt: 1_000, synced: false }, { position: 0 }, 5_000)).toBe(600);
+    expect(pickPodcastPosition(synced(600, 5_000), { position: 0 }, 1_000)).toBe(600);
+    expect(pickPodcastPosition(synced(600, 5_000), { position: 0 }, 5_000)).toBe(600);
+  });
+
+  it('does not roll back progress made elsewhere after a synced override', () => {
+    // Laptop got to 10:00 in the morning; the phone has since played on to 40:00.
+    expect(pickPodcastPosition(synced(600, 1_000), { position: 2400 }, 9_000)).toBe(2400);
+    // ...but a page older than the override doesn't win either.
+    expect(pickPodcastPosition(synced(600, 1_000), { position: 0 }, 9_000)).toBe(600);
+  });
+});
+
+describe('clock offset', () => {
+  it('takes the server time as of the middle of the round trip', () => {
+    expect(updateClockEstimate(null, 1_000, 1_200, 61_100)).toEqual({ offsetMs: 60_000, rttMs: 200, atMs: 1_200 });
+  });
+
+  it('keeps the most precise sample, until it is old or contradicted', () => {
+    const best = updateClockEstimate(null, 1_000, 1_100, 6_050)!; // offset 5000 ± 50
+    expect(updateClockEstimate(best, 2_000, 2_400, 7_250)).toBe(best); // offset 5050 ± 200: consistent, less precise
+    expect(updateClockEstimate(best, 2_000, 2_040, 7_022)).toEqual({ offsetMs: 5_002, rttMs: 40, atMs: 2_040 });
+    // The device clock jumped by a minute: the old sample can't be right.
+    expect(updateClockEstimate(best, 2_000, 2_400, 67_200)?.offsetMs).toBe(65_000);
+    // Drift: refresh after a while even with a slower round trip.
+    const later = 1_100 + CLOCK_RESAMPLE_MS;
+    expect(updateClockEstimate(best, later - 400, later, later + 4_800)?.atMs).toBe(later);
+  });
+
+  it('ignores answers without a usable server time', () => {
+    const best = updateClockEstimate(null, 1_000, 1_100, 6_050);
+    expect(updateClockEstimate(best, 2_000, 2_100, NaN)).toBe(best);
+    expect(updateClockEstimate(null, 2_000, 2_100, 0)).toBeNull();
   });
 });

@@ -59,11 +59,28 @@ The service worker is not registered on the Vite dev server unless you set `loca
 ## Build and deploy
 
 ```sh
-cd frontend && npm run build    # type-checks, then writes frontend/dist/
+cd frontend && npm run build    # type-checks, then writes frontend/dist/ (no source maps; BUILD_SOURCEMAP=1 adds them)
 python manage.py collectstatic  # copies the hashed bundles to staticfiles/
 ```
 
 With `frontend/dist` present, Django serves the app at `/` (without a build it returns a 503 page explaining how to build). The Docker image does both steps: a `node:22-slim` stage builds the frontend, and the container runs `collectstatic` before starting gunicorn. `docker-compose.yml` runs the web server and the two workers.
+
+The container does **not** run migrations. Run them explicitly after building and before starting the new containers; code that expects new columns (for example migration 0020's playback device fields) otherwise fails with 500s:
+
+```sh
+docker compose build
+docker compose run --rm --no-deps web python manage.py migrate --noinput
+docker compose up -d
+```
+
+In production, host nginx serves `/static/` from `staticfiles/` and, after Django has checked access, the track audio through an `internal` location that maps the `/protected-media/` prefix (`MEDIA_ACCEL_REDIRECT_PREFIX`) to `media/` (X-Accel-Redirect). nginx only carries a few upstream headers (such as `Content-Type`) through X-Accel-Redirect, so that location should add the headers Django sets on streamed audio itself:
+
+```nginx
+add_header X-Content-Type-Options nosniff always;
+add_header Content-Security-Policy sandbox always;
+```
+
+With `DEBUG` off, the session and CSRF cookies are `Secure` and the CSRF cookie is named `__Host-csrftoken` (so a sibling subdomain can't plant one; `csrftoken` with `DEBUG` on). The first deploy with that name changes the CSRF cookie once: tabs left open from before it get a CSRF error on their next change until they are reloaded. HSTS is sent on requests Django sees as https, i.e. when nginx sets `X-Forwarded-Proto: https` (30 days, no `includeSubDomains`; override with `SECURE_HSTS_SECONDS`), and only `https://listen.brandonssandbox.com` is a trusted CSRF origin (override with a comma-separated `CSRF_TRUSTED_ORIGINS` environment variable).
 
 ## Tests
 

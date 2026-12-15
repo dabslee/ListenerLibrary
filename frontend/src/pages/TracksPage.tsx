@@ -11,12 +11,12 @@ import TranscriptSearch from '../components/TranscriptSearch';
 import Pagination, { pageHref } from '../components/tracks/Pagination';
 import TrackRow from '../components/tracks/TrackRow';
 import { formatBytes } from '../lib/format';
-import { usePlayer } from '../player/context';
+import { usePlayerActions } from '../player/context';
 
 const SEARCH_DEBOUNCE_MS = 300;
 
 export default function TracksPage() {
-  const player = usePlayer();
+  const player = usePlayerActions();
   const [searchParams, setSearchParams] = useSearchParams();
   const urlSearch = searchParams.get('search') ?? '';
   const artist = searchParams.get('artist') ?? '';
@@ -114,6 +114,12 @@ export default function TracksPage() {
 
   // Menus fall back to the library's playlist list if the summaries failed.
   const playlistsForMenu = useMemo(() => menuPlaylists ?? library?.playlists ?? [], [menuPlaylists, library]);
+  // One object for every row, so the memoized rows skip re-rendering when
+  // only this page's own state (e.g. the search box) changes.
+  const trackMenu = useMemo(
+    () => ({ playlists: playlistsForMenu, onTrackChange: replaceTrack, onDeleted }),
+    [playlistsForMenu, replaceTrack, onDeleted],
+  );
 
   const storage = library?.storage;
 
@@ -246,7 +252,7 @@ export default function TracksPage() {
                     key={track.id}
                     track={track}
                     showLastPlayed={sort === 'last_played'}
-                    menu={{ playlists: playlistsForMenu, onTrackChange: replaceTrack, onDeleted }}
+                    menu={trackMenu}
                   />
                 ))
               )}

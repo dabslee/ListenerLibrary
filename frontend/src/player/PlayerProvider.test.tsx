@@ -7,6 +7,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MemoryRouter } from 'react-router';
 import { AuthProvider } from '../auth/AuthContext';
 import { ToastProvider } from '../components/Toasts';
+import TrackRow from '../components/tracks/TrackRow';
+import type { Track } from '../api/types';
 import FocusPlayerPage from '../pages/FocusPlayerPage';
 import { usePlayer, type PlayableTrack } from './context';
 import PlayerBar from './PlayerBar';
@@ -28,9 +30,11 @@ function json(data: unknown, status = 200) {
 }
 
 const posts: Array<Record<string, unknown>> = [];
+let segments: unknown = { status: 'unavailable' };
 
 beforeEach(() => {
   posts.length = 0;
+  segments = { status: 'unavailable' };
   vi.stubGlobal(
     'fetch',
     vi.fn(async (url: string, init?: RequestInit) => {
@@ -40,7 +44,7 @@ beforeEach(() => {
         return json({ status: 'success', applied_state: true, applied_podcast: false, state: null, server_time_ms: Date.now() });
       }
       if (url.startsWith('/api/playback/')) return json({ state: null, server_time_ms: Date.now() });
-      if (url.includes('/transcript/segments/')) return json({ status: 'unavailable' });
+      if (url.includes('/transcript/segments/')) return json(segments);
       return json({ error: 'not found' }, 404);
     }),
   );
@@ -74,14 +78,26 @@ function Controls() {
   );
 }
 
-function renderApp(page: 'bar' | 'focus') {
+const songTrack: Track = {
+  ...song,
+  file_size: 0,
+  download_url: null,
+  position: 0,
+  position_recorded_at_ms: 0,
+  last_played: null,
+  transcript_status: 'none',
+  is_owner: true,
+};
+
+function renderApp(page: 'bar' | 'focus' | 'row') {
   return render(
     <MemoryRouter>
       <ToastProvider>
         <AuthProvider>
           <PlayerProvider>
             <Controls />
-            {page === 'bar' ? <PlayerBar /> : <FocusPlayerPage />}
+            {page === 'focus' ? <FocusPlayerPage /> : <PlayerBar />}
+            {page === 'row' && <TrackRow track={songTrack} menu={false} />}
           </PlayerProvider>
         </AuthProvider>
       </ToastProvider>
@@ -136,5 +152,69 @@ describe('PlayerProvider', () => {
       expect(vi.mocked(fetch).mock.calls.some(([u]) => String(u).includes('/transcript/segments/'))).toBe(true),
     );
     expect(document.getElementById('transcript-container')).toBeNull();
+  });
+
+  it('follows the transcript, and Space on a line seeks there without toggling playback', async () => {
+    segments = {
+      status: 'success',
+      transcript: [
+        { start: 0, end: 5, text: 'Hello there' },
+        { start: 5, end: 10, text: 'General Kenobi' },
+      ],
+    };
+    // jsdom has no element scrolling; the panel follows the active line with it.
+    const scrollTo = vi.fn();
+    Object.defineProperty(HTMLElement.prototype, 'scrollTo', { configurable: true, value: scrollTo });
+    renderApp('focus');
+    await waitFor(() => expect(vi.mocked(fetch).mock.calls.length).toBeGreaterThan(1));
+    const audio = document.getElementById('audio-player') as HTMLAudioElement;
+    let time = 0;
+    Object.defineProperty(audio, 'currentTime', {
+      configurable: true,
+      get: () => time,
+      set: (v: number) => {
+        time = v;
+      },
+    });
+    fireEvent.click(screen.getByText('play song'));
+    const first = await screen.findByText('Hello there');
+    const second = screen.getByText('General Kenobi');
+    // Let the start position settle, then play into the second line.
+    await act(async () => {});
+    act(() => {
+      time = 6;
+      audio.dispatchEvent(new Event('timeupdate'));
+    });
+    await waitFor(() => expect(second.className).toContain('active'));
+    expect(first.className).toContain('past');
+    expect(scrollTo).toHaveBeenCalled();
+
+    first.focus();
+    fireEvent.keyDown(first, { key: ' ' });
+    expect(time).toBe(0);
+    expect(audio.paused).toBe(false);
+    expect(document.querySelector('#play-pause-btn i')?.className).toBe('fas fa-pause');
+    delete (HTMLElement.prototype as { scrollTo?: unknown }).scrollTo;
+  });
+
+  it('plays a row on click and Enter, while Space on the focused row is play/pause (as on the old pages)', async () => {
+    renderApp('row');
+    await waitFor(() => expect(vi.mocked(fetch).mock.calls.length).toBeGreaterThan(1));
+    const play = vi.mocked(window.HTMLMediaElement.prototype.play);
+    const row = screen.getByTestId('track-item-11').querySelector<HTMLElement>('[role="button"]')!;
+    fireEvent.click(row);
+    row.focus();
+    expect(document.querySelector('#play-pause-btn i')?.className).toBe('fas fa-pause');
+    const plays = play.mock.calls.length;
+
+    fireEvent.keyDown(row, { key: ' ' });
+    expect(document.querySelector('#play-pause-btn i')?.className).toBe('fas fa-play');
+    fireEvent.keyDown(row, { key: ' ' });
+    expect(document.querySelector('#play-pause-btn i')?.className).toBe('fas fa-pause');
+    // Toggled, not restarted: no new track load.
+    expect(play.mock.calls.length).toBe(plays + 1);
+
+    fireEvent.keyDown(row, { key: 'Enter' });
+    expect(play.mock.calls.length).toBeGreaterThan(plays + 1);
   });
 });

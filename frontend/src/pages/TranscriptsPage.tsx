@@ -12,6 +12,7 @@ import Pagination, { pageHref } from '../components/tracks/Pagination';
 import { isTranscriptActive, TranscriptActionsDropdown } from '../components/tracks/TranscriptActions';
 import TranscriptStatusBadge from '../components/tracks/TranscriptStatusBadge';
 import { formatDateTime } from '../lib/format';
+import { usePolling } from '../lib/usePolling';
 
 const POLL_INTERVAL_MS = 5000;
 
@@ -45,24 +46,15 @@ export default function TranscriptsPage() {
 
   const anyActive = data?.results.some((item) => isTranscriptActive(item.transcript.status)) ?? false;
 
-  // Poll while something on this page is queued or running. Failures are
-  // logged only; the next tick tries again.
-  useEffect(() => {
-    if (!anyActive) return;
-    let cancelled = false;
-    const timer = window.setInterval(() => {
-      listTranscripts(page)
-        .then((res) => !cancelled && setData(res))
-        .catch((err: unknown) => console.error('Error polling status:', err));
-    }, POLL_INTERVAL_MS);
-    return () => {
-      cancelled = true;
-      window.clearInterval(timer);
-    };
-  }, [anyActive, page]);
+  // Poll while something on this page is queued or running. A poll that was
+  // already out when the user cancelled/retried is dropped (invalidatePolls),
+  // so it can't flip the row back to its old status.
+  const fetchPage = useCallback(() => listTranscripts(page), [page]);
+  const invalidatePolls = usePolling(anyActive, POLL_INTERVAL_MS, fetchPage, setData);
 
   // Cancel/retry return the updated transcript; swap it into its row.
   const onTranscriptChange = useCallback((updated: Transcript) => {
+    invalidatePolls();
     setData(
       (d) =>
         d && {
@@ -74,7 +66,7 @@ export default function TranscriptsPage() {
           ),
         },
     );
-  }, []);
+  }, [invalidatePolls]);
 
   return (
     <>

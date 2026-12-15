@@ -1,7 +1,7 @@
 // multipart upload with progress (fetch has no upload progress events).
 // Resolves with the parsed JSON body; rejects with ApiError like api.post.
 
-import { ApiError, getCookie } from '../api/client';
+import { ApiError, getCsrfToken } from '../api/client';
 
 export interface UploadProgress {
   loaded: number;
@@ -21,7 +21,7 @@ export function uploadWithProgress<T>(
     xhr.open('POST', url);
     xhr.withCredentials = true;
     xhr.setRequestHeader('Accept', 'application/json');
-    const token = getCookie('csrftoken');
+    const token = getCsrfToken();
     if (token) xhr.setRequestHeader('X-CSRFToken', token);
 
     xhr.upload.onprogress = (e) => {

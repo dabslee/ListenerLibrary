@@ -17,12 +17,18 @@
 //
 // The sub-parts (TrackIcon, TrackTitle, PodcastProgress, TrackMenu) are
 // exported too, for rows that need a different layout.
+//
+// The row is memoized and doesn't subscribe to player state (only the stable
+// actions), so pass stable props (memoized `menu`, `onPlay`) to keep a list
+// from re-rendering every row when its page re-renders. PodcastProgress
+// still follows the player on its own.
 
-import type { CSSProperties, KeyboardEvent, ReactNode, Ref } from 'react';
+import { memo, type CSSProperties, type KeyboardEvent, type ReactNode, type Ref } from 'react';
 import type { Track } from '../../api/types';
 import { formatDateTime } from '../../lib/format';
+import { isRowActivationKey } from '../../lib/rowKeys';
 import { useOfflineTrack } from '../../offline';
-import { usePlayer } from '../../player/context';
+import { usePlayerActions } from '../../player/context';
 import PodcastProgress from './ProgressBar';
 import TrackIcon from './TrackIcon';
 import TrackMenu, { type TrackMenuProps } from './TrackMenu';
@@ -57,7 +63,10 @@ export interface TrackRowProps {
   as?: 'div' | 'li';
   /** Icon size in px (default 50). */
   iconSize?: number;
-  /** Rendered before the icon inside the clickable area (e.g. a drag handle). */
+  /**
+   * Rendered before the icon, outside the clickable area (e.g. a drag handle),
+   * so a control here stays its own control for assistive technology.
+   */
   leading?: ReactNode;
   /** Rendered after the podcast progress, before the menu button (e.g. a remove button). */
   trailing?: ReactNode;
@@ -71,7 +80,7 @@ export interface TrackRowProps {
   className?: string;
 }
 
-export default function TrackRow({
+function TrackRow({
   track,
   onPlay,
   highlight = false,
@@ -85,11 +94,11 @@ export default function TrackRow({
   style,
   className,
 }: TrackRowProps) {
-  const player = usePlayer();
+  const { playTrack } = usePlayerActions();
   const offline = useOfflineTrack(track);
-  const play = () => (onPlay ? onPlay(track) : player.playTrack(track));
+  const play = () => (onPlay ? onPlay(track) : playTrack(track));
   const onKeyDown = (e: KeyboardEvent) => {
-    if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) {
+    if (e.target === e.currentTarget && isRowActivationKey(e)) {
       e.preventDefault();
       play();
     }
@@ -113,9 +122,9 @@ export default function TrackRow({
       data-testid={`track-item-${track.id}`}
       aria-current={highlight ? 'true' : undefined}
     >
-      <div className="flex-grow-1" style={{ cursor: 'pointer' }} role="button" tabIndex={0} onClick={play} onKeyDown={onKeyDown}>
-        <div className="d-flex align-items-center">
-          {leading}
+      <div className="flex-grow-1 d-flex align-items-center">
+        {leading}
+        <div className="flex-grow-1 d-flex align-items-center" style={{ cursor: 'pointer' }} role="button" tabIndex={0} onClick={play} onKeyDown={onKeyDown}>
           <TrackIcon className="me-3" iconUrl={track.icon_url} name={track.name} size={iconSize} offline={offline} />
           <div>
             <TrackTitle track={track} />
@@ -140,3 +149,5 @@ export default function TrackRow({
     </Root>
   );
 }
+
+export default memo(TrackRow);

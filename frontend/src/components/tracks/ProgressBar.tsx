@@ -11,7 +11,7 @@ import { formatTime } from '../../lib/format';
 import { usePlayer, usePlayerTime } from '../../player/context';
 
 export interface PodcastProgressProps {
-  track: Pick<Track, 'id' | 'duration' | 'position'>;
+  track: Pick<Track, 'id' | 'duration' | 'position'> & Partial<Pick<Track, 'position_recorded_at_ms'>>;
   /** Classes for the wrapper (track list: "w-100 me-2"). */
   className?: string;
   /** Extra classes for the "0:12 / 1:00:00" line, e.g. "d-none d-lg-block". */
@@ -64,7 +64,7 @@ export default function PodcastProgress({ track, className, timeClassName }: Pod
   }
   return (
     <ProgressView
-      position={player.getPodcastPosition(track.id, track.position)}
+      position={player.getPodcastPosition(track.id, track.position, track.position_recorded_at_ms)}
       duration={track.duration}
       className={className}
       timeClassName={timeClassName}

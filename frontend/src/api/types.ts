@@ -15,6 +15,8 @@ export interface Track {
   stream_url: string;
   download_url: string | null;
   position: number;
+  /** When the server recorded `position` (epoch ms, server clock); 0 when there is no saved progress. */
+  position_recorded_at_ms: number;
   last_played: string | null;
   transcript_status: TranscriptStatus;
   is_owner: boolean;
@@ -147,6 +149,13 @@ export interface PlaybackUpdate {
   device_name?: string;
   recorded_at?: number;
   podcast_only?: boolean;
+  /**
+   * Heartbeats only: the recorded_at_ms of the stored state the heartbeat
+   * read just before reporting (0 when there was none). The server rejects
+   * the report (applied_state: false) if another device has written the
+   * state since. User-initiated reports leave it out and always take over.
+   */
+  seen_recorded_at_ms?: number;
 }
 
 export interface PlaybackUpdateResponse extends PlaybackResponse {
