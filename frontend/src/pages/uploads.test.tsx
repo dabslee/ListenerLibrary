@@ -1,0 +1,192 @@
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { MemoryRouter, Route, Routes } from 'react-router';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { ApiError } from '../api/client';
+import * as endpoints from '../api/endpoints';
+import type { LibraryInfo, Track } from '../api/types';
+import { ToastProvider } from '../components/Toasts';
+import * as upload from '../lib/upload';
+import UploadPlaylistPage from './UploadPlaylistPage';
+import UploadTrackPage from './UploadTrackPage';
+
+vi.mock('../api/endpoints', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../api/endpoints')>()),
+  getLibrary: vi.fn(),
+}));
+vi.mock('../lib/upload', () => ({ uploadWithProgress: vi.fn() }));
+
+const getLibrary = vi.mocked(endpoints.getLibrary);
+const uploadWithProgress = vi.mocked(upload.uploadWithProgress);
+
+const library: LibraryInfo = {
+  artists: [],
+  // The API lists them by id; the checklist shows them by name.
+  playlists: [
+    { id: 1, name: 'Zebra' },
+    { id: 2, name: 'audiobooks' },
+    { id: 3, name: 'Mixes' },
+  ],
+  storage: { usage: 0, limit: 1, percentage: 0 },
+};
+
+function uploadedTrack(playlistIds: number[]): { track: Track } {
+  return {
+    track: {
+      id: 9,
+      name: 'New',
+      artist: null,
+      type: 'song',
+      duration: 0,
+      file_size: 0,
+      icon_url: null,
+      stream_url: '/track/9/stream/',
+      download_url: null,
+      position: 0,
+      position_recorded_at_ms: 0,
+      last_played: null,
+      updated_at: '2026-12-15T00:00:00Z',
+      transcript_status: 'none',
+      is_owner: true,
+      playlist_ids: playlistIds,
+    },
+  };
+}
+
+function renderAt(path: string) {
+  return render(
+    <ToastProvider>
+      <MemoryRouter initialEntries={[path]}>
+        <Routes>
+          <Route path="/" element={<p>tracks page</p>} />
+          <Route path="/upload/" element={<UploadTrackPage />} />
+          <Route path="/playlists/" element={<p>playlists page</p>} />
+          <Route path="/playlists/upload/" element={<UploadPlaylistPage />} />
+          <Route path="/playlists/:id/" element={<p>playlist detail page</p>} />
+        </Routes>
+      </MemoryRouter>
+    </ToastProvider>,
+  );
+}
+
+function checkboxes(): HTMLInputElement[] {
+  return Array.from(document.querySelectorAll<HTMLInputElement>('input[name="playlists"]'));
+}
+
+function submit() {
+  fireEvent.submit(document.getElementById('upload-form')!);
+}
+
+function sentForm(): FormData {
+  return uploadWithProgress.mock.calls[0][1];
+}
+
+beforeEach(() => {
+  getLibrary.mockResolvedValue(library);
+});
+afterEach(() => {
+  cleanup();
+  vi.clearAllMocks();
+});
+
+describe('UploadTrackPage playlists checklist', () => {
+  it('lists the user’s playlists by name and sends the checked ones', async () => {
+    uploadWithProgress.mockResolvedValue(uploadedTrack([3, 1]));
+    renderAt('/upload/');
+    await screen.findByText('Add to playlists (optional)');
+    expect(checkboxes().map((c) => c.labels?.[0].textContent)).toEqual(['audiobooks', 'Mixes', 'Zebra']);
+    expect(checkboxes().every((c) => !c.checked)).toBe(true);
+
+    fireEvent.click(screen.getByLabelText('Zebra'));
+    fireEvent.click(screen.getByLabelText('Mixes'));
+    submit();
+    await screen.findByText('tracks page');
+    expect(uploadWithProgress.mock.calls[0][0]).toBe('/api/tracks/');
+    expect(sentForm().getAll('playlists')).toEqual(['3', '1']);
+  });
+
+  it('sends no playlists when none are checked', async () => {
+    uploadWithProgress.mockResolvedValue(uploadedTrack([]));
+    renderAt('/upload/');
+    await screen.findByText('Add to playlists (optional)');
+    submit();
+    await screen.findByText('tracks page');
+    expect(sentForm().getAll('playlists')).toEqual([]);
+  });
+
+  it('preselects the playlist it was opened from and returns there', async () => {
+    uploadWithProgress.mockResolvedValue(uploadedTrack([2]));
+    renderAt('/upload/?playlist=2');
+    await waitFor(() => expect((screen.getByLabelText('audiobooks') as HTMLInputElement).checked).toBe(true));
+    expect(checkboxes().filter((c) => c.checked)).toHaveLength(1);
+    submit();
+    await screen.findByText('playlist detail page');
+    expect(sentForm().getAll('playlists')).toEqual(['2']);
+  });
+
+  it('goes to the track list if the originating playlist was unchecked', async () => {
+    uploadWithProgress.mockResolvedValue(uploadedTrack([]));
+    renderAt('/upload/?playlist=2');
+    await waitFor(() => expect((screen.getByLabelText('audiobooks') as HTMLInputElement).checked).toBe(true));
+    fireEvent.click(screen.getByLabelText('audiobooks'));
+    submit();
+    await screen.findByText('tracks page');
+  });
+
+  it('ignores a playlist parameter that is not one of the user’s playlists', async () => {
+    renderAt('/upload/?playlist=77');
+    await screen.findByText('Add to playlists (optional)');
+    expect(checkboxes().some((c) => c.checked)).toBe(false);
+  });
+
+  it('hides the checklist when the user has no playlists', async () => {
+    getLibrary.mockResolvedValue({ ...library, playlists: [] });
+    renderAt('/upload/');
+    await act(async () => {});
+    expect(screen.queryByText('Add to playlists (optional)')).toBeNull();
+  });
+
+  it('shows playlist errors under the checklist, not in the summary', async () => {
+    uploadWithProgress.mockRejectedValue(
+      new ApiError(400, 'Please correct the errors below.', { playlists: ['Select a valid choice.'] }),
+    );
+    renderAt('/upload/');
+    await screen.findByText('Add to playlists (optional)');
+    submit();
+    const msg = await screen.findByText('Select a valid choice.');
+    expect(msg.closest('.invalid-feedback')).toBeTruthy();
+    expect(document.getElementById('error-container')).toBeNull();
+  });
+});
+
+describe('UploadPlaylistPage m4b support', () => {
+  it('explains that .m4b audiobooks are split into chapters', () => {
+    renderAt('/playlists/upload/');
+    const input = document.getElementById('id_tracks')!;
+    const help = document.getElementById(input.getAttribute('aria-describedby')!)!;
+    expect(help.textContent).toContain('.m4b audiobook to split it into one track per chapter');
+  });
+
+  it('marks picked .m4b files and keeps a processing state until the server answers', async () => {
+    let finish: (v: unknown) => void = () => {};
+    uploadWithProgress.mockImplementation((_url, _form, onProgress) => {
+      onProgress?.({ loaded: 10, total: 10, fraction: 1 });
+      return new Promise((resolve) => {
+        finish = resolve;
+      });
+    });
+    renderAt('/playlists/upload/');
+    fireEvent.change(document.getElementById('id_name')!, { target: { value: 'Book' } });
+    const book = new File(['x'], 'Book.m4b', { type: 'audio/mp4' });
+    const song = new File(['y'], 'Song.mp3', { type: 'audio/mpeg' });
+    fireEvent.change(document.getElementById('id_tracks')!, { target: { files: [book, song] } });
+    expect(screen.getByText('(split into chapters)').closest('li')?.textContent).toContain('Book.m4b');
+    expect(screen.getAllByText('(split into chapters)')).toHaveLength(1);
+
+    submit();
+    expect(await screen.findByText('Processing...')).toBeTruthy();
+    expect(sentForm().getAll('tracks').map((f) => (f as File).name)).toEqual(['Book.m4b', 'Song.mp3']);
+
+    await act(async () => finish({ playlist: { id: 5 } }));
+    await screen.findByText('playlists page');
+  });
+});

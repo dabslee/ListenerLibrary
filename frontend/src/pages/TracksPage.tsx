@@ -5,7 +5,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router';
-import { getLibrary, listPlaylists, listTracks, type TrackQuery } from '../api/endpoints';
+import { getLibrary, listPlaylists, listTracks, TRACK_SORTS, type TrackSort } from '../api/endpoints';
 import type { LibraryInfo, Paginated, PlaylistSummary, Track } from '../api/types';
 import TranscriptSearch from '../components/TranscriptSearch';
 import Pagination, { pageHref } from '../components/tracks/Pagination';
@@ -21,7 +21,8 @@ export default function TracksPage() {
   const urlSearch = searchParams.get('search') ?? '';
   const artist = searchParams.get('artist') ?? '';
   const playlist = searchParams.get('playlist') ?? '';
-  const sort: NonNullable<TrackQuery['sort']> = searchParams.get('sort') === 'last_played' ? 'last_played' : 'name';
+  const sortParam = searchParams.get('sort') as TrackSort | null;
+  const sort: TrackSort = sortParam && TRACK_SORTS.includes(sortParam) ? sortParam : 'name';
   const page = Math.max(1, parseInt(searchParams.get('page') ?? '1', 10) || 1);
 
   const [library, setLibrary] = useState<LibraryInfo | null>(null);
@@ -211,6 +212,7 @@ export default function TracksPage() {
                 >
                   <option value="name">Alphabetical</option>
                   <option value="last_played">Last Played</option>
+                  <option value="last_modified">Last Modified</option>
                 </select>
               </div>
             </div>

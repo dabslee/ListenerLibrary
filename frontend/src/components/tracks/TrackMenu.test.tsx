@@ -25,6 +25,7 @@ const track: Track = {
   position: 0,
   position_recorded_at_ms: 0,
   last_played: null,
+  updated_at: '2026-01-01T00:00:00Z',
   transcript_status: 'none',
   is_owner: true,
   playlist_ids: [],

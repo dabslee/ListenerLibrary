@@ -1,5 +1,6 @@
 // Upload a set of audio files (picked individually or as a folder) as a new
-// playlist. Each file becomes a track with the default type and icon.
+// playlist. Each file becomes a track with the default type and icon, except
+// an .m4b audiobook, which the server splits into one track per chapter.
 
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Link, useNavigate } from 'react-router';
@@ -14,6 +15,11 @@ const AUDIO_EXT = /\.(mp3|m4a|m4b|aac|wav|flac|ogg|oga|opus|wma|aif|aiff|webm|mp
 
 function isAudio(file: File): boolean {
   return file.type.startsWith('audio/') || AUDIO_EXT.test(file.name);
+}
+
+/** .m4b audiobooks are split server-side into one track per chapter. */
+function isAudiobook(file: File): boolean {
+  return /\.m4b$/i.test(file.name);
 }
 
 function pathOf(file: File): string {
@@ -122,6 +128,9 @@ export default function UploadPlaylistPage() {
   };
 
   const totalSize = files.reduce((sum, f) => sum + f.size, 0);
+  // Once every byte is sent the server still has to save the files (and split
+  // any audiobooks, which can take a while), so say so instead of sitting at 100%.
+  const processing = uploading && !complete && percent >= 100;
   const errorEntries = errors ? Object.entries(errors) : [];
 
   return (
@@ -170,8 +179,13 @@ export default function UploadPlaylistPage() {
                   id="id_tracks"
                   multiple
                   className="form-control"
+                  aria-describedby="tracks-help"
                   onChange={(e) => pickFiles(e.target.files)}
                 />
+                <small id="tracks-help" className="form-text text-muted">
+                  Pick one or more audio files, or an <strong>.m4b</strong> audiobook to split it into one track per
+                  chapter.
+                </small>
                 <div className="mt-2">
                   <button
                     type="button"
@@ -203,6 +217,7 @@ export default function UploadPlaylistPage() {
                       {files.map((f) => (
                         <li key={pathOf(f)} className="text-truncate">
                           {f.name}
+                          {isAudiobook(f) && <span className="text-muted"> (split into chapters)</span>}
                         </li>
                       ))}
                     </ol>
@@ -256,14 +271,14 @@ export default function UploadPlaylistPage() {
             {uploading && (
               <div className="progress mt-3">
                 <div
-                  className={`progress-bar${complete ? ' bg-success' : ''}`}
+                  className={`progress-bar${complete ? ' bg-success' : ''}${processing ? ' progress-bar-striped progress-bar-animated' : ''}`}
                   role="progressbar"
                   style={{ width: `${complete ? 100 : percent}%` }}
                   aria-valuenow={complete ? 100 : percent}
                   aria-valuemin={0}
                   aria-valuemax={100}
                 >
-                  {complete ? 'Upload Complete!' : `${percent}%`}
+                  {complete ? 'Upload Complete!' : processing ? 'Processing...' : `${percent}%`}
                 </div>
               </div>
             )}

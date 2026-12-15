@@ -145,6 +145,8 @@ def track_dto(track, user, progress_map=None, last_played_map=None, playlist_ids
             int(position_recorded_at.timestamp() * 1000) if is_podcast and position_recorded_at else 0
         ),
         'last_played': iso(last_played_map.get(track.id)),
+        # Last upload or edit (the tracks list's "Last Modified" sort).
+        'updated_at': iso(track.updated_at),
         'transcript_status': _transcript_status(track),
         'is_owner': is_owner,
     }

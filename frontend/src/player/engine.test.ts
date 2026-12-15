@@ -89,7 +89,7 @@ const serverNow = () => Date.now() + serverOffset;
 
 function remoteState(track: PlayableTrack, extra: Partial<PlaybackState> = {}): PlaybackState {
   return {
-    track: { ...track, file_size: 0, download_url: null, position: track.position ?? 0, position_recorded_at_ms: track.position_recorded_at_ms ?? 0, last_played: null, transcript_status: 'none', is_owner: true },
+    track: { ...track, file_size: 0, download_url: null, position: track.position ?? 0, position_recorded_at_ms: track.position_recorded_at_ms ?? 0, last_played: null, updated_at: '2026-01-01T00:00:00Z', transcript_status: 'none', is_owner: true },
     position: 30,
     playlist: null,
     shuffle: false,

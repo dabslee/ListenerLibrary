@@ -18,6 +18,8 @@ export interface Track {
   /** When the server recorded `position` (epoch ms, server clock); 0 when there is no saved progress. */
   position_recorded_at_ms: number;
   last_played: string | null;
+  /** Last upload or edit (ISO-8601); the tracks page's "Last Modified" sort. */
+  updated_at: string;
   transcript_status: TranscriptStatus;
   is_owner: boolean;
   playlist_ids?: number[];

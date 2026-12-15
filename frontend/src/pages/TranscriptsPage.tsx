@@ -132,17 +132,14 @@ export default function TranscriptsPage() {
                 )}
               </tbody>
             </table>
-            {data.num_pages > 1 && (
-              <Pagination
-                page={data.page}
-                numPages={data.num_pages}
-                hasPrevious={data.has_previous}
-                hasNext={data.has_next}
-                hrefFor={(p) => pageHref(searchParams, p)}
-                ariaLabel="Transcript pagination"
-                className=""
-              />
-            )}
+            <Pagination
+              page={data.page}
+              numPages={data.num_pages}
+              hasPrevious={data.has_previous}
+              hasNext={data.has_next}
+              hrefFor={(p) => pageHref(searchParams, p)}
+              ariaLabel="Transcript pagination"
+            />
           </div>
         )
       )}

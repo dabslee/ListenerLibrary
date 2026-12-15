@@ -46,7 +46,7 @@ working:
 |---|---|
 | `/` | Tracks (library) |
 | `/play_focus/` | Full-screen player with transcript |
-| `/upload/` | Upload track |
+| `/upload/` | Upload track (`?playlist=<id>`, from a playlist's "Upload Track" button, preselects that playlist and returns to it after the upload if the track went into it) |
 | `/track/:id/edit/` | Edit track + transcript management |
 | `/transcripts/` | Transcription list |
 | `/playlists/` | Playlist list |
@@ -109,6 +109,7 @@ interface Track {
   position: number;          // this user's podcast progress (0 for songs)
   position_recorded_at_ms: number; // when `position` was recorded (server clock); 0 if none
   last_played: string | null;
+  updated_at: string;        // last upload or edit (the "Last Modified" sort)
   transcript_status: TranscriptStatus;
   is_owner: boolean;
   playlist_ids?: number[];   // owned playlists that contain it (track list only)
@@ -186,10 +187,10 @@ interface StorageInfo { usage: number; limit: number; percentage: number; }
 
 | Method + path | Body / query | Response |
 |---|---|---|
-| `GET /api/tracks/` | `?search=&artist=&playlist=<id>&sort=name\|last_played&page=N` (10 per page) | `Paginated<Track>` (with `playlist_ids`) |
+| `GET /api/tracks/` | `?search=&artist=&playlist=<id>&sort=name\|last_played\|last_modified&page=N` (10 per page) | `Paginated<Track>` (with `playlist_ids`) |
 | `GET /api/library/` | | `{artists: string[], playlists: [{id, name}] (owned), storage: StorageInfo}` |
 | `GET /api/tracks/options/` | | `[{id, name, artist}]` all owned tracks by name (playlist editor) |
-| `POST /api/tracks/` | multipart: `name, artist, type, file, icon?, source_file? (.srt), request_transcript? ('on'\|'true')` | `201 {track}` |
+| `POST /api/tracks/` | multipart: `name, artist, type, file, icon?, source_file? (.srt), request_transcript? ('on'\|'true'), playlists? (repeated ids of owned playlists)` | `201 {track}` (with `playlist_ids`) |
 | `GET /api/tracks/<id>/` | | `{track, transcript: Transcript \| null}` (owner only) |
 | `POST /api/tracks/<id>/` | multipart, every field optional: `name, artist, type, file, icon` | `{track}` |
 | `DELETE /api/tracks/<id>/` | | `{status: 'success', message}` |
@@ -208,6 +209,18 @@ the old views, plus:
   stored earlier goes out as `application/octet-stream`) with
   `X-Content-Type-Options: nosniff` and `Content-Security-Policy: sandbox`.
 - Track names can't contain line breaks or other control characters.
+- `sort` on `GET /api/tracks/`: `name` (default; name, then id),
+  `last_played` (this user's most recent play first, never-played last,
+  then name) or `last_modified` (`updated_at` newest first, then id
+  descending). `updated_at` moves on upload and on any edit through
+  `POST /api/tracks/<id>/`; `fix_track_durations` leaves it alone.
+- `playlists` on `POST /api/tracks/` (optional, repeated): the new track is
+  appended to the end of each listed playlist (after its highest `order`)
+  and each one's `updated_at` is bumped. Only playlists the user owns
+  count; an id of someone else's playlist (shared with the user or not) or
+  a malformed id is a `400` with `errors.playlists`, and nothing is created.
+  The pickable playlists are `GET /api/library/`'s `playlists`. The response
+  track carries `playlist_ids` so the caller sees where it landed.
 - `.srt` uploads are limited to 10 MB. A rejected transcript upload is
   recorded as `failed` but its file is not stored.
 - Replacing a track's audio or icon, or a transcript's source file, deletes
@@ -219,7 +232,7 @@ the old views, plus:
 |---|---|---|
 | `GET /api/playlists/` | | `PlaylistSummary[]` (owned or shared with me) |
 | `POST /api/playlists/` | multipart `name, image?, tracks` (repeated track ids) | `201 {playlist: PlaylistSummary}` |
-| `POST /api/playlists/upload/` | multipart `name, image?, default_track_type, default_track_icon?, tracks` (repeated audio files) | `201 {playlist: PlaylistSummary}` |
+| `POST /api/playlists/upload/` | multipart `name, image?, default_track_type, default_track_icon?, tracks` (repeated audio files; an `.m4b` becomes one track per chapter) | `201 {playlist: PlaylistSummary}` |
 | `GET /api/playlists/<id>/` | `?search=` | `PlaylistDetail` |
 | `POST /api/playlists/<id>/` | multipart `name?, image?, tracks?` (when `tracks` present it replaces the set, keeping order of tracks that stay) | `{playlist: PlaylistSummary}` (owner only) |
 | `DELETE /api/playlists/<id>/` | | `{status: 'success'}` |
@@ -228,6 +241,19 @@ the old views, plus:
 | `DELETE /api/playlists/<id>/tracks/<track_id>/` | | `{status, message}` |
 
 `tracks` and `track_ids` take at most 5000 ids (`400` above that).
+
+`.m4b` audiobooks in `POST /api/playlists/upload/` (`player/m4b.py`, needs
+ffprobe/ffmpeg on the server): each one is split at its chapter markers
+into one `.m4a` track per chapter, stream-copied (no re-encode). Tracks are
+named after the chapter (an untitled chapter is `Chapter <n>`; a file with
+no chapter list becomes a single track named after the file), tagged with
+the book's `artist` (or `album_artist`), and get the chapter's length as
+`duration` and the piece's size as `file_size`. Titles and artist are
+collapsed to one line. They can be mixed with ordinary audio files; upload
+order is kept, chapters in place of their `.m4b`. The storage limit is
+checked against the uploaded sizes. A file ffprobe can't read or ffmpeg
+can't split (or a server without them) is a `400` whose `error` and
+`errors.__all__[0]` start with the file name, and nothing is created.
 
 `GET /api/playlists/<id>/` without `search` is also what the player uses to
 build its queue (`items` in order, with each podcast's `position`).

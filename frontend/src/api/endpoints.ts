@@ -33,18 +33,23 @@ export const register = (username: string, password1: string, password2: string)
 export const getProfile = () => api.get<ProfileInfo>('/api/profile/');
 
 // --- Tracks ---
+export type TrackSort = 'name' | 'last_played' | 'last_modified';
+export const TRACK_SORTS: readonly TrackSort[] = ['name', 'last_played', 'last_modified'];
 export interface TrackQuery {
   search?: string;
   artist?: string;
   playlist?: number | string;
-  sort?: 'name' | 'last_played';
+  sort?: TrackSort;
   page?: number;
 }
 export const listTracks = (q: TrackQuery = {}, opts?: RequestOptions) =>
   api.get<Paginated<Track>>(`/api/tracks/${qs({ ...q })}`, opts);
 export const getLibrary = () => api.get<LibraryInfo>('/api/library/');
 export const getTrackOptions = () => api.get<TrackOption[]>('/api/tracks/options/');
-/** fields: name, artist, type, file, icon?, source_file?, request_transcript? */
+/**
+ * fields: name, artist, type, file, icon?, source_file?, request_transcript?,
+ * playlists? (repeated ids of owned playlists; the track is appended to each)
+ */
 export const createTrack = (form: FormData) => api.post<{ track: Track }>('/api/tracks/', form);
 export const getTrack = (id: number) => api.get<{ track: Track; transcript: Transcript | null }>(`/api/tracks/${id}/`);
 /** fields (all optional): name, artist, type, file, icon */

@@ -9,6 +9,9 @@ import json
 import logging
 import math
 import os
+import tempfile
+import unicodedata
+from contextlib import ExitStack
 from datetime import datetime, timedelta, timezone as dt_timezone
 from functools import wraps
 
@@ -17,7 +20,7 @@ from django.conf import settings
 from django.contrib.auth import login as auth_login, logout as auth_logout
 from django.contrib.auth.forms import AuthenticationForm, UserCreationForm
 from django.core.exceptions import RequestDataTooBig, SuspiciousOperation
-from django.core.files.base import ContentFile
+from django.core.files.base import ContentFile, File
 from django.core.paginator import Paginator
 from django.db import models, transaction
 from django.http import Http404, JsonResponse as DjangoJsonResponse, QueryDict
@@ -27,7 +30,10 @@ from django.views.csrf import csrf_failure as django_csrf_failure
 from django.views.decorators.csrf import csrf_exempt, ensure_csrf_cookie
 from mutagen import File as MutagenFile
 
-from .forms import BookmarkForm, PlaylistForm, PlaylistUploadForm, TrackForm, TranscriptUploadForm
+from . import m4b
+from .forms import (
+    BookmarkForm, PlaylistForm, PlaylistUploadForm, TrackForm, TrackUploadForm, TranscriptUploadForm,
+)
 from .media_types import is_audio_filename, unsupported_audio_message
 from .models import (
     Bookmark, Playlist, PlaylistItem, PodcastProgress, Track, Transcript,
@@ -372,6 +378,9 @@ def tracks(request):
                 filter=models.Q(usertracklastplayed__user=user),
             )
         ).order_by(models.F('user_last_played').desc(nulls_last=True), 'name', 'id')
+    elif request.GET.get('sort') == 'last_modified':
+        # Most recently uploaded or edited first (Track.updated_at).
+        queryset = queryset.order_by('-updated_at', '-id')
     else:
         queryset = queryset.order_by('name', 'id')
 
@@ -381,7 +390,7 @@ def tracks(request):
 
 def _create_track(request):
     user = request.user
-    form = TrackForm(request.POST, request.FILES)
+    form = TrackUploadForm(request.POST, request.FILES, user=user)
     request_transcript = _bool(request.POST.get('request_transcript'))
     transcript_file = request.FILES.get('source_file')
     transcript_content, transcript_error = _read_srt(transcript_file) if transcript_file else (None, None)
@@ -403,6 +412,12 @@ def _create_track(request):
     track.duration = _audio_duration(audio_file)
     track.save()
 
+    # Optional `playlists` (ids of the user's own playlists, validated by the
+    # form): the new track is appended to the end of each one.
+    for playlist in form.cleaned_data.get('playlists') or []:
+        PlaylistItem.objects.create(playlist=playlist, track=track, order=_next_order(playlist))
+        playlist.touch()
+
     if transcript_file:
         Transcript.objects.create(
             track=track, source_file=transcript_file, content=transcript_content,
@@ -412,7 +427,7 @@ def _create_track(request):
         Transcript.objects.create(track=track, status='pending', content='')
 
     track = Track.objects.select_related('transcript').get(pk=track.pk)
-    return JsonResponse({'track': track_dto(track, user)}, status=201)
+    return JsonResponse({'track': serialize_tracks([track], user, with_playlist_ids=True)[0]}, status=201)
 
 
 @api_view('GET')
@@ -712,9 +727,70 @@ def playlists(request):
     return JsonResponse({'playlist': _playlist_summary(playlist, user)}, status=201)
 
 
+def _one_line(text):
+    """Tag text (an m4b chapter title or artist) as a one-line name: track
+    names can't contain line breaks or other control characters (see
+    TrackForm.clean_name)."""
+    text = ' '.join((text or '').split())
+    return ''.join(ch for ch in text if unicodedata.category(ch) != 'Cc')[:255]
+
+
+def _expand_playlist_uploads(uploaded_files, work_dir, open_files):
+    """Turn the files uploaded for a playlist into the tracks to create, in
+    upload order.
+
+    Ordinary audio files become one track each. An .m4b audiobook is split at
+    its chapter markers into one .m4a track per chapter, named after the
+    chapter and tagged with the book's artist (see player/m4b.py); one without
+    chapters becomes a single track named after the file. Each entry is a dict
+    of name, artist, file (a Django File), duration and size. Raises
+    m4b.M4BError, naming the file, when an .m4b can't be read or split.
+    """
+    entries = []
+    for upload_index, audio_file in enumerate(uploaded_files):
+        stem = os.path.splitext(os.path.basename(audio_file.name))[0]
+
+        if not m4b.is_m4b(audio_file.name):
+            entries.append({'name': stem, 'artist': None, 'file': audio_file,
+                            'duration': _audio_duration(audio_file), 'size': audio_file.size})
+            continue
+
+        # ffmpeg needs a path. Large uploads are already on disk; small ones
+        # are held in memory and get written out first.
+        if hasattr(audio_file, 'temporary_file_path'):
+            source_path = audio_file.temporary_file_path()
+        else:
+            source_path = os.path.join(work_dir, f'source-{upload_index}.m4b')
+            with open(source_path, 'wb') as out:
+                for chunk in audio_file.chunks():
+                    out.write(chunk)
+
+        try:
+            info = m4b.probe(source_path)
+            chapter_dir = os.path.join(work_dir, f'chapters-{upload_index}')
+            os.makedirs(chapter_dir)
+            pieces = m4b.split(source_path, info['chapters'], chapter_dir)
+        except m4b.M4BError as e:
+            raise m4b.M4BError(f'{os.path.basename(audio_file.name)}: {e}') from e
+
+        artist = _one_line(info['artist']) or None
+        for number, (chapter, piece) in enumerate(zip(info['chapters'], pieces), start=1):
+            handle = open_files.enter_context(open(piece, 'rb'))
+            entries.append({
+                # A file without chapters keeps its own name.
+                'name': _one_line(chapter['title']) or stem[:255],
+                'artist': artist,
+                'file': File(handle, name=f'{stem} - {number:03d}.m4a'),
+                'duration': chapter['end'] - chapter['start'],
+                'size': os.path.getsize(piece),
+            })
+    return entries
+
+
 @api_view('POST')
 def upload_playlist(request):
-    """Create a playlist from a folder of audio files, one new track each."""
+    """Create a playlist from a folder of audio files, one new track each; an
+    .m4b audiobook among them becomes one track per chapter."""
     user = request.user
     form = PlaylistUploadForm(request.POST, request.FILES)
     if not form.is_valid():
@@ -727,42 +803,54 @@ def upload_playlist(request):
     if unsupported:
         raise validation_error({'tracks': [unsupported_audio_message(name) for name in unsupported]})
 
+    # Checked against the uploaded sizes; split chapters (stream-copied, no
+    # re-encode) add up to roughly the size of their .m4b.
     limit_error = _storage_error(user, sum(f.size for f in uploaded_tracks), 'these tracks')
     if limit_error:
         raise validation_error({'__all__': [limit_error]})
 
-    try:
-        with transaction.atomic():
-            playlist = Playlist.objects.create(name=form.cleaned_data['name'], owner=user, image=form.cleaned_data['image'])
+    # Scratch space for .m4b chapter splits; the pieces are copied into media
+    # storage as tracks are created, then this is removed.
+    with tempfile.TemporaryDirectory() as work_dir, ExitStack() as open_files:
+        try:
+            entries = _expand_playlist_uploads(uploaded_tracks, work_dir, open_files)
+        except m4b.M4BError as e:
+            # Nothing has been created yet.
+            raise validation_error({'__all__': [str(e)]})
 
-            # Each track gets its own copy of the default icon file.
-            default_icon = form.cleaned_data['default_track_icon']
-            default_type = form.cleaned_data['default_track_type']
-            default_icon_bytes = None
-            default_icon_name = None
-            if default_icon:
-                default_icon_bytes = default_icon.read()
-                default_icon_name = os.path.basename(default_icon.name)
-                default_icon.seek(0)
+        try:
+            with transaction.atomic():
+                playlist = Playlist.objects.create(name=form.cleaned_data['name'], owner=user, image=form.cleaned_data['image'])
 
-            for order, audio_file in enumerate(uploaded_tracks):
-                icon_file = None
-                if default_icon_bytes is not None:
-                    icon_file = ContentFile(default_icon_bytes, name=default_icon_name)
-                track = Track.objects.create(
-                    name=os.path.splitext(audio_file.name)[0],
-                    owner=user,
-                    file=audio_file,
-                    icon=icon_file,
-                    duration=_audio_duration(audio_file),
-                    file_size=audio_file.size,
-                    type=default_type,
-                )
-                PlaylistItem.objects.create(playlist=playlist, track=track, order=order)
-    except Exception:
-        logging.exception("Error uploading playlist")
-        message = 'An error occurred while uploading your playlist. Please try again.'
-        raise ApiError(500, message, {'__all__': [message]})
+                # Each track gets its own copy of the default icon file.
+                default_icon = form.cleaned_data['default_track_icon']
+                default_type = form.cleaned_data['default_track_type']
+                default_icon_bytes = None
+                default_icon_name = None
+                if default_icon:
+                    default_icon_bytes = default_icon.read()
+                    default_icon_name = os.path.basename(default_icon.name)
+                    default_icon.seek(0)
+
+                for order, entry in enumerate(entries):
+                    icon_file = None
+                    if default_icon_bytes is not None:
+                        icon_file = ContentFile(default_icon_bytes, name=default_icon_name)
+                    track = Track.objects.create(
+                        name=entry['name'],
+                        artist=entry['artist'],
+                        owner=user,
+                        file=entry['file'],
+                        icon=icon_file,
+                        duration=entry['duration'],
+                        file_size=entry['size'],
+                        type=default_type,
+                    )
+                    PlaylistItem.objects.create(playlist=playlist, track=track, order=order)
+        except Exception:
+            logging.exception("Error uploading playlist")
+            message = 'An error occurred while uploading your playlist. Please try again.'
+            raise ApiError(500, message, {'__all__': [message]})
 
     return JsonResponse({'playlist': _playlist_summary(playlist, user)}, status=201)
 

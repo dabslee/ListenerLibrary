@@ -207,6 +207,10 @@ function PlaylistDetailView({ id }: { id: number }) {
           <PlaylistOfflineButton tracks={items} />
           {isOwner && (
             <>
+              {/* Opens the upload form with this playlist preselected; it comes back here after. */}
+              <Link to={`/upload/?playlist=${playlist.id}`} className="btn btn-outline-primary">
+                <i className="fas fa-upload me-2"></i>Upload Track
+              </Link>
               <Link to={`/playlists/${playlist.id}/edit/`} className="btn btn-primary">
                 <i className="fas fa-pen me-2"></i>Edit Playlist Details
               </Link>

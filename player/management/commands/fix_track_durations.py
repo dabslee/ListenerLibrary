@@ -73,7 +73,9 @@ class Command(BaseCommand):
 
             if duration > 0:
                 track.duration = duration
-                track.save()
+                # Only touch duration: a metadata repair isn't a user edit, so
+                # leave updated_at (the "Last Modified" sort) alone.
+                track.save(update_fields=['duration'])
                 self.stdout.write(self.style.SUCCESS(f'Updated duration for track {track.id}: {track.duration}s'))
             else:
                 self.stdout.write(self.style.WARNING(f'Could not determine duration for track {track.id} (path: {file_path})'))

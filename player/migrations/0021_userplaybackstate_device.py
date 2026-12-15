@@ -6,7 +6,7 @@ from django.db import migrations, models
 class Migration(migrations.Migration):
 
     dependencies = [
-        ('player', '0019_playlist_updated_at'),
+        ('player', '0020_track_updated_at'),
     ]
 
     operations = [

@@ -11,8 +11,9 @@ You can find a demo instance of the website at [https://listen.brandonssandbox.c
 
 ## Key Features
 
-*   **Music Upload:** Upload audio files (eg. MP3, WAV) one at a time or a whole folder as a playlist. The duration is read from the file automatically.
-*   **Playlist Management:** Create, rename and delete playlists. Add or remove tracks and reorder them with drag and drop. Playlists can be shared with other users (granted in the Django admin); shared playlists show a "Shared" badge.
+*   **Music Upload:** Upload audio files (eg. MP3, WAV) one at a time or a whole folder as a playlist, optionally adding a single upload straight into any of your playlists. The duration is read from the file automatically.
+*   **Playlist Management:** Create, rename and delete playlists. Upload a batch of files as a new playlist, or an `.m4b` audiobook to get one track per chapter (named after the chapter and tagged with the book's artist; the audio is stream-copied with ffmpeg, so splitting is quick and lossless). Add or remove tracks and reorder them with drag and drop. Playlists can be shared with other users (granted in the Django admin); shared playlists show a "Shared" badge.
+*   **Sorting:** The library sorts tracks by name, last played or last modified (most recently uploaded or edited first); playlists sort by name or last modified.
 *   **Audio Playback:** A persistent audio player that keeps playing while you navigate the site, with a full-screen view, sleep timer, bookmarks, playback speed and media-key / lock-screen controls. Tracks are either "Song" or "Podcast"; for podcasts the player remembers where you left off.
 *   **Transcripts:** Upload an `.srt` file or request automatic transcription (Whisper, run by a background worker). The full-screen player shows the transcript in sync with the audio, and transcript text is searchable from the library and playlist pages: picking a result plays the track from that moment.
 *   **Cross-device sync:** Each browser is a named device (set the name on the Profile page). The current track, position, playlist queue and shuffle are synced through the server every few seconds. Open the app on another device and it picks up where you were; while another device is playing, the player bar shows "Playing on &lt;device&gt;", and pressing play takes over. The device that was playing pauses and shows "Playback moved to &lt;device&gt;". Conflicts resolve newest-wins, and a paused device can never overwrite the one that is playing.
@@ -38,7 +39,7 @@ Django keeps the models, session login, file streaming, the admin, the backgroun
 
 ## Development
 
-Requirements: Python 3.12+, Node.js 22+, and ffmpeg for the workers.
+Requirements: Python 3.12+, Node.js 22+, and ffmpeg (for the workers and for splitting `.m4b` uploads).
 
 ```sh
 # Backend (http://127.0.0.1:8000), using a local SQLite database

@@ -48,6 +48,18 @@ class TrackForm(forms.ModelForm):
         return upload
 
 
+class TrackUploadForm(TrackForm):
+    """TrackForm plus an optional list of the user's own playlists to append
+    the new track to, so it doesn't have to be added separately after
+    uploading. Ids of playlists the user doesn't own fail validation."""
+    playlists = forms.ModelMultipleChoiceField(queryset=Playlist.objects.none(), required=False)
+
+    def __init__(self, *args, user=None, **kwargs):
+        super().__init__(*args, **kwargs)
+        if user is not None:
+            self.fields['playlists'].queryset = Playlist.objects.filter(owner=user).order_by('name')
+
+
 class PlaylistForm(forms.ModelForm):
     """Name and image. Track membership is ordered, so the API applies the
     submitted `tracks` ids itself (see api._parse_playlist_tracks)."""

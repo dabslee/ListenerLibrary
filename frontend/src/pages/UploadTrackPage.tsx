@@ -1,18 +1,26 @@
-// Upload a track (port of upload_track.html): track fields, optional SRT
+// Upload a track (port of upload_track.html): track fields, an optional
+// "Add to playlists" checklist of the user's own playlists, optional SRT
 // transcript or auto-transcription request, and an XHR progress bar.
+// Opened from a playlist's "Upload Track" button (/upload/?playlist=<id>),
+// that playlist starts checked and a successful upload returns to it.
 
-import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { useNavigate } from 'react-router';
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import { useNavigate, useSearchParams } from 'react-router';
 import { ApiError } from '../api/client';
-import type { Track } from '../api/types';
+import { getLibrary } from '../api/endpoints';
+import type { PlaylistRef, Track } from '../api/types';
 import { useToast } from '../components/Toasts';
 import FieldErrors from '../components/FieldErrors';
 import TrackFields, { summaryErrors, type TrackFieldValues } from '../components/tracks/TrackFields';
+import { sortPlaylists } from '../components/tracks/playlistSort';
 import { uploadWithProgress } from '../lib/upload';
 
 export default function UploadTrackPage() {
   const navigate = useNavigate();
   const toast = useToast();
+  const [searchParams] = useSearchParams();
+  const fromPlaylistParam = searchParams.get('playlist');
+  const fromPlaylistId = fromPlaylistParam && /^\d+$/.test(fromPlaylistParam) ? Number(fromPlaylistParam) : null;
   const [values, setValues] = useState<TrackFieldValues>({ name: '', artist: '', type: '' });
   const [file, setFile] = useState<File | null>(null);
   const [icon, setIcon] = useState<File | null>(null);
@@ -24,6 +32,35 @@ export default function UploadTrackPage() {
   const [errors, setErrors] = useState<Record<string, string[]>>({});
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const abortRef = useRef<AbortController | null>(null);
+  // The user's own playlists, by name (as the old form listed them); null
+  // until loaded. If they can't be loaded the checklist is just left out.
+  const [playlists, setPlaylists] = useState<PlaylistRef[] | null>(null);
+  const [selectedPlaylists, setSelectedPlaylists] = useState<Set<number>>(() => new Set());
+
+  useEffect(() => {
+    let cancelled = false;
+    getLibrary()
+      .then((lib) => !cancelled && setPlaylists(sortPlaylists(lib.playlists, { key: 'name', dir: 'asc' })))
+      .catch(() => !cancelled && setPlaylists([]));
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  // Preselect the playlist we came from, if it is one of the user's own.
+  useEffect(() => {
+    if (fromPlaylistId != null && playlists?.some((p) => p.id === fromPlaylistId)) {
+      setSelectedPlaylists(new Set([fromPlaylistId]));
+    }
+  }, [fromPlaylistId, playlists]);
+
+  const togglePlaylist = (id: number, checked: boolean) =>
+    setSelectedPlaylists((prev) => {
+      const next = new Set(prev);
+      if (checked) next.add(id);
+      else next.delete(id);
+      return next;
+    });
 
   // Leaving the page cancels the upload (as a full page unload did before);
   // warn before closing or reloading the tab mid-upload.
@@ -54,6 +91,9 @@ export default function UploadTrackPage() {
     if (icon) form.set('icon', icon);
     if (srt) form.set('source_file', srt);
     if (requestTranscript) form.set('request_transcript', 'on');
+    for (const p of playlists ?? []) {
+      if (selectedPlaylists.has(p.id)) form.append('playlists', String(p.id));
+    }
 
     const controller = new AbortController();
     abortRef.current = controller;
@@ -62,7 +102,7 @@ export default function UploadTrackPage() {
     setErrors({});
     setErrorMessage(null);
     try {
-      await uploadWithProgress<{ track: Track }>(
+      const res = await uploadWithProgress<{ track: Track }>(
         '/api/tracks/',
         form,
         (p) => p.fraction != null && setPercent(Math.round(p.fraction * 100)),
@@ -70,7 +110,9 @@ export default function UploadTrackPage() {
       );
       setComplete(true);
       toast('Track uploaded successfully!', 'success');
-      navigate('/');
+      // Back to the playlist we came from if the track went into it.
+      const backToPlaylist = fromPlaylistId != null && res?.track?.playlist_ids?.includes(fromPlaylistId);
+      navigate(backToPlaylist ? `/playlists/${fromPlaylistId}/` : '/');
     } catch (err) {
       if (controller.signal.aborted) return; // navigated away
       if (err instanceof ApiError) {
@@ -89,7 +131,13 @@ export default function UploadTrackPage() {
     }
   };
 
-  const summary = summaryErrors(errors, errorMessage);
+  const showPlaylists = !!playlists?.length;
+  // Playlist errors show under the checklist, or in the summary without it.
+  const summary = useMemo(() => {
+    if (!showPlaylists || !errors.playlists) return summaryErrors(errors, errorMessage);
+    const { playlists: _shown, ...rest } = errors;
+    return summaryErrors(rest, Object.keys(rest).length ? errorMessage : null);
+  }, [errors, errorMessage, showPlaylists]);
 
   return (
     <div className="row justify-content-center">
@@ -104,6 +152,31 @@ export default function UploadTrackPage() {
             errors={errors}
             disabled={uploading}
           />
+
+          {showPlaylists && (
+            <fieldset disabled={uploading}>
+              <h5 className="mb-3 mt-5">Add to playlists (optional)</h5>
+              <div className="mb-3 border rounded p-2" style={{ maxHeight: 220, overflowY: 'auto' }}>
+                {playlists.map((p, i) => (
+                  <div key={p.id} className="form-check">
+                    <input
+                      className="form-check-input"
+                      type="checkbox"
+                      name="playlists"
+                      id={`id_playlists_${i}`}
+                      value={p.id}
+                      checked={selectedPlaylists.has(p.id)}
+                      onChange={(e) => togglePlaylist(p.id, e.target.checked)}
+                    />
+                    <label className="form-check-label" htmlFor={`id_playlists_${i}`}>
+                      {p.name}
+                    </label>
+                  </div>
+                ))}
+              </div>
+              <FieldErrors messages={errors.playlists} />
+            </fieldset>
+          )}
 
           <h5 className="mb-3 mt-5">Transcript (optional)</h5>
           <fieldset disabled={uploading}>
