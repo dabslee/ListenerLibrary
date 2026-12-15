@@ -1,0 +1,156 @@
+// DTOs returned by the Django JSON API. Keep in sync with docs/react-port.md
+// and player/serializers.py.
+
+export type TrackType = 'song' | 'podcast';
+export type TranscriptStatus = 'none' | 'pending' | 'processing' | 'completed' | 'failed';
+
+export interface Track {
+  id: number;
+  name: string;
+  artist: string | null;
+  type: TrackType;
+  duration: number;
+  file_size: number;
+  icon_url: string | null;
+  stream_url: string;
+  download_url: string | null;
+  position: number;
+  last_played: string | null;
+  transcript_status: TranscriptStatus;
+  is_owner: boolean;
+  playlist_ids?: number[];
+}
+
+export interface Transcript {
+  track_id: number;
+  status: Exclude<TranscriptStatus, 'none'>;
+  error_message: string | null;
+  created_at: string;
+  updated_at: string;
+  processing_started_at: string | null;
+  export_url: string | null;
+}
+
+export interface PlaylistRef {
+  id: number;
+  name: string;
+}
+
+export interface PlaylistSummary extends PlaylistRef {
+  image_url: string | null;
+  is_owner: boolean;
+  owner_username: string;
+  track_count: number;
+  total_duration: number;
+  updated_at: string;
+}
+
+export interface PlaylistDetail extends PlaylistSummary {
+  items: Track[];
+  track_ids: number[];
+}
+
+export interface PlaybackState {
+  track: Track | null;
+  position: number;
+  playlist: PlaylistRef | null;
+  shuffle: boolean;
+  is_playing: boolean;
+  device_id: string;
+  device_name: string;
+  recorded_at_ms: number;
+}
+
+export interface Bookmark {
+  id: number;
+  name: string;
+  track: { id: number; name: string } | null;
+  position: number;
+  playlist: PlaylistRef | null;
+  shuffle: boolean;
+}
+
+export interface Paginated<T> {
+  results: T[];
+  count: number;
+  page: number;
+  num_pages: number;
+  has_next: boolean;
+  has_previous: boolean;
+}
+
+export interface StorageInfo {
+  usage: number;
+  limit: number;
+  percentage: number;
+}
+
+export interface User {
+  id: number;
+  username: string;
+}
+
+export interface SessionInfo {
+  authenticated: boolean;
+  user: User | null;
+}
+
+export interface LibraryInfo {
+  artists: string[];
+  playlists: PlaylistRef[];
+  storage: StorageInfo;
+}
+
+export interface ProfileInfo {
+  user: User;
+  storage: StorageInfo;
+  track_count: number;
+  playlist_count: number;
+}
+
+export interface TrackOption {
+  id: number;
+  name: string;
+  artist: string | null;
+}
+
+export interface TranscriptSegment {
+  start: number;
+  end: number;
+  text: string;
+}
+
+export interface TranscriptSearchHit {
+  track: Track;
+  start_time: number;
+  start_time_formatted: string;
+  text: string;
+}
+
+export interface TranscriptListItem {
+  track: Track;
+  transcript: Transcript;
+}
+
+export interface PlaybackResponse {
+  state: PlaybackState | null;
+  server_time_ms: number;
+}
+
+export interface PlaybackUpdate {
+  track_id: number;
+  position: number;
+  playlist_id?: number | null;
+  shuffle?: boolean;
+  is_playing?: boolean;
+  device_id?: string;
+  device_name?: string;
+  recorded_at?: number;
+  podcast_only?: boolean;
+}
+
+export interface PlaybackUpdateResponse extends PlaybackResponse {
+  status: 'success';
+  applied_state: boolean;
+  applied_podcast: boolean;
+}

@@ -1,0 +1,116 @@
+// One function per API endpoint (see docs/react-port.md). Pages and the
+// player call these rather than building URLs themselves.
+
+import { api, qs, type RequestOptions } from './client';
+import type {
+  Bookmark,
+  LibraryInfo,
+  Paginated,
+  PlaybackResponse,
+  PlaybackState,
+  PlaybackUpdate,
+  PlaybackUpdateResponse,
+  PlaylistDetail,
+  PlaylistSummary,
+  ProfileInfo,
+  SessionInfo,
+  Track,
+  TrackOption,
+  Transcript,
+  TranscriptListItem,
+  TranscriptSearchHit,
+  TranscriptSegment,
+  User,
+} from './types';
+
+// --- Session / auth ---
+export const getSession = () => api.get<SessionInfo>('/api/session/', { quiet401: true });
+export const login = (username: string, password: string) =>
+  api.post<{ user: User }>('/api/auth/login/', { username, password }, { quiet401: true });
+export const logout = () => api.post<{ status: string }>('/api/auth/logout/');
+export const register = (username: string, password1: string, password2: string) =>
+  api.post<{ user: User }>('/api/auth/register/', { username, password1, password2 }, { quiet401: true });
+export const getProfile = () => api.get<ProfileInfo>('/api/profile/');
+
+// --- Tracks ---
+export interface TrackQuery {
+  search?: string;
+  artist?: string;
+  playlist?: number | string;
+  sort?: 'name' | 'last_played';
+  page?: number;
+}
+export const listTracks = (q: TrackQuery = {}, opts?: RequestOptions) =>
+  api.get<Paginated<Track>>(`/api/tracks/${qs({ ...q })}`, opts);
+export const getLibrary = () => api.get<LibraryInfo>('/api/library/');
+export const getTrackOptions = () => api.get<TrackOption[]>('/api/tracks/options/');
+/** fields: name, artist, type, file, icon?, source_file?, request_transcript? */
+export const createTrack = (form: FormData) => api.post<{ track: Track }>('/api/tracks/', form);
+export const getTrack = (id: number) => api.get<{ track: Track; transcript: Transcript | null }>(`/api/tracks/${id}/`);
+/** fields (all optional): name, artist, type, file, icon */
+export const updateTrack = (id: number, form: FormData) => api.post<{ track: Track }>(`/api/tracks/${id}/`, form);
+export const deleteTrack = (id: number) => api.del<{ status: string; message: string }>(`/api/tracks/${id}/`);
+
+// --- Transcripts ---
+export const requestTranscript = (trackId: number) => {
+  const form = new FormData();
+  form.set('action', 'request');
+  return api.post<{ transcript: Transcript }>(`/api/tracks/${trackId}/transcript/`, form);
+};
+export const uploadTranscript = (trackId: number, file: File) => {
+  const form = new FormData();
+  form.set('action', 'upload');
+  form.set('source_file', file);
+  return api.post<{ transcript: Transcript }>(`/api/tracks/${trackId}/transcript/`, form);
+};
+export const cancelTranscript = (trackId: number) =>
+  api.post<{ transcript: Transcript }>(`/api/tracks/${trackId}/transcript/cancel/`);
+export const getTranscriptSegments = (trackId: number, opts?: RequestOptions) =>
+  api.get<{ status: 'success'; transcript: TranscriptSegment[] } | { status: 'unavailable' }>(
+    `/api/tracks/${trackId}/transcript/segments/`,
+    opts,
+  );
+export const listTranscripts = (page = 1) =>
+  api.get<Paginated<TranscriptListItem>>(`/api/transcripts/${qs({ page })}`);
+export const searchTranscripts = (q: string, playlistId?: number, opts?: RequestOptions) =>
+  api.get<TranscriptSearchHit[]>(`/api/transcripts/search/${qs({ q, playlist_id: playlistId })}`, opts);
+
+// --- Playlists ---
+export const listPlaylists = () => api.get<PlaylistSummary[]>('/api/playlists/');
+/** fields: name, image?, tracks (repeated ids) */
+export const createPlaylist = (form: FormData) => api.post<{ playlist: PlaylistSummary }>('/api/playlists/', form);
+/** fields: name, image?, default_track_type, default_track_icon?, tracks (repeated files) */
+export const uploadPlaylist = (form: FormData) =>
+  api.post<{ playlist: PlaylistSummary }>('/api/playlists/upload/', form);
+export const getPlaylist = (id: number, search?: string, opts?: RequestOptions) =>
+  api.get<PlaylistDetail>(`/api/playlists/${id}/${qs({ search })}`, opts);
+/** fields (all optional): name, image, tracks (repeated ids; replaces the set) */
+export const updatePlaylist = (id: number, form: FormData) =>
+  api.post<{ playlist: PlaylistSummary }>(`/api/playlists/${id}/`, form);
+export const deletePlaylist = (id: number) => api.del<{ status: string }>(`/api/playlists/${id}/`);
+export const reorderPlaylist = (id: number, trackIds: number[]) =>
+  api.post<{ status: string }>(`/api/playlists/${id}/reorder/`, { track_ids: trackIds });
+export const togglePlaylistTrack = (playlistId: number, trackId: number) =>
+  api.post<{ status: string; action: 'added' | 'removed'; message: string }>(`/api/playlists/${playlistId}/tracks/`, {
+    track_id: trackId,
+  });
+export const removePlaylistTrack = (playlistId: number, trackId: number) =>
+  api.del<{ status: string; message: string }>(`/api/playlists/${playlistId}/tracks/${trackId}/`);
+
+// --- Playback sync ---
+export const getPlayback = (opts?: RequestOptions) => api.get<PlaybackResponse>('/api/playback/', opts);
+export const postPlayback = (update: PlaybackUpdate, opts?: RequestOptions) =>
+  api.post<PlaybackUpdateResponse>('/api/playback/', update, opts);
+
+// --- Bookmarks ---
+export const listBookmarks = () => api.get<Bookmark[]>('/api/bookmarks/');
+export const createBookmark = (body: {
+  name: string;
+  track_id?: number;
+  position?: number;
+  playlist_id?: number | null;
+  shuffle?: boolean;
+}) => api.post<{ bookmark: Bookmark }>('/api/bookmarks/', body);
+export const deleteBookmark = (id: number) => api.del<{ status: string; message: string }>(`/api/bookmarks/${id}/`);
+export const playBookmark = (id: number, device: { device_id: string; device_name: string }) =>
+  api.post<{ state: PlaybackState }>(`/api/bookmarks/${id}/play/`, device);
