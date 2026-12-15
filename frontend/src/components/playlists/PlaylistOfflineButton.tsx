@@ -1,0 +1,41 @@
+import type { Track } from '../../api/types';
+import { useOfflinePlaylist } from '../../offline';
+
+/**
+ * "Save for offline" / "Save remaining (N)" / "Remove downloads" for the
+ * tracks shown on the playlist page, with "Saving 2/5 — 40%" progress text
+ * while a save run is going (port of the old #playlist-offline-btn).
+ */
+export default function PlaylistOfflineButton({ tracks }: { tracks: Track[] }) {
+  const offline = useOfflinePlaylist(tracks);
+  const run = offline.saving;
+
+  let icon: string;
+  let label: string;
+  if (run) {
+    icon = 'fas fa-spinner fa-spin';
+    label = `Saving ${Math.min(run.done + 1, run.total)}/${run.total}`;
+    label += run.currentFraction == null ? '…' : ` — ${Math.round(run.currentFraction * 100)}%`;
+  } else if (offline.allSaved) {
+    icon = 'fas fa-circle-check';
+    label = 'Remove downloads';
+  } else {
+    icon = 'fas fa-download';
+    label = offline.savedCount > 0 ? `Save remaining (${offline.total - offline.savedCount})` : 'Save for offline';
+  }
+
+  // removeAll() asks for confirmation itself, as the old button did.
+  const onClick = () => void (offline.allSaved ? offline.removeAll() : offline.saveAll());
+
+  return (
+    <button
+      type="button"
+      className="btn btn-outline-secondary"
+      disabled={run !== null || offline.total === 0}
+      onClick={onClick}
+    >
+      <i className={`${icon} me-2`}></i>
+      <span className="offline-label">{label}</span>
+    </button>
+  );
+}

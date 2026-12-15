@@ -1,10 +1,23 @@
 // Public interface of the offline layer. Pages import from '../offline'.
 //
-// SCAFFOLD STUB: the offline workstream replaces these bodies with the real
-// download manager (port of static/js/offline.js) while keeping every
-// exported name and signature below.
+// The download manager itself is in store.ts; this module owns the app-wide
+// store instance and the React hooks around it, plus service worker
+// registration. Hooks toast like the old offline.js did.
 
+import { useCallback, useMemo, useSyncExternalStore } from 'react';
+import { useToast } from '../components/Toasts';
 import type { PlayableTrack } from '../player/context';
+import * as db from './db';
+import {
+  CHANNEL_NAME,
+  MEDIA_CACHE_NAME,
+  createOfflineStore,
+  percentText,
+  summarizePlaylist,
+  toDownloadTrack,
+  type OfflineSnapshot,
+  type OfflineStore,
+} from './store';
 
 export type OfflineStatus = 'none' | 'downloading' | 'saved';
 
@@ -23,33 +36,229 @@ export interface OfflinePlaylistState {
   /** Overall 0..1 across the playlist while downloading; null otherwise. */
   fraction: number | null;
   allSaved: boolean;
+  /**
+   * Set while this playlist's "Save for offline" run is going in this tab:
+   * `done` of `total` tracks finished, the current one at `currentFraction`.
+   */
+  saving: { done: number; total: number; currentFraction: number | null } | null;
   saveAll(): Promise<void>;
+  /** Asks for confirmation first (as the old playlist button did). */
   removeAll(): Promise<void>;
 }
 
+// ---- App-wide store ---------------------------------------------------------
+
+async function cacheIcon(url: string): Promise<void> {
+  if (typeof caches === 'undefined') return;
+  const resp = await fetch(url, { mode: 'no-cors' });
+  const cache = await caches.open(MEDIA_CACHE_NAME);
+  await cache.put(url, resp);
+}
+
+const store: OfflineStore = createOfflineStore({
+  db,
+  fetch: (input, init) => fetch(input, init),
+  channel: typeof BroadcastChannel !== 'undefined' ? new BroadcastChannel(CHANNEL_NAME) : null,
+  cacheIcon,
+  now: () => Date.now(),
+});
+
+// Downloads run in this tab. SPA navigation keeps them going, but closing or
+// reloading the tab (or following a link to a Django-rendered page) cancels
+// them, so ask first.
+if (typeof window !== 'undefined') {
+  window.addEventListener('beforeunload', (event) => {
+    if (store.hasActiveLocalWork()) {
+      event.preventDefault();
+      event.returnValue = '';
+    }
+  });
+}
+
+/** The whole offline state (saved tracks, in-flight downloads, playlist runs), live. */
+export function useOfflineSnapshot(): OfflineSnapshot {
+  return useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot);
+}
+
+// ---- Hooks ------------------------------------------------------------------
+
 /** Offline status + actions for one track (live-updates across tabs). */
 export function useOfflineTrack(track: PlayableTrack | null): OfflineTrackState {
-  void track;
-  return { status: 'none', fraction: null, save: async () => {}, remove: async () => {} };
+  const toast = useToast();
+  const id = track ? track.id : null;
+  // Select primitives so a progress tick only re-renders the affected rows.
+  const status = useSyncExternalStore(
+    store.subscribe,
+    () => statusOf(store.getSnapshot(), id),
+    () => statusOf(store.getSnapshot(), id),
+  );
+  const fraction = useSyncExternalStore(
+    store.subscribe,
+    () => fractionOf(store.getSnapshot(), id),
+    () => fractionOf(store.getSnapshot(), id),
+  );
+
+  const save = useCallback(async () => {
+    if (!track || !track.stream_url) return;
+    const outcome = await store.saveTrack(toDownloadTrack(track));
+    // 'busy': already downloading (here or in another tab); the menu shows
+    // that, so there is nothing to report.
+    if (outcome === 'saved') toast(`"${track.name}" saved for offline.`, 'success');
+    else if (outcome === 'failed') toast(`Could not save "${track.name}" for offline.`, 'error');
+  }, [track, toast]);
+
+  const remove = useCallback(async () => {
+    if (!track) return;
+    try {
+      await store.removeTrack(track.id);
+      toast(`Removed "${track.name || 'track'}" from offline downloads.`, 'success');
+    } catch (err) {
+      console.error('Failed to remove offline track:', err);
+      toast('Could not remove the offline download.', 'error');
+    }
+  }, [track, toast]);
+
+  return { status, fraction, save, remove };
+}
+
+function statusOf(snap: OfflineSnapshot, id: number | null): OfflineStatus {
+  if (id == null) return 'none';
+  if (snap.progress.has(id)) return 'downloading';
+  return snap.savedIds.has(id) ? 'saved' : 'none';
+}
+
+function fractionOf(snap: OfflineSnapshot, id: number | null): number | null {
+  return id == null ? null : (snap.progress.get(id)?.fraction ?? null);
 }
 
 /** Offline status + actions for a whole playlist's tracks. */
 export function useOfflinePlaylist(tracks: PlayableTrack[]): OfflinePlaylistState {
+  const toast = useToast();
+  const snap = useOfflineSnapshot();
+  const ids = useMemo(() => tracks.map((t) => t.id), [tracks]);
+  const summary = useMemo(() => summarizePlaylist(snap, ids), [snap, ids]);
+  const runActive = summary.run !== null;
+
+  const saveAll = useCallback(async () => {
+    if (runActive) return;
+    const result = await store.savePlaylist(tracks.filter((t) => t.stream_url).map(toDownloadTrack));
+    if (!result) return; // everything already saved or downloading
+    if (result.failed) {
+      toast(`Playlist saved with ${result.failed} failed track${result.failed === 1 ? '' : 's'}.`, 'error');
+    } else {
+      toast('Playlist saved for offline.', 'success');
+    }
+  }, [runActive, tracks, toast]);
+
+  const removeAll = useCallback(async () => {
+    if (runActive) return;
+    if (!window.confirm('Remove all downloaded tracks in this playlist from this device?')) return;
+    await store.removePlaylist(ids);
+    toast('Playlist downloads removed.', 'success');
+  }, [runActive, ids, toast]);
+
   return {
-    total: tracks.length,
-    savedCount: 0,
-    downloadingCount: 0,
-    fraction: null,
-    allSaved: false,
-    saveAll: async () => {},
-    removeAll: async () => {},
+    total: summary.total,
+    savedCount: summary.savedCount,
+    downloadingCount: summary.downloadingCount,
+    fraction: summary.fraction,
+    allSaved: summary.allSaved,
+    saving: summary.run
+      ? { done: summary.run.done, total: summary.run.total, currentFraction: summary.runCurrentFraction }
+      : null,
+    saveAll,
+    removeAll,
+  };
+}
+
+// ---- Presentation helpers (labels/icons of the old offline UI) -----------------
+
+export { percentText };
+
+export interface OfflineControl {
+  label: string;
+  /** Font Awesome classes for the leading icon (includes `me-2`). */
+  iconClass: string;
+  disabled: boolean;
+}
+
+/** The track menu's "Save for offline" item, as the old setTriggerState/renderProgressUI drew it. */
+export function describeTrackOffline(state: Pick<OfflineTrackState, 'status' | 'fraction'>): OfflineControl {
+  if (state.status === 'downloading') {
+    return { label: `Saving… ${percentText(state.fraction)}`, iconClass: 'fas fa-spinner fa-spin me-2', disabled: true };
+  }
+  if (state.status === 'saved') {
+    return { label: 'Remove download', iconClass: 'fas fa-circle-check text-success me-2', disabled: false };
+  }
+  return { label: 'Save for offline', iconClass: 'fas fa-download me-2', disabled: false };
+}
+
+/**
+ * The playlist page's offline button. Click: `allSaved ? removeAll() :
+ * saveAll()`.
+ */
+export function describePlaylistOffline(state: OfflinePlaylistState): OfflineControl {
+  if (state.saving) {
+    const { done, total, currentFraction } = state.saving;
+    const step = `Saving ${Math.min(done + 1, total)}/${total}`;
+    return {
+      label: currentFraction != null ? `${step} — ${percentText(currentFraction)}` : `${step}…`,
+      iconClass: 'fas fa-spinner fa-spin me-2',
+      disabled: true,
+    };
+  }
+  if (state.allSaved) {
+    return { label: 'Remove downloads', iconClass: 'fas fa-circle-check me-2', disabled: false };
+  }
+  return {
+    label: state.savedCount > 0 ? `Save remaining (${state.total - state.savedCount})` : 'Save for offline',
+    iconClass: 'fas fa-download me-2',
+    disabled: state.total === 0,
+  };
+}
+
+// ---- Online status ----------------------------------------------------------
+
+function subscribeOnline(listener: () => void): () => void {
+  window.addEventListener('online', listener);
+  window.addEventListener('offline', listener);
+  return () => {
+    window.removeEventListener('online', listener);
+    window.removeEventListener('offline', listener);
   };
 }
 
 /** navigator.onLine, live. */
 export function useOnlineStatus(): boolean {
-  return typeof navigator === 'undefined' ? true : navigator.onLine;
+  return useSyncExternalStore(
+    subscribeOnline,
+    () => navigator.onLine,
+    () => true,
+  );
 }
 
+// ---- Service worker ---------------------------------------------------------
+
 /** Register /sw.js (scope /). Called once from main.tsx. */
-export function registerServiceWorker(): void {}
+export function registerServiceWorker(): void {
+  if (typeof navigator === 'undefined' || !('serviceWorker' in navigator)) return;
+  // The Vite dev server can't serve the worker properly (no Django-stamped
+  // version, /static/ is proxied), so dev skips it unless opted in with
+  // localStorage['ll-sw-dev'] = '1'.
+  if (import.meta.env.DEV) {
+    let optedIn = false;
+    try {
+      optedIn = localStorage.getItem('ll-sw-dev') === '1';
+    } catch {
+      /* storage blocked */
+    }
+    if (!optedIn) return;
+  }
+  const register = () => {
+    navigator.serviceWorker.register('/sw.js', { scope: '/' }).catch((err) => {
+      console.error('Service worker registration failed:', err);
+    });
+  };
+  if (document.readyState === 'complete') register();
+  else window.addEventListener('load', register, { once: true });
+}

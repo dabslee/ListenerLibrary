@@ -59,7 +59,6 @@ TEMPLATES = [
                 "django.template.context_processors.request",
                 "django.contrib.auth.context_processors.auth",
                 "django.contrib.messages.context_processors.messages",
-                "player.context_processors.global_context",
             ],
         },
     },
@@ -112,6 +111,12 @@ AUTH_PASSWORD_VALIDATORS = [
 ]
 
 
+# Tests create many users; the default PBKDF2 hasher makes each one take
+# most of a second.
+if 'test' in sys.argv:
+    PASSWORD_HASHERS = ["django.contrib.auth.hashers.MD5PasswordHasher"]
+
+
 # Internationalization
 # https://docs.djangoproject.com/en/5.2/topics/i18n/
 
@@ -129,6 +134,18 @@ USE_TZ = True
 
 STATIC_URL = "static/"
 STATICFILES_DIRS = [BASE_DIR / "static"]
+# The React SPA (see docs/react-port.md). `npm run build` in frontend/ writes
+# frontend/dist with base '/static/', so collectstatic copies its hashed
+# bundles under /static/assets/. Only added when built, so collectstatic (and
+# the staticfiles system check) still work without a frontend build.
+FRONTEND_DIR = BASE_DIR / "frontend"
+if (FRONTEND_DIR / "dist").is_dir():
+    STATICFILES_DIRS.append(FRONTEND_DIR / "dist")
+# The Vite dev server serves frontend/public at / but proxies /static/ here,
+# so in development the service worker's importScripts('/static/sw-offline-db.js')
+# is answered from public/ (after dist/, which wins when both exist).
+if DEBUG and (FRONTEND_DIR / "public").is_dir():
+    STATICFILES_DIRS.append(FRONTEND_DIR / "public")
 STATIC_ROOT = BASE_DIR / "staticfiles"
 
 MEDIA_URL = "/media/"
@@ -147,6 +164,8 @@ MEDIA_ACCEL_REDIRECT_PREFIX = os.environ.get('MEDIA_ACCEL_REDIRECT_PREFIX', '')
 
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 
+# Login is a page of the SPA; /accounts/login/ redirects there.
+LOGIN_URL = "/login/"
 LOGIN_REDIRECT_URL = "/"
 LOGOUT_REDIRECT_URL = "/"
 
@@ -155,6 +174,8 @@ DEFAULT_USER_STORAGE_LIMIT_GB = secrets.default_storage_limit_gb
 STORAGE_LIMIT_GB_TOTAL = secrets.total_storage_limit_gb
 
 # CSRF settings
+# JSON 403 for /api/ requests (the SPA shows the message), Django's page elsewhere.
+CSRF_FAILURE_VIEW = "player.api.csrf_failure"
 SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO', 'https')
 CSRF_TRUSTED_ORIGINS = [
     "https://brandonssandbox.com",

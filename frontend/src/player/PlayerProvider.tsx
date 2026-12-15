@@ -1,53 +1,90 @@
-// SCAFFOLD STUB: the player workstream replaces this with the real provider
-// (port of static/js/player.js plus cross-device sync, see
-// docs/react-port.md). It must keep this export name and props.
+// App-wide player. Renders the single <audio> element and exposes the
+// player through PlayerContext / PlayerTimeContext (see context.ts). It sits
+// above the routed pages, so navigating never interrupts playback; the
+// playback logic itself lives in PlayerEngine (engine.ts).
 
-import { useMemo, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useAuth } from '../auth/AuthContext';
+import { useToast } from '../components/Toasts';
 import { PlayerContext, PlayerTimeContext, type PlayerApi } from './context';
-
-const noop = () => {};
+import { PlayerEngine } from './engine';
+import { hasNext, hasPrev } from './logic';
+import { useSleepTimer } from './useSleepTimer';
 
 export function PlayerProvider({ children }: { children: ReactNode }) {
+  const { user } = useAuth();
+  const toast = useToast();
+  const [engine] = useState(() => new PlayerEngine());
+  const [snap, setSnap] = useState(() => engine.snapshot);
+  const [time, setTime] = useState(() => engine.timeSnapshot);
+  const audioRef = useRef<HTMLAudioElement>(null);
+
+  useEffect(() => engine.subscribe(setSnap, setTime), [engine]);
+  useEffect(() => engine.setToast(toast), [engine, toast]);
+  useEffect(() => engine.attach(audioRef.current!), [engine]);
+
+  // undefined while the session probe is in flight: wait for it rather than
+  // clearing the player.
+  const userId = user === undefined ? undefined : user ? String(user.id) : null;
+  useEffect(() => {
+    if (userId !== undefined) engine.setUser(userId);
+  }, [engine, userId]);
+
+  const onSleepTimerExpired = useCallback(() => {
+    engine.pause();
+    toast('Playback paused by sleep timer.');
+  }, [engine, toast]);
+  const sleep = useSleepTimer(onSleepTimerExpired, toast);
+
   const api = useMemo<PlayerApi>(
     () => ({
-      currentTrack: null,
-      playlist: null,
-      queue: [],
-      queueIndex: -1,
-      isPlaying: false,
-      shuffle: false,
-      playbackRate: 1,
-      hasPrev: false,
-      hasNext: false,
-      remoteDevice: null,
-      sleepTimer: { endsAt: null, paused: false, remainingMs: 0 },
-      audioError: null,
-      deviceId: '',
-      deviceName: '',
-      playTrack: noop,
-      playPlaylist: noop,
-      loadPlaybackState: noop,
-      play: noop,
-      pause: noop,
-      togglePlay: noop,
-      seek: noop,
-      skip: noop,
-      next: noop,
-      prev: noop,
-      toggleShuffle: noop,
-      setPlaybackRate: noop,
-      getPodcastPosition: (_id, fallback) => fallback,
-      startSleepTimer: noop,
-      cancelSleepTimer: noop,
-      toggleSleepTimerPause: noop,
-      setDeviceName: noop,
-      clearAudioError: noop,
+      currentTrack: snap.track,
+      playlist: snap.playlist,
+      queue: snap.queue,
+      queueIndex: snap.index,
+      isPlaying: snap.isPlaying,
+      shuffle: snap.shuffle,
+      playbackRate: snap.playbackRate,
+      hasPrev: hasPrev(snap.queue.length, snap.index),
+      hasNext: hasNext(snap.queue.length, snap.index),
+      remoteDevice: snap.remoteDevice,
+      sleepTimer: sleep.state,
+      audioError: snap.audioError,
+      deviceId: engine.deviceId,
+      deviceName: snap.deviceName,
+
+      playTrack: engine.playTrack,
+      playPlaylist: engine.playPlaylist,
+      loadPlaybackState: engine.loadPlaybackState,
+      play: engine.play,
+      pause: engine.pause,
+      togglePlay: engine.togglePlay,
+      seek: (seconds: number) => engine.seek(seconds),
+      skip: engine.skip,
+      next: engine.next,
+      prev: engine.prev,
+      toggleShuffle: engine.toggleShuffle,
+      setPlaybackRate: engine.setPlaybackRate,
+      // A new function whenever positions change (snap.positionsVersion), so
+      // memoized consumers re-read it.
+      getPodcastPosition: (trackId: number, fallback: number) => engine.getPodcastPosition(trackId, fallback),
+
+      startSleepTimer: sleep.start,
+      cancelSleepTimer: sleep.cancel,
+      toggleSleepTimerPause: sleep.togglePause,
+
+      setDeviceName: engine.setDeviceName,
+      clearAudioError: engine.clearAudioError,
     }),
-    [],
+    [engine, snap, sleep],
   );
+
   return (
     <PlayerContext.Provider value={api}>
-      <PlayerTimeContext.Provider value={{ position: 0, duration: 0 }}>{children}</PlayerTimeContext.Provider>
+      <PlayerTimeContext.Provider value={time}>
+        {children}
+        <audio id="audio-player" ref={audioRef} className="d-none" />
+      </PlayerTimeContext.Provider>
     </PlayerContext.Provider>
   );
 }

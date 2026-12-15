@@ -1,0 +1,140 @@
+// Smoke test: the provider, player bar and full-screen page render and react
+// to playback actions. jsdom has no media playback, so the element's
+// play/pause/load are stubbed to fire the events a browser would.
+
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { MemoryRouter } from 'react-router';
+import { AuthProvider } from '../auth/AuthContext';
+import { ToastProvider } from '../components/Toasts';
+import FocusPlayerPage from '../pages/FocusPlayerPage';
+import { usePlayer, type PlayableTrack } from './context';
+import PlayerBar from './PlayerBar';
+import { PlayerProvider } from './PlayerProvider';
+
+const song: PlayableTrack = {
+  id: 11,
+  name: 'First Song',
+  artist: 'The Band',
+  type: 'song',
+  duration: 200,
+  icon_url: null,
+  stream_url: '/track/11/stream/',
+};
+const other: PlayableTrack = { ...song, id: 12, name: 'Second Song', stream_url: '/track/12/stream/' };
+
+function json(data: unknown, status = 200) {
+  return new Response(JSON.stringify(data), { status, headers: { 'Content-Type': 'application/json' } });
+}
+
+const posts: Array<Record<string, unknown>> = [];
+
+beforeEach(() => {
+  posts.length = 0;
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (url: string, init?: RequestInit) => {
+      if (url.startsWith('/api/session/')) return json({ authenticated: true, user: { id: 1, username: 'me' } });
+      if (url.startsWith('/api/playback/') && init?.method === 'POST') {
+        posts.push(JSON.parse(String(init.body)));
+        return json({ status: 'success', applied_state: true, applied_podcast: false, state: null, server_time_ms: Date.now() });
+      }
+      if (url.startsWith('/api/playback/')) return json({ state: null, server_time_ms: Date.now() });
+      if (url.includes('/transcript/segments/')) return json({ status: 'unavailable' });
+      return json({ error: 'not found' }, 404);
+    }),
+  );
+  const proto = window.HTMLMediaElement.prototype;
+  vi.spyOn(proto, 'load').mockImplementation(() => {});
+  vi.spyOn(proto, 'readyState', 'get').mockReturnValue(4); // HAVE_ENOUGH_DATA
+  vi.spyOn(proto, 'play').mockImplementation(function (this: HTMLMediaElement) {
+    Object.defineProperty(this, 'paused', { configurable: true, value: false });
+    this.dispatchEvent(new Event('play'));
+    return Promise.resolve();
+  });
+  vi.spyOn(proto, 'pause').mockImplementation(function (this: HTMLMediaElement) {
+    Object.defineProperty(this, 'paused', { configurable: true, value: true });
+    this.dispatchEvent(new Event('pause'));
+  });
+});
+
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
+
+function Controls() {
+  const player = usePlayer();
+  return (
+    <>
+      <button onClick={() => player.playTrack(song)}>play song</button>
+      <button onClick={() => player.playPlaylist({ id: 5, name: 'Mix' }, [song, other], 0)}>play mix</button>
+    </>
+  );
+}
+
+function renderApp(page: 'bar' | 'focus') {
+  return render(
+    <MemoryRouter>
+      <ToastProvider>
+        <AuthProvider>
+          <PlayerProvider>
+            <Controls />
+            {page === 'bar' ? <PlayerBar /> : <FocusPlayerPage />}
+          </PlayerProvider>
+        </AuthProvider>
+      </ToastProvider>
+    </MemoryRouter>,
+  );
+}
+
+describe('PlayerProvider', () => {
+  it('starts empty, then shows and reports a played track', async () => {
+    renderApp('bar');
+    expect(screen.getByText('No track selected')).toBeTruthy();
+    // Let the session probe and restore settle.
+    await waitFor(() => expect(vi.mocked(fetch).mock.calls.some(([u]) => String(u).startsWith('/api/playback/'))).toBe(true));
+
+    fireEvent.click(screen.getByText('play song'));
+    expect(screen.getByText('First Song')).toBeTruthy();
+    expect(screen.getByText('The Band')).toBeTruthy();
+    expect(document.title).toBe('First Song - The Band');
+    expect(document.querySelector('#play-pause-btn i')?.className).toBe('fas fa-pause');
+    // No playlist: no prev/next/shuffle.
+    expect(document.getElementById('next-track-btn')).toBeNull();
+
+    await waitFor(() => expect(posts.length).toBeGreaterThan(0));
+    expect(posts.at(-1)).toMatchObject({ track_id: 11, is_playing: true, playlist_id: null, device_name: expect.any(String) });
+    expect(typeof posts.at(-1)?.device_id).toBe('string');
+  });
+
+  it('steps through a playlist queue', async () => {
+    renderApp('bar');
+    await waitFor(() => expect(vi.mocked(fetch).mock.calls.length).toBeGreaterThan(1));
+    fireEvent.click(screen.getByText('play mix'));
+    expect(screen.getByText('Mix')).toBeTruthy();
+    const next = document.getElementById('next-track-btn') as HTMLButtonElement;
+    const prev = document.getElementById('prev-track-btn') as HTMLButtonElement;
+    expect(prev.disabled).toBe(true);
+    act(() => next.click());
+    expect(screen.getByText('Second Song')).toBeTruthy();
+    expect(next.disabled).toBe(true);
+    expect(prev.disabled).toBe(false);
+  });
+
+  it('pauses on the play/pause button and renders the full-screen page', async () => {
+    renderApp('focus');
+    await waitFor(() => expect(vi.mocked(fetch).mock.calls.length).toBeGreaterThan(1));
+    fireEvent.click(screen.getByText('play song'));
+    expect(screen.getByRole('heading', { name: 'First Song' })).toBeTruthy();
+    expect(screen.getByText('No Art')).toBeTruthy();
+    fireEvent.click(document.getElementById('play-pause-btn')!);
+    expect(document.querySelector('#play-pause-btn i')?.className).toBe('fas fa-play');
+    // The transcript is unavailable, so its panel stays hidden.
+    await waitFor(() =>
+      expect(vi.mocked(fetch).mock.calls.some(([u]) => String(u).includes('/transcript/segments/'))).toBe(true),
+    );
+    expect(document.getElementById('transcript-container')).toBeNull();
+  });
+});

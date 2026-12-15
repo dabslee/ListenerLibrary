@@ -1,42 +1,49 @@
-from django.urls import path
-from . import views
+from django.urls import path, re_path
 
-urlpatterns = [
-    path('', views.track_list, name='track_list'),
-    path('play_focus/', views.play_focus, name='play_focus'),
-    path('downloads/', views.downloads, name='downloads'),
-    path('sw.js', views.service_worker, name='service_worker'),
-    path('manifest.webmanifest', views.web_manifest, name='web_manifest'),
-    path('profile/', views.profile, name='profile'),
-    path('register/', views.register, name='register'),
-    path('upload/', views.upload_track, name='upload_track'),
-    path('api/track/<int:track_id>/delete/', views.delete_track_api, name='delete_track_api'),
-    path('track/<int:track_id>/edit/', views.edit_track, name='edit_track'),
-    path('track/<int:track_id>/transcript/', views.update_transcript, name='update_transcript'),
-    path('track/<int:track_id>/transcript/export/', views.export_transcript, name='export_transcript'),
-    path('track/<int:track_id>/transcript/cancel/', views.cancel_transcript, name='cancel_transcript'),
-    path('track/<int:track_id>/download/', views.download_track, name='download_track'),
+from . import api, spa, views
+
+# JSON API; see docs/react-port.md for the contract.
+api_patterns = [
+    path('api/session/', api.session, name='api_session'),
+    path('api/auth/login/', api.auth_login_view, name='api_login'),
+    path('api/auth/logout/', api.auth_logout_view, name='api_logout'),
+    path('api/auth/register/', api.auth_register, name='api_register'),
+    path('api/profile/', api.profile, name='api_profile'),
+
+    path('api/tracks/', api.tracks, name='api_tracks'),
+    path('api/tracks/options/', api.track_options, name='api_track_options'),
+    path('api/tracks/<int:track_id>/', api.track_detail, name='api_track_detail'),
+    path('api/tracks/<int:track_id>/transcript/', api.track_transcript, name='api_track_transcript'),
+    path('api/tracks/<int:track_id>/transcript/cancel/', api.cancel_transcript, name='api_cancel_transcript'),
+    path('api/tracks/<int:track_id>/transcript/segments/', api.transcript_segments, name='api_transcript_segments'),
+    path('api/library/', api.library, name='api_library'),
+    path('api/transcripts/', api.transcripts, name='api_transcripts'),
+    path('api/transcripts/search/', api.search_transcripts, name='api_search_transcripts'),
+
+    path('api/playlists/', api.playlists, name='api_playlists'),
+    path('api/playlists/upload/', api.upload_playlist, name='api_upload_playlist'),
+    path('api/playlists/<int:playlist_id>/', api.playlist_detail_view, name='api_playlist_detail'),
+    path('api/playlists/<int:playlist_id>/reorder/', api.reorder_playlist, name='api_reorder_playlist'),
+    path('api/playlists/<int:playlist_id>/tracks/', api.toggle_playlist_track, name='api_toggle_playlist_track'),
+    path('api/playlists/<int:playlist_id>/tracks/<int:track_id>/', api.remove_playlist_track,
+         name='api_remove_playlist_track'),
+
+    path('api/playback/', api.playback, name='api_playback'),
+    path('api/update_playback_state/', api.legacy_update_playback_state, name='update_playback_state'),
+
+    path('api/bookmarks/', api.bookmarks, name='api_bookmarks'),
+    path('api/bookmarks/<int:bookmark_id>/', api.bookmark_detail, name='api_bookmark_detail'),
+    path('api/bookmarks/<int:bookmark_id>/play/', api.play_bookmark, name='api_play_bookmark'),
+
+    # Any other /api/.../ path: JSON 404 (paths without the trailing slash
+    # still get CommonMiddleware's APPEND_SLASH redirect).
+    re_path(r'^api/(?:.*/)?$', api.not_found),
+]
+
+urlpatterns = api_patterns + [
     path('track/<int:track_id>/stream/', views.stream_track, name='stream_track'),
-    path('api/update_playback_state/', views.update_playback_state, name='update_playback_state'),
-    path('api/track/<int:track_id>/transcript/', views.get_transcript_json, name='get_transcript_json'),
-    path('api/transcript/status/<int:track_id>/', views.get_transcript_status, name='get_transcript_status'),
-    path('api/search_transcripts/', views.search_transcripts, name='search_transcripts'),
-    path('transcripts/', views.transcript_list, name='transcript_list'),
-
-    # Playlist URLs
-    path('playlists/', views.playlist_list, name='playlist_list'),
-    path('playlists/create/', views.create_playlist, name='create_playlist'),
-    path('playlists/upload/', views.upload_playlist, name='upload_playlist'),
-    path('playlists/<int:playlist_id>/', views.playlist_detail, name='playlist_detail'),
-    path('playlists/<int:playlist_id>/edit/', views.edit_playlist, name='edit_playlist'),
-    path('playlists/<int:playlist_id>/delete/', views.delete_playlist, name='delete_playlist'),
-    path('playlists/<int:playlist_id>/reorder/', views.reorder_playlist, name='reorder_playlist'),
-    path('playlists/add_track/', views.add_track_to_playlist, name='add_track_to_playlist'),
-    path('playlists/remove_track/<int:playlist_id>/<int:track_id>/', views.remove_track_from_playlist, name='remove_track_from_playlist'),
-    path('api/playlist_tracks/<int:playlist_id>/', views.playlist_tracks_api, name='playlist_tracks_api'),
-
-    # Bookmark URLs
-    path('bookmark/create/', views.create_bookmark, name='create_bookmark'),
-    path('bookmark/<int:bookmark_id>/play/', views.play_bookmark, name='play_bookmark'),
-    path('bookmark/<int:bookmark_id>/delete/', views.delete_bookmark, name='delete_bookmark'),
+    path('track/<int:track_id>/download/', views.download_track, name='download_track'),
+    path('track/<int:track_id>/transcript/export/', views.export_transcript, name='export_transcript'),
+    path('sw.js', spa.service_worker, name='service_worker'),
+    path('manifest.webmanifest', spa.web_manifest, name='web_manifest'),
 ]

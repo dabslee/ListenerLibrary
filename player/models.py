@@ -23,6 +23,15 @@ def save_user_profile(sender, instance, **kwargs):
     instance.userprofile.save()
 
 
+class TrackQuerySet(models.QuerySet):
+    def accessible_by(self, user):
+        """Tracks a user may stream: their own, plus tracks in any playlist
+        they have been granted access to. A subquery (rather than a join on
+        playlists__accessors) keeps rows unique without .distinct()."""
+        shared = PlaylistItem.objects.filter(playlist__accessors=user).values('track_id')
+        return self.filter(models.Q(owner=user) | models.Q(pk__in=shared))
+
+
 class Track(models.Model):
     TYPE_CHOICES = (
         ('song', 'Song'),
@@ -36,6 +45,8 @@ class Track(models.Model):
     owner = models.ForeignKey(User, on_delete=models.CASCADE)
     duration = models.FloatField(default=0)
     file_size = models.BigIntegerField(default=0)
+
+    objects = TrackQuerySet.as_manager()
 
     def __str__(self):
         return self.name
@@ -70,6 +81,13 @@ class UserPlaybackState(models.Model):
     # was written). Used to resolve conflicts when a device syncs progress it
     # captured while offline: the more recent state wins.
     recorded_at = models.DateTimeField(default=timezone.now)
+    # The device that reported this state (random id kept in the browser's
+    # localStorage, plus a user-editable label) and whether it was playing.
+    # Lets other devices show "Playing on <device_name>" and stops a paused
+    # device from clobbering the one that is playing (see player/api.py).
+    device_id = models.CharField(max_length=64, blank=True, default='')
+    device_name = models.CharField(max_length=100, blank=True, default='')
+    is_playing = models.BooleanField(default=False)
 
     @property
     def recorded_at_ms(self):
@@ -93,6 +111,15 @@ class PodcastProgress(models.Model):
         return f"Progress for {self.user.username} on {self.track.name}"
 
 
+class PlaylistQuerySet(models.QuerySet):
+    def accessible_by(self, user):
+        """Playlists a user may view/play: ones they own or are an accessor of.
+        Uses a subquery so annotations (track counts) aren't multiplied by an
+        accessors join."""
+        shared = Playlist.accessors.through.objects.filter(user=user).values('playlist_id')
+        return self.filter(models.Q(owner=user) | models.Q(pk__in=shared))
+
+
 class Playlist(models.Model):
     name = models.CharField(max_length=255)
     owner = models.ForeignKey(User, on_delete=models.CASCADE)
@@ -107,6 +134,8 @@ class Playlist(models.Model):
     # Bumped on save and by touch() when the track list changes.
     updated_at = models.DateTimeField(auto_now=True)
 
+    objects = PlaylistQuerySet.as_manager()
+
     def __str__(self):
         return self.name
 
@@ -115,11 +144,7 @@ class Playlist(models.Model):
         self.updated_at = timezone.now()
         Playlist.objects.filter(pk=self.pk).update(updated_at=self.updated_at)
 
-    def is_accessible_by(self, user):
-        """The owner and any accessor may view/play the playlist."""
-        return self.owner_id == user.id or self.accessors.filter(pk=user.id).exists()
 
-import sys
 class PlaylistItem(models.Model):
     playlist = models.ForeignKey(Playlist, on_delete=models.CASCADE)
     track = models.ForeignKey(Track, on_delete=models.CASCADE)

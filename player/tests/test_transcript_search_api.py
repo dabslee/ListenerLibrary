@@ -1,51 +1,62 @@
-from django.test import TestCase
-from django.contrib.auth.models import User
-from player.models import Track, Transcript, Playlist, PlaylistItem
-from django.urls import reverse
+from player.models import Playlist, PlaylistItem, Transcript
 
-class TranscriptSearchAPITest(TestCase):
+from .utils import ApiTestCase
+
+
+class TranscriptSearchAPITest(ApiTestCase):
     def setUp(self):
-        self.user = User.objects.create_user(username='testuser', password='password')
-        self.client.login(username='testuser', password='password')
+        self.user = self.make_user()
+        self.client.force_login(self.user)
 
-        self.track = Track.objects.create(name='Test Track', owner=self.user, type='podcast')
+        self.track = self.make_track(self.user, 'Test Track', type='podcast')
         self.transcript_content = """1
 00:00:01,000 --> 00:00:04,000
 Hello this is a test transcript.
 
 2
-00:00:05,000 --> 00:00:08,000
+00:01:05,000 --> 00:01:08,000
 Searching for the keyword apple here.
 """
-        self.transcript = Transcript.objects.create(track=self.track, content=self.transcript_content, status='completed')
+        Transcript.objects.create(track=self.track, content=self.transcript_content, status='completed')
 
         self.playlist = Playlist.objects.create(name='Test Playlist', owner=self.user)
         PlaylistItem.objects.create(playlist=self.playlist, track=self.track, order=0)
+        self.url = '/api/transcripts/search/'
 
     def test_search_transcripts_success(self):
-        url = reverse('search_transcripts')
-        response = self.client.get(url, {'q': 'apple'})
+        response = self.client.get(self.url, {'q': 'apple'})
         self.assertEqual(response.status_code, 200)
-        data = response.json()
-        self.assertEqual(len(data), 1)
-        self.assertEqual(data[0]['track_id'], self.track.id)
-        self.assertIn('apple', data[0]['text'])
-        self.assertEqual(data[0]['start_time'], 5.0)
+        [hit] = response.json()
+        self.assertEqual(hit['track']['id'], self.track.id)
+        self.assertEqual(hit['track']['name'], 'Test Track')
+        self.assertIn('apple', hit['text'])
+        self.assertEqual(hit['start_time'], 65.0)
+        self.assertEqual(hit['start_time_formatted'], '00:01:05')
 
     def test_search_transcripts_with_playlist(self):
-        url = reverse('search_transcripts')
-        response = self.client.get(url, {'q': 'apple', 'playlist_id': self.playlist.id})
+        response = self.client.get(self.url, {'q': 'apple', 'playlist_id': self.playlist.id})
         self.assertEqual(response.status_code, 200)
-        data = response.json()
-        self.assertEqual(len(data), 1)
+        self.assertEqual(len(response.json()), 1)
 
-        # Test with a different playlist (empty or not containing the track)
+        # A different playlist (not containing the track) finds nothing.
         other_playlist = Playlist.objects.create(name='Other', owner=self.user)
-        response = self.client.get(url, {'q': 'apple', 'playlist_id': other_playlist.id})
-        self.assertEqual(len(response.json()), 0)
+        response = self.client.get(self.url, {'q': 'apple', 'playlist_id': other_playlist.id})
+        self.assertEqual(response.json(), [])
 
     def test_search_transcripts_min_length(self):
-        url = reverse('search_transcripts')
-        response = self.client.get(url, {'q': 'a'})
+        response = self.client.get(self.url, {'q': 'a'})
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(len(response.json()), 0)
+        self.assertEqual(response.json(), [])
+
+    def test_search_results_are_capped(self):
+        content = ''.join(
+            f'{i}\n00:00:{i:02d},000 --> 00:00:{i:02d},500\nrepeat word\n\n' for i in range(1, 40)
+        )
+        Transcript.objects.filter(track=self.track).update(content=content)
+        self.assertEqual(len(self.client.get(self.url, {'q': 'repeat'}).json()), 20)
+
+    def test_other_users_transcripts_are_not_searched(self):
+        stranger = self.make_user('stranger')
+        theirs = self.make_track(stranger, 'Theirs')
+        Transcript.objects.create(track=theirs, content=self.transcript_content.replace('apple', 'pear'), status='completed')
+        self.assertEqual(self.client.get(self.url, {'q': 'pear'}).json(), [])

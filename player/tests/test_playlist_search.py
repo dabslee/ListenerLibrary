@@ -1,47 +1,45 @@
-from django.test import TestCase
-from django.contrib.auth.models import User
-from player.models import Track, Playlist, PlaylistItem, Transcript
-from django.urls import reverse
+from player.models import Playlist, PlaylistItem, Transcript
 
-class PlaylistSearchTest(TestCase):
+from .utils import ApiTestCase
+
+
+class PlaylistSearchTest(ApiTestCase):
     def setUp(self):
-        self.user = User.objects.create_user(username='testuser', password='password')
-        self.client.login(username='testuser', password='password')
+        self.user = self.make_user()
+        self.client.force_login(self.user)
 
-        self.track1 = Track.objects.create(name='Apple', artist='Artist A', owner=self.user, type='song')
-        self.track2 = Track.objects.create(name='Banana', artist='Artist B', owner=self.user, type='song')
-        self.track3 = Track.objects.create(name='Cherry', artist='Artist C', owner=self.user, type='podcast')
-
-        self.transcript3 = Transcript.objects.create(track=self.track3, content='This is a cherry podcast transcript', status='completed')
+        self.track1 = self.make_track(self.user, 'Apple', artist='Artist A')
+        self.track2 = self.make_track(self.user, 'Banana', artist='Artist B')
+        self.track3 = self.make_track(self.user, 'Cherry', artist='Someone', type='podcast')
+        Transcript.objects.create(track=self.track3, content='This is a cherry podcast transcript', status='completed')
 
         self.playlist = Playlist.objects.create(name='My Playlist', owner=self.user)
         PlaylistItem.objects.create(playlist=self.playlist, track=self.track1, order=0)
         PlaylistItem.objects.create(playlist=self.playlist, track=self.track2, order=1)
         PlaylistItem.objects.create(playlist=self.playlist, track=self.track3, order=2)
 
-        self.url = reverse('playlist_detail', args=[self.playlist.id])
+        self.url = f'/api/playlists/{self.playlist.id}/'
 
     def test_playlist_title_search(self):
-        # Search for 'Apple'
-        response = self.client.get(self.url, {'search_title': 'Apple'})
-        self.assertEqual(response.status_code, 200)
-        items = response.context['playlist_items']
-        self.assertEqual(len(items), 1)
-        self.assertEqual(items[0].track.name, 'Apple')
-
-    def test_playlist_transcript_search_dropdown_exists(self):
-        # We no longer filter by transcript search, so we just check if the input is there
-        response = self.client.get(self.url)
-        self.assertEqual(response.status_code, 200)
-        self.assertIn('id="transcript-search-input"', response.content.decode())
-        self.assertIn('id="transcript-results-dropdown"', response.content.decode())
-
-    def test_playlist_search_ajax(self):
-        # Search for 'Banana' via AJAX (title search)
-        response = self.client.get(self.url, {'search_title': 'Banana'}, HTTP_X_REQUESTED_WITH='XMLHttpRequest')
+        response = self.client.get(self.url, {'search': 'Apple'})
         self.assertEqual(response.status_code, 200)
         data = response.json()
-        self.assertIn('Banana', data['html'])
-        self.assertNotIn('Apple', data['html'])
-        self.assertEqual(len(data['playlist_data']), 1)
-        self.assertEqual(data['playlist_data'][0]['name'], 'Banana')
+        self.assertEqual([t['name'] for t in data['items']], ['Apple'])
+        # track_ids is never filtered: the player queues the whole playlist.
+        self.assertEqual(data['track_ids'], [self.track1.id, self.track2.id, self.track3.id])
+        # The summary stats describe the whole playlist too.
+        self.assertEqual(data['track_count'], 3)
+
+    def test_playlist_artist_search(self):
+        data = self.client.get(self.url, {'search': 'artist b'}).json()
+        self.assertEqual([t['name'] for t in data['items']], ['Banana'])
+
+    def test_search_does_not_match_transcripts(self):
+        # Transcript text is searched separately (/api/transcripts/search/).
+        data = self.client.get(self.url, {'search': 'podcast transcript'}).json()
+        self.assertEqual(data['items'], [])
+
+    def test_items_carry_transcript_status_and_order(self):
+        data = self.client.get(self.url).json()
+        self.assertEqual([t['name'] for t in data['items']], ['Apple', 'Banana', 'Cherry'])
+        self.assertEqual([t['transcript_status'] for t in data['items']], ['none', 'none', 'completed'])

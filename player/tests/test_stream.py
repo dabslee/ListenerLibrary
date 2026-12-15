@@ -1,29 +1,37 @@
-from django.contrib.auth.models import User
-from django.core.files.base import ContentFile
-from django.test import TestCase, override_settings
+from django.test import override_settings
 
-from player.models import Track
+from .utils import ApiTestCase
 
 
-class StreamTrackTests(TestCase):
+class StreamTrackTests(ApiTestCase):
     def setUp(self):
-        self.owner = User.objects.create_user('owner', password='pw')
-        self.other = User.objects.create_user('other', password='pw')
-        self.track = Track.objects.create(
-            name='Book', owner=self.owner, type='podcast', duration=60,
-            file=ContentFile(b'0123456789', name='my book.mp3'),
-        )
+        self.owner = self.make_user('owner')
+        self.other = self.make_user('other')
+        self.track = self.make_track(self.owner, 'my book', type='podcast', duration=60, content=b'0123456789')
         self.url = f'/track/{self.track.id}/stream/'
 
-    def tearDown(self):
-        self.track.file.delete(save=False)
+    def test_streams_whole_file_without_range(self):
+        self.client.force_login(self.owner)
+        response = self.client.get(self.url)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response['Content-Length'], '10')
+        self.assertEqual(response['Accept-Ranges'], 'bytes')
+        self.assertEqual(b''.join(response.streaming_content), b'0123456789')
 
     def test_streams_range_without_accel(self):
         self.client.force_login(self.owner)
         response = self.client.get(self.url, HTTP_RANGE='bytes=2-5')
         self.assertEqual(response.status_code, 206)
+        self.assertEqual(response['Content-Range'], 'bytes 2-5/10')
+        self.assertEqual(response['Content-Length'], '4')
         self.assertEqual(b''.join(response.streaming_content), b'2345')
         self.assertNotIn('X-Accel-Redirect', response)
+
+    def test_open_ended_range(self):
+        self.client.force_login(self.owner)
+        response = self.client.get(self.url, HTTP_RANGE='bytes=7-')
+        self.assertEqual(response['Content-Range'], 'bytes 7-9/10')
+        self.assertEqual(b''.join(response.streaming_content), b'789')
 
     @override_settings(MEDIA_ACCEL_REDIRECT_PREFIX='/protected-media/')
     def test_hands_off_to_nginx_with_accel(self):
@@ -44,6 +52,7 @@ class StreamTrackTests(TestCase):
         self.assertEqual(response.status_code, 404)
         self.assertNotIn('X-Accel-Redirect', response)
 
-    def test_anonymous_is_redirected_to_login(self):
+    def test_anonymous_is_redirected_to_spa_login(self):
         response = self.client.get(self.url)
         self.assertEqual(response.status_code, 302)
+        self.assertTrue(response['Location'].startswith('/login/?next='))

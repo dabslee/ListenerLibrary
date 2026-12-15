@@ -114,7 +114,7 @@ button:disabled {
     text-align: center;
 }
 
-/* No double-tap zoom on mobile (pinch is blocked in raw_base.html). */
+/* No double-tap zoom on mobile (pinch is blocked in index.html). */
 html {
     touch-action: manipulation;
 }

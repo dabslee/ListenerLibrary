@@ -19,7 +19,7 @@ frontend/                 Vite + React + TypeScript SPA
   src/offline/            IndexedDB, downloads, offline hooks, SW registration
   src/pages/              one component per route
   src/components/         shared UI (layout, navbar, toasts, modals)
-  src/styles/             style.css + themes.css (ported from static/css)
+  src/styles/             style.css + themes.css (from the old static/css)
 player/api.py             JSON API views
 player/serializers.py     model -> dict helpers shared by the API views
 player/spa.py             serves the SPA index.html, sw.js and manifest
@@ -243,9 +243,12 @@ Client rules (PlayerProvider):
 - This device only POSTs state when it is the active device: it is
   playing, or the user just acted on it. A pause caused by a remote
   takeover, or a state adopted from another device, is never echoed back.
-- Polling: `GET /api/playback/` every 5 s while the page is visible, every
-  15 s while hidden but playing, not at all when hidden and idle, plus
-  right away on `visibilitychange` (to visible), `focus` and `online`.
+- Polling: `GET /api/playback/` every 5 s while the page is visible, not
+  at all when hidden and idle, plus right away on `visibilitychange` (to
+  visible), `focus` and `online`. While playing, each 5 s report first reads
+  `GET /api/playback/` (visible or hidden), so a device that has been
+  playing for a while notices a takeover before its next report instead of
+  taking the state back from the device that just pressed play.
 - When the server state comes from another device and is newer than
   anything this device has recorded or adopted:
   - this device is playing and the other one `is_playing` → pause locally

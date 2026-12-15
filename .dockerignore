@@ -10,3 +10,5 @@ __pycache__/
 nohup.out
 .git/
 listener_library/secrets.py
+frontend/node_modules/
+frontend/dist/

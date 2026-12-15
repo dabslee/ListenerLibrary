@@ -1,0 +1,992 @@
+"""JSON API for the React frontend. The contract (paths, bodies, DTO shapes,
+sync rules) is documented in docs/react-port.md.
+
+Plain Django function views: session-cookie auth, CSRF enforced by
+CsrfViewMiddleware (the client sends X-CSRFToken), JSON in and out except for
+file uploads, which are multipart.
+"""
+import json
+import logging
+import os
+from datetime import datetime, timedelta, timezone as dt_timezone
+from functools import wraps
+
+import pysrt
+from django.conf import settings
+from django.contrib.auth import login as auth_login, logout as auth_logout
+from django.contrib.auth.forms import AuthenticationForm, UserCreationForm
+from django.core.files.base import ContentFile
+from django.core.paginator import Paginator
+from django.db import models, transaction
+from django.http import Http404, JsonResponse, QueryDict
+from django.shortcuts import get_object_or_404
+from django.utils import timezone
+from django.views.csrf import csrf_failure as django_csrf_failure
+from django.views.decorators.csrf import csrf_exempt, ensure_csrf_cookie
+from mutagen import File as MutagenFile
+
+from .forms import BookmarkForm, PlaylistForm, PlaylistUploadForm, TrackForm, TranscriptUploadForm
+from .models import (
+    Bookmark, Playlist, PlaylistItem, PodcastProgress, Track, Transcript,
+    UserPlaybackState, UserProfile, UserTrackLastPlayed,
+)
+from .serializers import (
+    bookmark_dto, playback_state_dto, playlist_detail, playlist_ref, playlist_summary_dto,
+    serialize_tracks, storage_info, storage_limit, storage_usage, track_dto, track_option_dto,
+    transcript_dto, user_dto, with_playlist_stats,
+)
+
+TRACKS_PER_PAGE = 10
+TRANSCRIPTS_PER_PAGE = 20
+# Transcript search parses at most this many matching transcripts' SRT and
+# returns at most this many segments, to bound the work per request.
+SEARCH_MAX_TRANSCRIPTS = 10
+SEARCH_MAX_RESULTS = 20
+# A device that reported is_playing this recently is treated as the active
+# device: a paused/idle device can't replace its state (see _update_playback).
+ACTIVE_DEVICE_WINDOW = timedelta(seconds=30)
+# PlaylistItem.order is a PositiveIntegerField (a 32-bit integer in Postgres).
+MAX_ORDER = 2147483647
+
+
+# --- Plumbing ---
+
+class ApiError(Exception):
+    """Raised inside a view to return {error, errors} with a status code."""
+
+    def __init__(self, status, message, errors=None):
+        super().__init__(message)
+        self.status = status
+        self.message = message
+        self.errors = errors
+
+
+def error_response(status, message, errors=None):
+    body = {'error': message}
+    if errors:
+        body['errors'] = errors
+    return JsonResponse(body, status=status)
+
+
+def validation_error(errors):
+    """400 for a {field: [messages]} dict; the first message is the summary."""
+    first = next((msgs[0] for msgs in errors.values() if msgs), 'Invalid input.')
+    return ApiError(400, first, errors)
+
+
+def form_errors(form):
+    return {field: [e['message'] for e in errs] for field, errs in form.errors.get_json_data().items()}
+
+
+def _parse_body(request):
+    """JSON bodies become a dict; form/multipart bodies stay a QueryDict
+    (request.POST, with files in request.FILES)."""
+    if request.content_type == 'application/json':
+        if not request.body:
+            return {}
+        try:
+            data = json.loads(request.body)
+        except (ValueError, UnicodeDecodeError):
+            raise ApiError(400, 'Invalid JSON.')
+        if not isinstance(data, dict):
+            raise ApiError(400, 'Expected a JSON object.')
+        return data
+    return request.POST
+
+
+def api_view(*methods, auth=True):
+    """Wrap a JSON API view: 405 for other methods (with Allow), 401 JSON when
+    `auth` and the user is anonymous (never a login redirect), the parsed body
+    in request.data, and ApiError / Http404 turned into {error, errors}."""
+    def decorator(view):
+        @wraps(view)
+        def wrapper(request, *args, **kwargs):
+            if request.method not in methods:
+                response = error_response(405, f'Method {request.method} not allowed.')
+                response['Allow'] = ', '.join(methods)
+                return response
+            if auth and not request.user.is_authenticated:
+                return error_response(401, 'Authentication required.')
+            try:
+                request.data = _parse_body(request)
+                return view(request, *args, **kwargs)
+            except ApiError as e:
+                return error_response(e.status, e.message, e.errors)
+            except Http404:
+                return error_response(404, 'Not found.')
+        return wrapper
+    return decorator
+
+
+def not_found(request, *args, **kwargs):
+    """Unknown /api/ paths get a JSON 404 rather than the SPA or an HTML page."""
+    return error_response(404, 'Not found.')
+
+
+def csrf_failure(request, reason=''):
+    """CSRF_FAILURE_VIEW: JSON 403 for the API, Django's page elsewhere."""
+    if request.path.startswith('/api/'):
+        return error_response(403, 'CSRF verification failed. Reload the page and try again.')
+    return django_csrf_failure(request, reason=reason)
+
+
+def _getlist(data, key):
+    if isinstance(data, QueryDict):
+        return data.getlist(key)
+    value = data.get(key)
+    if value is None:
+        return []
+    return value if isinstance(value, list) else [value]
+
+
+def _bool(value):
+    if isinstance(value, str):
+        return value.strip().lower() in ('1', 'true', 'on', 'yes')
+    return bool(value)
+
+
+def _int(value):
+    """int(value), or None when missing or not an integer."""
+    if value is None or value == '' or isinstance(value, bool):
+        return None
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def _float(value):
+    if value is None or value == '' or isinstance(value, bool):
+        return None
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def _optional_id(data, key):
+    """An optional id field: None when absent/null/'', 400 when malformed."""
+    raw = data.get(key)
+    if raw is None or raw == '':
+        return None
+    value = _int(raw)
+    if value is None:
+        raise validation_error({key: ['Enter a whole number.']})
+    return value
+
+
+def _now_ms():
+    return int(timezone.now().timestamp() * 1000)
+
+
+def _paginate(queryset, request, per_page):
+    paginator = Paginator(queryset, per_page)
+    page = paginator.get_page(request.GET.get('page'))
+    meta = {
+        'count': paginator.count,
+        'page': page.number,
+        'num_pages': paginator.num_pages,
+        'has_next': page.has_next(),
+        'has_previous': page.has_previous(),
+    }
+    return page, meta
+
+
+def _storage_error(user, new_bytes, what, exclude_track_id=None):
+    """The storage-limit message if adding new_bytes would exceed the user's
+    limit, else None."""
+    if storage_usage(user, exclude_track_id) + new_bytes > storage_limit(user):
+        return f"Uploading {what} would exceed your {user.userprofile.storage_limit_gb}GB storage limit."
+    return None
+
+
+def _audio_duration(audio_file):
+    """Length in seconds read by mutagen, or 0 when unknown (the
+    fix_track_durations worker retries tracks with duration 0)."""
+    try:
+        audio = MutagenFile(audio_file)
+        # `is not None`, not truthiness: a mutagen FileType is a mapping of
+        # its tags, so a file without tags is falsy despite having info.
+        return audio.info.length if audio is not None else 0
+    except Exception as e:
+        logging.error(f"Error reading audio file metadata: {e}")
+        return 0
+    finally:
+        audio_file.seek(0)
+
+
+def _read_srt(srt_file):
+    """(content, error) for an uploaded transcript file."""
+    if not srt_file.name.lower().endswith('.srt'):
+        return None, "Only .srt files are supported for upload."
+    try:
+        content = srt_file.read().decode('utf-8')
+        pysrt.from_string(content)
+        return content, None
+    except Exception as e:
+        return None, f"Invalid SRT file: {e}"
+    finally:
+        srt_file.seek(0)
+
+
+def _owned_track(request, track_id):
+    return get_object_or_404(Track.objects.select_related('transcript'), pk=track_id, owner=request.user)
+
+
+def _owned_playlist(request, playlist_id):
+    return get_object_or_404(Playlist.objects.select_related('owner'), pk=playlist_id, owner=request.user)
+
+
+# --- Session and auth ---
+
+@ensure_csrf_cookie
+@api_view('GET', auth=False)
+def session(request):
+    user = request.user if request.user.is_authenticated else None
+    return JsonResponse({'authenticated': user is not None, 'user': user_dto(user) if user else None})
+
+
+@api_view('POST', auth=False)
+def auth_login_view(request):
+    form = AuthenticationForm(request, data={
+        'username': request.data.get('username', ''),
+        'password': request.data.get('password', ''),
+    })
+    if not form.is_valid():
+        raise validation_error(form_errors(form))
+    user = form.get_user()
+    auth_login(request, user)
+    return JsonResponse({'user': user_dto(user)})
+
+
+@api_view('POST', auth=False)
+def auth_logout_view(request):
+    auth_logout(request)
+    return JsonResponse({'status': 'success'})
+
+
+@api_view('POST', auth=False)
+def auth_register(request):
+    form = UserCreationForm(data={
+        'username': request.data.get('username', ''),
+        'password1': request.data.get('password1', ''),
+        'password2': request.data.get('password2', ''),
+    })
+    # Every account gets the default storage allowance, so registration
+    # closes once the allowances would exceed the server's total storage.
+    total_storage_limit = UserProfile.objects.aggregate(total=models.Sum('storage_limit_gb'))['total'] or 0
+    if total_storage_limit + settings.DEFAULT_USER_STORAGE_LIMIT_GB > settings.STORAGE_LIMIT_GB_TOTAL:
+        raise validation_error({'__all__': ["Registration is currently disabled due to storage limitations."]})
+    if not form.is_valid():
+        raise validation_error(form_errors(form))
+    user = form.save()
+    # UserProfile is created automatically by the post_save signal.
+    auth_login(request, user, backend='django.contrib.auth.backends.ModelBackend')
+    return JsonResponse({'user': user_dto(user)})
+
+
+@api_view('GET')
+def profile(request):
+    user = request.user
+    return JsonResponse({
+        'user': user_dto(user),
+        'storage': storage_info(user),
+        'track_count': Track.objects.filter(owner=user).count(),
+        'playlist_count': Playlist.objects.filter(owner=user).count(),
+    })
+
+
+# --- Tracks ---
+
+@api_view('GET', 'POST')
+def tracks(request):
+    if request.method == 'POST':
+        return _create_track(request)
+
+    user = request.user
+    queryset = Track.objects.filter(owner=user).select_related('transcript')
+
+    search = request.GET.get('search')
+    artist = request.GET.get('artist')
+    playlist_id = _optional_id(request.GET, 'playlist')
+    if search:
+        queryset = queryset.filter(models.Q(name__icontains=search) | models.Q(artist__icontains=search))
+    if artist:
+        queryset = queryset.filter(artist=artist)
+    if playlist_id is not None:
+        queryset = queryset.filter(playlists__id=playlist_id)
+
+    if request.GET.get('sort') == 'last_played':
+        # Most recently played first; never-played tracks last.
+        queryset = queryset.annotate(
+            user_last_played=models.Max(
+                'usertracklastplayed__last_played',
+                filter=models.Q(usertracklastplayed__user=user),
+            )
+        ).order_by(models.F('user_last_played').desc(nulls_last=True), 'name', 'id')
+    else:
+        queryset = queryset.order_by('name', 'id')
+
+    page, meta = _paginate(queryset, request, TRACKS_PER_PAGE)
+    return JsonResponse({'results': serialize_tracks(page.object_list, user, with_playlist_ids=True), **meta})
+
+
+def _create_track(request):
+    user = request.user
+    form = TrackForm(request.POST, request.FILES)
+    request_transcript = _bool(request.POST.get('request_transcript'))
+    transcript_file = request.FILES.get('source_file')
+    transcript_content, transcript_error = _read_srt(transcript_file) if transcript_file else (None, None)
+
+    errors = {} if form.is_valid() else form_errors(form)
+    if transcript_error:
+        errors['source_file'] = [transcript_error]
+    if errors:
+        raise validation_error(errors)
+
+    audio_file = request.FILES['file']
+    limit_error = _storage_error(user, audio_file.size, 'this track')
+    if limit_error:
+        raise validation_error({'__all__': [limit_error]})
+
+    track = form.save(commit=False)
+    track.owner = user
+    track.file_size = audio_file.size
+    track.duration = _audio_duration(audio_file)
+    track.save()
+
+    if transcript_file:
+        Transcript.objects.create(
+            track=track, source_file=transcript_file, content=transcript_content,
+            status='completed', error_message=None,
+        )
+    elif request_transcript:
+        Transcript.objects.create(track=track, status='pending', content='')
+
+    track = Track.objects.select_related('transcript').get(pk=track.pk)
+    return JsonResponse({'track': track_dto(track, user)}, status=201)
+
+
+@api_view('GET')
+def library(request):
+    user = request.user
+    artists = (
+        Track.objects.filter(owner=user).exclude(artist__isnull=True).exclude(artist='')
+        .values_list('artist', flat=True).distinct().order_by('artist')
+    )
+    playlists = Playlist.objects.filter(owner=user).order_by('id')
+    return JsonResponse({
+        'artists': list(artists),
+        'playlists': [playlist_ref(p) for p in playlists],
+        'storage': storage_info(user),
+    })
+
+
+@api_view('GET')
+def track_options(request):
+    tracks = Track.objects.filter(owner=request.user).order_by('name', 'id')
+    return JsonResponse([track_option_dto(t) for t in tracks], safe=False)
+
+
+@api_view('GET', 'POST', 'DELETE')
+def track_detail(request, track_id):
+    track = _owned_track(request, track_id)
+
+    if request.method == 'GET':
+        try:
+            transcript = transcript_dto(track.transcript)
+        except Transcript.DoesNotExist:
+            transcript = None
+        return JsonResponse({'track': track_dto(track, request.user), 'transcript': transcript})
+
+    if request.method == 'DELETE':
+        name = track.name
+        track.delete()
+        return JsonResponse({'status': 'success', 'message': f'Track "{name}" deleted successfully.'})
+
+    # Every field is optional: start from the current values and apply
+    # whatever was sent. Omitted files keep the current audio / icon.
+    data = {'name': track.name, 'artist': track.artist or '', 'type': track.type}
+    for key in data:
+        if key in request.POST:
+            data[key] = request.POST[key]
+    form = TrackForm(data, request.FILES, instance=track)
+    if not form.is_valid():
+        raise validation_error(form_errors(form))
+
+    edited = form.save(commit=False)
+    audio_file = request.FILES.get('file')
+    if audio_file:
+        limit_error = _storage_error(request.user, audio_file.size, 'this track', exclude_track_id=track.pk)
+        if limit_error:
+            raise validation_error({'__all__': [limit_error]})
+        edited.file_size = audio_file.size
+        edited.duration = _audio_duration(audio_file)
+    edited.save()
+    return JsonResponse({'track': track_dto(edited, request.user)})
+
+
+# --- Transcripts ---
+
+@api_view('POST')
+def track_transcript(request, track_id):
+    track = _owned_track(request, track_id)
+    action = request.data.get('action')
+
+    if action == 'request':
+        transcript, _ = Transcript.objects.update_or_create(
+            track=track,
+            defaults={'status': 'pending', 'source_file': None, 'error_message': None},
+        )
+    elif action == 'upload':
+        form = TranscriptUploadForm(request.POST, request.FILES)
+        if not form.is_valid():
+            raise validation_error(form_errors(form))
+        srt_file = request.FILES['source_file']
+        transcript, _ = Transcript.objects.get_or_create(track=track)
+        transcript.source_file = srt_file
+        content, error = _read_srt(srt_file)
+        if error:
+            # Saved as a failed transcript so the error shows in the UI.
+            transcript.status = 'failed'
+            transcript.error_message = error
+        else:
+            transcript.content = content
+            transcript.status = 'completed'
+            transcript.error_message = None
+        transcript.save()
+    else:
+        raise validation_error({'action': ["Expected 'request' or 'upload'."]})
+
+    return JsonResponse({'transcript': transcript_dto(transcript)})
+
+
+@api_view('POST')
+def cancel_transcript(request, track_id):
+    track = _owned_track(request, track_id)
+    try:
+        transcript = track.transcript
+    except Transcript.DoesNotExist:
+        raise ApiError(404, 'Transcript not found.')
+
+    if transcript.status not in ('pending', 'processing'):
+        raise ApiError(400, 'Only pending or processing transcripts can be cancelled.')
+
+    transcript.status = 'failed'
+    transcript.error_message = 'Cancelled by user.'
+    transcript.save()
+    return JsonResponse({'transcript': transcript_dto(transcript)})
+
+
+@api_view('GET')
+def transcript_segments(request, track_id):
+    # Owner or accessor: transcript search already exposes shared tracks'
+    # text, and the focus player shows the transcript of whatever is playing.
+    track = get_object_or_404(Track.objects.accessible_by(request.user).select_related('transcript'), pk=track_id)
+    try:
+        transcript = track.transcript
+    except Transcript.DoesNotExist:
+        return JsonResponse({'status': 'unavailable'})
+    if transcript.status != 'completed':
+        return JsonResponse({'status': 'unavailable'})
+
+    segments = [
+        {'start': sub.start.ordinal / 1000.0, 'end': sub.end.ordinal / 1000.0, 'text': sub.text}
+        for sub in pysrt.from_string(transcript.content)
+    ]
+    return JsonResponse({'status': 'success', 'transcript': segments})
+
+
+@api_view('GET')
+def transcripts(request):
+    queryset = (
+        Transcript.objects.filter(track__owner=request.user)
+        .select_related('track').order_by('-created_at', '-id')
+    )
+    page, meta = _paginate(queryset, request, TRANSCRIPTS_PER_PAGE)
+    transcripts = list(page.object_list)
+    track_dtos = serialize_tracks([t.track for t in transcripts], request.user)
+    results = [
+        {'track': track, 'transcript': transcript_dto(t)}
+        for t, track in zip(transcripts, track_dtos)
+    ]
+    return JsonResponse({'results': results, **meta})
+
+
+@api_view('GET')
+def search_transcripts(request):
+    query = request.GET.get('q') or ''
+    if len(query) < 2:
+        return JsonResponse([], safe=False)
+
+    # Transcripts the user can reach: their own tracks, or tracks in a
+    # playlist they have been granted access to.
+    queryset = Transcript.objects.filter(
+        track__in=Track.objects.accessible_by(request.user),
+        content__icontains=query,
+    )
+    playlist_id = _optional_id(request.GET, 'playlist_id')
+    if playlist_id is not None:
+        queryset = queryset.filter(track__playlistitem__playlist_id=playlist_id)
+
+    hits = []
+    needle = query.lower()
+    for transcript in queryset.select_related('track', 'track__transcript').order_by('id')[:SEARCH_MAX_TRANSCRIPTS]:
+        try:
+            subs = pysrt.from_string(transcript.content)
+        except Exception as e:
+            logging.error(f"Error parsing transcript {transcript.id}: {e}")
+            continue
+        for sub in subs:
+            if needle in sub.text.lower():
+                hits.append((transcript.track, sub))
+                if len(hits) >= SEARCH_MAX_RESULTS:
+                    break
+        if len(hits) >= SEARCH_MAX_RESULTS:
+            break
+
+    unique_tracks = list({track.id: track for track, _ in hits}.values())
+    dto_by_id = {dto['id']: dto for dto in serialize_tracks(unique_tracks, request.user)}
+    results = [
+        {
+            'track': dto_by_id[track.id],
+            'start_time': sub.start.ordinal / 1000.0,
+            'start_time_formatted': str(sub.start).split(',')[0],  # HH:MM:SS
+            'text': sub.text.replace('\n', ' '),
+        }
+        for track, sub in hits
+    ]
+    return JsonResponse(results, safe=False)
+
+
+# --- Playlists ---
+
+def _parse_playlist_tracks(request, user):
+    """Validate the repeated `tracks` field (ids of the user's own tracks).
+    Returns (ids in submitted order without duplicates, errors list)."""
+    raw = _getlist(request.data, 'tracks')
+    if not raw:
+        return [], ['This field is required.']
+    ids = []
+    for value in raw:
+        track_id = _int(value)
+        if track_id is None:
+            return [], [f'"{value}" is not a valid track id.']
+        if track_id not in ids:
+            ids.append(track_id)
+    owned = set(Track.objects.filter(owner=user, pk__in=ids).values_list('pk', flat=True))
+    missing = [i for i in ids if i not in owned]
+    if missing:
+        return [], [f'Select a valid choice. {missing[0]} is not one of the available choices.']
+    return ids, []
+
+
+def _replace_playlist_tracks(playlist, track_ids):
+    """Make the playlist contain exactly track_ids: tracks that stay keep
+    their relative order, new ones are appended in the order given."""
+    wanted = set(track_ids)
+    items = list(playlist.playlistitem_set.order_by('order', 'id'))
+    removed = [item.pk for item in items if item.track_id not in wanted]
+    if removed:
+        PlaylistItem.objects.filter(pk__in=removed).delete()
+    kept = [item for item in items if item.track_id in wanted]
+    for index, item in enumerate(kept):
+        item.order = index
+    PlaylistItem.objects.bulk_update(kept, ['order'])
+    kept_ids = {item.track_id for item in kept}
+    new_ids = [tid for tid in track_ids if tid not in kept_ids]
+    PlaylistItem.objects.bulk_create([
+        PlaylistItem(playlist=playlist, track_id=tid, order=len(kept) + offset)
+        for offset, tid in enumerate(new_ids)
+    ])
+
+
+def _next_order(playlist):
+    """Order value that appends to the end of the playlist."""
+    max_order = playlist.playlistitem_set.aggregate(m=models.Max('order'))['m']
+    if max_order is None:
+        return 0
+    if max_order >= MAX_ORDER:
+        # Items created with the field default (MAX_ORDER) leave no room to
+        # append: renumber them 0..n-1 in their current order first.
+        items = list(playlist.playlistitem_set.order_by('order', 'id'))
+        for index, item in enumerate(items):
+            item.order = index
+        PlaylistItem.objects.bulk_update(items, ['order'])
+        return len(items)
+    return max_order + 1
+
+
+def _playlist_summary(playlist, user):
+    return playlist_summary_dto(with_playlist_stats(Playlist.objects.filter(pk=playlist.pk)).get(), user)
+
+
+@api_view('GET', 'POST')
+def playlists(request):
+    user = request.user
+    if request.method == 'GET':
+        queryset = with_playlist_stats(Playlist.objects.accessible_by(user)).order_by('id')
+        return JsonResponse([playlist_summary_dto(p, user) for p in queryset], safe=False)
+
+    form = PlaylistForm(request.POST, request.FILES)
+    errors = {} if form.is_valid() else form_errors(form)
+    track_ids, track_errors = _parse_playlist_tracks(request, user)
+    if track_errors:
+        errors['tracks'] = track_errors
+    if errors:
+        raise validation_error(errors)
+
+    with transaction.atomic():
+        playlist = form.save(commit=False)
+        playlist.owner = user
+        playlist.save()
+        PlaylistItem.objects.bulk_create([
+            PlaylistItem(playlist=playlist, track_id=tid, order=index) for index, tid in enumerate(track_ids)
+        ])
+    return JsonResponse({'playlist': _playlist_summary(playlist, user)}, status=201)
+
+
+@api_view('POST')
+def upload_playlist(request):
+    """Create a playlist from a folder of audio files, one new track each."""
+    user = request.user
+    form = PlaylistUploadForm(request.POST, request.FILES)
+    if not form.is_valid():
+        raise validation_error(form_errors(form))
+
+    uploaded_tracks = request.FILES.getlist('tracks')
+    if not uploaded_tracks:
+        raise validation_error({'__all__': ["Please select at least one track file."]})
+
+    limit_error = _storage_error(user, sum(f.size for f in uploaded_tracks), 'these tracks')
+    if limit_error:
+        raise validation_error({'__all__': [limit_error]})
+
+    try:
+        with transaction.atomic():
+            playlist = Playlist.objects.create(name=form.cleaned_data['name'], owner=user, image=form.cleaned_data['image'])
+
+            # Each track gets its own copy of the default icon file.
+            default_icon = form.cleaned_data['default_track_icon']
+            default_type = form.cleaned_data['default_track_type']
+            default_icon_bytes = None
+            default_icon_name = None
+            if default_icon:
+                default_icon_bytes = default_icon.read()
+                default_icon_name = os.path.basename(default_icon.name)
+                default_icon.seek(0)
+
+            for order, audio_file in enumerate(uploaded_tracks):
+                icon_file = None
+                if default_icon_bytes is not None:
+                    icon_file = ContentFile(default_icon_bytes, name=default_icon_name)
+                track = Track.objects.create(
+                    name=os.path.splitext(audio_file.name)[0],
+                    owner=user,
+                    file=audio_file,
+                    icon=icon_file,
+                    duration=_audio_duration(audio_file),
+                    file_size=audio_file.size,
+                    type=default_type,
+                )
+                PlaylistItem.objects.create(playlist=playlist, track=track, order=order)
+    except Exception:
+        logging.exception("Error uploading playlist")
+        message = 'An error occurred while uploading your playlist. Please try again.'
+        raise ApiError(500, message, {'__all__': [message]})
+
+    return JsonResponse({'playlist': _playlist_summary(playlist, user)}, status=201)
+
+
+@api_view('GET', 'POST', 'DELETE')
+def playlist_detail_view(request, playlist_id):
+    user = request.user
+    if request.method == 'GET':
+        playlist = get_object_or_404(Playlist.objects.accessible_by(user).select_related('owner'), pk=playlist_id)
+        return JsonResponse(playlist_detail(playlist, user, search=request.GET.get('search')))
+
+    # Editing and deleting are owner-only; accessors get a 404.
+    playlist = _owned_playlist(request, playlist_id)
+    if request.method == 'DELETE':
+        playlist.delete()
+        return JsonResponse({'status': 'success'})
+
+    data = {'name': request.POST.get('name', playlist.name)}
+    form = PlaylistForm(data, request.FILES, instance=playlist)
+    errors = {} if form.is_valid() else form_errors(form)
+    track_ids = None
+    if 'tracks' in request.POST:
+        track_ids, track_errors = _parse_playlist_tracks(request, user)
+        if track_errors:
+            errors['tracks'] = track_errors
+    if errors:
+        raise validation_error(errors)
+
+    with transaction.atomic():
+        form.save()
+        if track_ids is not None:
+            _replace_playlist_tracks(playlist, track_ids)
+            playlist.touch()
+    return JsonResponse({'playlist': _playlist_summary(playlist, user)})
+
+
+@api_view('POST')
+def reorder_playlist(request, playlist_id):
+    playlist = _owned_playlist(request, playlist_id)
+    raw = request.data.get('track_ids')
+    track_ids = [_int(v) for v in raw] if isinstance(raw, list) else None
+    if track_ids is None or None in track_ids:
+        raise validation_error({'track_ids': ['Expected a list of track ids.']})
+
+    position = {track_id: index for index, track_id in enumerate(track_ids)}
+    items = [item for item in playlist.playlistitem_set.all() if item.track_id in position]
+    for item in items:
+        item.order = position[item.track_id]
+    PlaylistItem.objects.bulk_update(items, ['order'])
+    playlist.touch()
+    return JsonResponse({'status': 'success'})
+
+
+@api_view('POST')
+def toggle_playlist_track(request, playlist_id):
+    """Add the track to the playlist, or remove it if it is already there."""
+    playlist = _owned_playlist(request, playlist_id)
+    track_id = _int(request.data.get('track_id'))
+    if track_id is None:
+        raise validation_error({'track_id': ['This field is required.']})
+    track = get_object_or_404(Track, pk=track_id, owner=request.user)
+
+    with transaction.atomic():
+        item = PlaylistItem.objects.filter(playlist=playlist, track=track).first()
+        if item:
+            item.delete()
+            action = 'removed'
+            message = f'Removed {track.name} from {playlist.name}.'
+        else:
+            PlaylistItem.objects.create(playlist=playlist, track=track, order=_next_order(playlist))
+            action = 'added'
+            message = f'Added {track.name} to {playlist.name}.'
+        playlist.touch()
+    return JsonResponse({'status': 'success', 'action': action, 'message': message})
+
+
+@api_view('DELETE')
+def remove_playlist_track(request, playlist_id, track_id):
+    playlist = _owned_playlist(request, playlist_id)
+    item = get_object_or_404(PlaylistItem, playlist=playlist, track_id=track_id, track__owner=request.user)
+    item.delete()
+    playlist.touch()
+    return JsonResponse({'status': 'success', 'message': 'Track removed from playlist.'})
+
+
+# --- Playback and cross-device sync ---
+
+def _current_state(user):
+    return (
+        UserPlaybackState.objects.select_related('track__transcript', 'playlist')
+        .filter(user=user).first()
+    )
+
+
+def _playback_response(user, **extra):
+    return JsonResponse({
+        **extra,
+        'state': playback_state_dto(_current_state(user), user),
+        'server_time_ms': _now_ms(),
+    })
+
+
+def _recorded_at(raw, now):
+    """Client capture time (epoch ms) as a datetime; now when missing or
+    invalid. A device with a fast clock must not lock out future updates, so
+    times in the future are clamped to now."""
+    if raw is None:
+        return now
+    try:
+        recorded = datetime.fromtimestamp(float(raw) / 1000.0, tz=dt_timezone.utc)
+    except (TypeError, ValueError, OverflowError, OSError):
+        return now
+    return min(recorded, now)
+
+
+def _another_device_is_playing(state, device_id, now):
+    """True when the stored state belongs to a different device that said it
+    was playing within ACTIVE_DEVICE_WINDOW. Rows or requests without a device
+    id (legacy clients) never count."""
+    return bool(
+        state.is_playing
+        and state.device_id
+        and device_id
+        and state.device_id != device_id
+        and now - state.recorded_at < ACTIVE_DEVICE_WINDOW
+    )
+
+
+def _update_playback(request):
+    user = request.user
+    data = request.data
+    track_id = _int(data.get('track_id'))
+    position = _float(data.get('position'))
+    if track_id is None or position is None:
+        raise ApiError(400, 'Missing or invalid track_id or position.')
+    playlist_id = _optional_id(data, 'playlist_id')
+    shuffle = _bool(data.get('shuffle', False))
+    is_playing = _bool(data.get('is_playing', False))
+    device_id = str(data.get('device_id') or '')[:64]
+    device_name = str(data.get('device_name') or '')[:100]
+    # When replaying queued per-podcast progress, only touch PodcastProgress
+    # (and last-played), not the user's single "current track" state.
+    podcast_only = _bool(data.get('podcast_only'))
+    now = timezone.now()
+    # Optional client-side capture time. Sent by devices syncing progress
+    # recorded while offline; conflicts resolve newest-wins so a stale replay
+    # never overwrites fresher state written by another device.
+    recorded_dt = _recorded_at(data.get('recorded_at'), now)
+
+    # Owners, and accessors of a playlist containing the track, may report.
+    track = get_object_or_404(Track.objects.accessible_by(user), pk=track_id)
+    playlist = None
+    if playlist_id is not None:
+        playlist = get_object_or_404(Playlist.objects.accessible_by(user), pk=playlist_id)
+
+    with transaction.atomic():
+        applied_state = False
+        if not podcast_only:
+            # Row lock so two devices reporting at once resolve in order.
+            existing = UserPlaybackState.objects.select_for_update().filter(user=user).first()
+            newer = existing is None or recorded_dt >= existing.recorded_at
+            # A paused or idle device can't clobber the device that is
+            # playing; a device that starts playing always takes over.
+            blocked = (
+                existing is not None and not is_playing
+                and _another_device_is_playing(existing, device_id, now)
+            )
+            if newer and not blocked:
+                UserPlaybackState.objects.update_or_create(
+                    user=user,
+                    defaults={
+                        'track': track,
+                        'last_played_position': position,
+                        'playlist': playlist,
+                        'shuffle': shuffle,
+                        'recorded_at': recorded_dt,
+                        'is_playing': is_playing,
+                        'device_id': device_id,
+                        'device_name': device_name,
+                    },
+                )
+                applied_state = True
+
+        # Last-played timestamp only ever moves forward.
+        last_played, created = UserTrackLastPlayed.objects.get_or_create(
+            user=user, track=track, defaults={'last_played': recorded_dt},
+        )
+        if not created and recorded_dt > last_played.last_played:
+            last_played.last_played = recorded_dt
+            last_played.save(update_fields=['last_played'])
+
+        applied_podcast = False
+        if track.type == 'podcast':
+            progress = PodcastProgress.objects.select_for_update().filter(user=user, track=track).first()
+            if progress is None or recorded_dt >= progress.recorded_at:
+                PodcastProgress.objects.update_or_create(
+                    user=user, track=track, defaults={'position': position, 'recorded_at': recorded_dt},
+                )
+                applied_podcast = True
+
+    return _playback_response(user, status='success', applied_state=applied_state, applied_podcast=applied_podcast)
+
+
+@api_view('GET', 'POST')
+def playback(request):
+    if request.method == 'POST':
+        return _update_playback(request)
+    return _playback_response(request.user)
+
+
+# Legacy URL used by the pre-React player. It was csrf_exempt, and pages and
+# scripts cached by the old service worker keep calling it until the new
+# worker takes over, possibly without a valid token (for instance after the
+# CSRF cookie rotated on re-login), so it stays exempt during the rollout.
+# It only records playback progress for tracks the session user can reach.
+# The new frontend uses /api/playback/, which requires the CSRF token.
+@csrf_exempt
+@api_view('POST')
+def legacy_update_playback_state(request):
+    return _update_playback(request)
+
+
+# --- Bookmarks ---
+
+@api_view('GET', 'POST')
+def bookmarks(request):
+    user = request.user
+    if request.method == 'GET':
+        queryset = Bookmark.objects.filter(user=user).select_related('track', 'playlist').order_by('name', 'id')
+        return JsonResponse([bookmark_dto(b) for b in queryset], safe=False)
+
+    data = request.data
+    form = BookmarkForm(data={'name': data.get('name', '')})
+    if not form.is_valid():
+        raise validation_error(form_errors(form))
+    bookmark = form.save(commit=False)
+    bookmark.user = user
+
+    track_id = _optional_id(data, 'track_id')
+    if track_id is not None:
+        # Explicit state from the client (what this device is playing now).
+        position = _float(data.get('position', 0))
+        if position is None:
+            raise validation_error({'position': ['Enter a number.']})
+        playlist_id = _optional_id(data, 'playlist_id')
+        bookmark.track = get_object_or_404(Track.objects.accessible_by(user), pk=track_id)
+        bookmark.position = position
+        bookmark.playlist = (
+            get_object_or_404(Playlist.objects.accessible_by(user), pk=playlist_id)
+            if playlist_id is not None else None
+        )
+        bookmark.shuffle = _bool(data.get('shuffle', False))
+    else:
+        state = UserPlaybackState.objects.select_related('track', 'playlist').filter(user=user).first()
+        if state is None or state.track is None:
+            raise ApiError(400, 'No current playback state to bookmark.')
+        bookmark.track = state.track
+        bookmark.position = state.last_played_position
+        bookmark.playlist = state.playlist
+        bookmark.shuffle = state.shuffle
+
+    bookmark.save()
+    return JsonResponse({'bookmark': bookmark_dto(bookmark)}, status=201)
+
+
+@api_view('DELETE')
+def bookmark_detail(request, bookmark_id):
+    bookmark = get_object_or_404(Bookmark, pk=bookmark_id, user=request.user)
+    bookmark.delete()
+    return JsonResponse({'status': 'success', 'message': 'Bookmark deleted.'})
+
+
+@api_view('POST')
+def play_bookmark(request, bookmark_id):
+    """Make the bookmark the current playback state. The caller starts playing
+    it right away, so it is recorded as playing on the caller's device: other
+    devices see the newer state and hand off."""
+    user = request.user
+    bookmark = get_object_or_404(Bookmark.objects.select_related('track', 'playlist'), pk=bookmark_id, user=user)
+    if not bookmark.track:
+        raise ApiError(404, 'Bookmark has no associated track.')
+
+    UserPlaybackState.objects.update_or_create(
+        user=user,
+        defaults={
+            'track': bookmark.track,
+            'last_played_position': bookmark.position,
+            'playlist': bookmark.playlist,
+            'shuffle': bookmark.shuffle,
+            'recorded_at': timezone.now(),
+            'is_playing': True,
+            'device_id': str(request.data.get('device_id') or '')[:64],
+            'device_name': str(request.data.get('device_name') or '')[:100],
+        },
+    )
+    return JsonResponse({'state': playback_state_dto(_current_state(user), user)})

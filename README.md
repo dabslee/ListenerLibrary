@@ -1,8 +1,8 @@
 # ListenerLibrary
 
-<img src="https://img.shields.io/badge/Django-5.2.7-darkgreen?style=flat-square&logo=django&logoColor=white"> <img src="https://img.shields.io/badge/Python-3.12-blue?style=flat-square&logo=python&logoColor=white"> <img src="https://img.shields.io/badge/Bootstrap-5.3-purple?style=flat-square&logo=bootstrap&logoColor=white">
+<img src="https://img.shields.io/badge/Django-5.2.7-darkgreen?style=flat-square&logo=django&logoColor=white"> <img src="https://img.shields.io/badge/Python-3.12-blue?style=flat-square&logo=python&logoColor=white"> <img src="https://img.shields.io/badge/React-19-61DAFB?style=flat-square&logo=react&logoColor=black"> <img src="https://img.shields.io/badge/Vite-8-646CFF?style=flat-square&logo=vite&logoColor=white"> <img src="https://img.shields.io/badge/TypeScript-7-3178C6?style=flat-square&logo=typescript&logoColor=white"> <img src="https://img.shields.io/badge/Bootstrap-5.3-purple?style=flat-square&logo=bootstrap&logoColor=white">
 
-ListenerLibrary is a mobile-friendly, web-based music player application built with Django. It allows users to upload their music, create playlists, and listen to their tracks directly in the browser. The application features a clean, responsive interface and provides core music player functionalities like playback control, track seeking, and playlist management.
+ListenerLibrary is a mobile-friendly, web-based music and podcast player. Users upload their audio, organise it into playlists and listen in the browser. The backend is a Django JSON API; the interface is a React single-page app, so the audio player keeps playing while you move between pages.
 
 ## Demo
 You can find a demo instance of the website at [https://listen.brandonssandbox.com/](https://listen.brandonssandbox.com/), where you can log in with the test credentials:
@@ -11,10 +11,72 @@ You can find a demo instance of the website at [https://listen.brandonssandbox.c
 
 ## Key Features
 
-*   **Music Upload:** Upload audio files (eg. MP3, WAV). The application automatically extracts metadata like title, artist, and duration.
-*   **Playlist Management:** Create, rename, and delete playlists. Add or remove tracks from any playlist. Easily reorder tracks within a playlist using a drag-and-drop interface.
-*   **Audio Playback:** A persistent audio player that allows for continuous playback while navigating the site. Able to differentiate tracks between "Podcast" type and "Song" type, with the player keeping track of where you left off for the former.
+*   **Music Upload:** Upload audio files (eg. MP3, WAV) one at a time or a whole folder as a playlist. The duration is read from the file automatically.
+*   **Playlist Management:** Create, rename and delete playlists. Add or remove tracks and reorder them with drag and drop. Playlists can be shared with other users (granted in the Django admin); shared playlists show a "Shared" badge.
+*   **Audio Playback:** A persistent audio player that keeps playing while you navigate the site, with a full-screen view, sleep timer, bookmarks, playback speed and media-key / lock-screen controls. Tracks are either "Song" or "Podcast"; for podcasts the player remembers where you left off.
+*   **Transcripts:** Upload an `.srt` file or request automatic transcription (Whisper, run by a background worker). The full-screen player shows the transcript in sync with the audio, and transcript text is searchable from the library and playlist pages: picking a result plays the track from that moment.
+*   **Cross-device sync:** Each browser is a named device (set the name on the Profile page). The current track, position, playlist queue and shuffle are synced through the server every few seconds. Open the app on another device and it picks up where you were; while another device is playing, the player bar shows "Playing on &lt;device&gt;", and pressing play takes over. The device that was playing pauses and shows "Playback moved to &lt;device&gt;". Conflicts resolve newest-wins, and a paused device can never overwrite the one that is playing.
 *   **Offline Listening (PWA):** Save individual tracks (track menu → "Save for offline") or a whole playlist (playlist page → "Save for offline") to your device, with live download progress shown on track icons and on the Downloads page. ListenerLibrary is a Progressive Web App with a service worker, so saved tracks — and the app itself — remain playable with no internet connection. Manage or remove saved tracks on the **Downloads** page (under your account menu). Listening progress made while offline is stored on-device and synced back automatically when connectivity returns, with conflicts resolved newest-wins against progress from other devices. Works on mobile Safari (iOS) and other modern browsers; add the site to your home screen for a full-screen, app-like experience.
+
+## Architecture
+
+```
+frontend/                 React + TypeScript SPA (Vite)
+  src/api/                fetch client (CSRF), DTO types, one helper per endpoint
+  src/player/             audio engine, queue, cross-device sync, player UI
+  src/offline/            IndexedDB downloads, offline hooks, service worker registration
+  src/pages/, components/ one component per route, shared UI
+  public/sw.js            service worker (served by Django at /sw.js)
+player/api.py             JSON API views (session auth, CSRF)
+player/serializers.py     model -> JSON helpers
+player/spa.py             serves the SPA's index.html, sw.js and the PWA manifest
+player/views.py           audio streaming/download and transcript export
+player/management/        fix_track_durations and run_transcription_worker
+```
+
+Django keeps the models, session login, file streaming, the admin, the background workers and the password-reset pages. Every other page is a React route: Django returns the built `index.html` for any path it does not own. The full API contract (endpoints, response shapes, sync rules) is in [docs/react-port.md](docs/react-port.md).
+
+## Development
+
+Requirements: Python 3.12+, Node.js 22+, and ffmpeg for the workers.
+
+```sh
+# Backend (http://127.0.0.1:8000), using a local SQLite database
+pip install -r requirements.txt
+USE_SQLITE=1 python manage.py migrate
+USE_SQLITE=1 python manage.py runserver
+
+# Frontend (http://localhost:5173), in a second terminal
+cd frontend
+npm ci
+npm run dev
+```
+
+Open http://localhost:5173. Vite proxies `/api`, `/track`, `/media`, `/static`, `/accounts`, `/admin`, `/sw.js` and `/manifest.webmanifest` to Django on :8000. `listener_library/secrets.py` (not in git) holds the secret key, `DEBUG` and the database settings.
+
+The service worker is not registered on the Vite dev server unless you set `localStorage['ll-sw-dev'] = '1'` in the browser (and have run `npm run build` once, so `/static/sw-offline-db.js` exists).
+
+## Build and deploy
+
+```sh
+cd frontend && npm run build    # type-checks, then writes frontend/dist/
+python manage.py collectstatic  # copies the hashed bundles to staticfiles/
+```
+
+With `frontend/dist` present, Django serves the app at `/` (without a build it returns a 503 page explaining how to build). The Docker image does both steps: a `node:22-slim` stage builds the frontend, and the container runs `collectstatic` before starting gunicorn. `docker-compose.yml` runs the web server and the two workers.
+
+## Tests
+
+```sh
+# Backend: API, auth/CSRF, sync rules, streaming, SPA serving
+USE_SQLITE=1 python manage.py test player.tests
+
+# Frontend: type check, unit/component tests (Vitest + jsdom), production build
+cd frontend
+npx tsc --noEmit -p tsconfig.json
+npx vitest run
+npm run build
+```
 
 ## Screenshots
 Tracks List:

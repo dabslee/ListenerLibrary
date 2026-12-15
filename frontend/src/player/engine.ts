@@ -1,0 +1,964 @@
+// The player itself: owns the app's single <audio> element, the play queue,
+// local-first persistence and cross-device sync. Port of static/js/player.js
+// plus the sync rules in docs/react-port.md ("Client rules").
+//
+// PlayerProvider creates one engine, attaches it to the <audio> element it
+// renders, and mirrors the engine's snapshots into React context. The engine
+// keeps its mutable state in plain fields so event handlers and timers
+// always see the latest values.
+
+import { getPlayback, getPlaylist, postPlayback } from '../api/endpoints';
+import type { PlaybackResponse, PlaybackState, PlaybackUpdate, PlaylistRef } from '../api/types';
+import type { ToastKind } from '../components/Toasts';
+import { shuffleArray } from '../lib/format';
+import type { AudioErrorInfo, PlayableTrack, PlayerTime, PlayOptions, RemoteDevice } from './context';
+import { getDeviceId, getDeviceName, setDeviceName as saveDeviceName } from './device';
+import * as L from './logic';
+import { setMediaHandlers, setMediaPlaybackState, updateMediaMetadata } from './mediaSession';
+import * as S from './sync';
+
+export interface EngineSnapshot {
+  track: PlayableTrack | null;
+  playlist: PlaylistRef | null;
+  queue: PlayableTrack[];
+  index: number;
+  shuffle: boolean;
+  isPlaying: boolean;
+  playbackRate: number;
+  remoteDevice: RemoteDevice | null;
+  audioError: AudioErrorInfo | null;
+  deviceName: string;
+  /** Bumped whenever getPodcastPosition() may answer differently for a track other than the live one. */
+  positionsVersion: number;
+}
+
+type Toast = (message: string, kind?: ToastKind) => void;
+
+/**
+ * A start position waiting for the element to be ready. 'afterPlay': set
+ * once play() settles (seeking right after the play() promise resolves is
+ * the most reliable way to land on it). 'onReady': no autoplay, set on
+ * 'canplay'.
+ */
+interface PendingStart {
+  position: number;
+  mode: 'afterPlay' | 'onReady';
+}
+
+interface PersistOptions {
+  /** Report this position instead of the element's (e.g. 0 for a finished podcast). */
+  position?: number;
+  isPlaying?: boolean;
+  keepalive?: boolean;
+}
+
+const deviceLabel = (state: PlaybackState) => state.device_name || 'another device';
+
+export class PlayerEngine {
+  readonly deviceId = getDeviceId();
+
+  private snap: EngineSnapshot = {
+    track: null,
+    playlist: null,
+    queue: [],
+    index: -1,
+    shuffle: false,
+    isPlaying: false,
+    playbackRate: 1,
+    remoteDevice: null,
+    audioError: null,
+    deviceName: getDeviceName(),
+    positionsVersion: 0,
+  };
+  private time: PlayerTime = { position: 0, duration: 0 };
+  private onSnapshot: ((s: EngineSnapshot) => void) | null = null;
+  private onTime: ((t: PlayerTime) => void) | null = null;
+  private toast: Toast = () => {};
+
+  private audio: HTMLAudioElement | null = null;
+  private userId: string | null = null;
+  private q: L.Queue = L.EMPTY_QUEUE;
+  /**
+   * Podcast positions captured on this device (live playback, unsynced
+   * offline progress) or adopted from another device: fresher than what
+   * pages were rendered with.
+   */
+  private overrides = new Map<number, number>();
+  private pending: PendingStart | null = null;
+  /** The next 'pause' event is ours (track switch, remote takeover, logout), not the user's. */
+  private suppressPause = false;
+  /** Set while another device is playing what we show: its position ticks locally. */
+  private remoteBase: L.RemoteBase | null = null;
+
+  // --- sync bookkeeping (epoch ms) ---
+  private lastOwnMs = 0;
+  private lastAdoptedMs = 0;
+  private lastPostMs = 0;
+  private lastPollAt = 0;
+  private lastActionAt = 0;
+  private activeUntil = 0;
+  private postsInFlight = 0;
+  private pollInFlight = false;
+  private postTimer: ReturnType<typeof setTimeout> | null = null;
+  private restoring = false;
+  private replaying = false;
+  /** Bumped by every track load; a restore that finds it changed lets the user's choice stand. */
+  private loadToken = 0;
+  /** Bumped whenever the queue is replaced; stale playlist fetches are dropped. */
+  private queueToken = 0;
+
+  get snapshot(): EngineSnapshot {
+    return this.snap;
+  }
+
+  get timeSnapshot(): PlayerTime {
+    return this.time;
+  }
+
+  subscribe(onSnapshot: (s: EngineSnapshot) => void, onTime: (t: PlayerTime) => void): () => void {
+    this.onSnapshot = onSnapshot;
+    this.onTime = onTime;
+    onSnapshot(this.snap);
+    onTime(this.time);
+    return () => {
+      this.onSnapshot = null;
+      this.onTime = null;
+    };
+  }
+
+  setToast(toast: Toast): void {
+    this.toast = toast;
+  }
+
+  /** Wire up the <audio> element and page-level listeners. Returns the cleanup. */
+  attach(audio: HTMLAudioElement): () => void {
+    this.audio = audio;
+    audio.playbackRate = audio.defaultPlaybackRate = this.snap.playbackRate;
+    const listeners: Array<[EventTarget, string, EventListener]> = [
+      [audio, 'play', this.handlePlay],
+      [audio, 'pause', this.handlePause],
+      [audio, 'ended', this.handleEnded],
+      [audio, 'timeupdate', this.handleTimeUpdate],
+      [audio, 'loadedmetadata', this.handleDuration],
+      [audio, 'durationchange', this.handleDuration],
+      [audio, 'canplay', this.handleCanPlay],
+      [audio, 'error', this.handleError],
+      [window, 'online', this.handleOnline],
+      [window, 'focus', this.handleFocus],
+      [window, 'pagehide', this.handlePageHide as EventListener],
+      [document, 'visibilitychange', this.handleVisibility],
+      [document, 'keydown', this.handleKeyDown as EventListener],
+    ];
+    for (const [target, type, fn] of listeners) target.addEventListener(type, fn);
+    setMediaHandlers({
+      seekBy: (delta) => this.skip(delta),
+      seekTo: (seconds, fast) => this.seek(seconds, fast),
+      previous: () => this.prev(),
+      next: () => this.next(),
+    });
+    const tick = setInterval(this.tick, L.LOCAL_SAVE_INTERVAL_MS);
+    return () => {
+      for (const [target, type, fn] of listeners) target.removeEventListener(type, fn);
+      setMediaHandlers(null);
+      clearInterval(tick);
+      if (this.audio === audio) this.audio = null;
+    };
+  }
+
+  /** The logged-in user changed (null = logged out: stop syncing, clear the player). */
+  setUser(userId: string | null): void {
+    if (userId === this.userId) return;
+    const hadUser = this.userId !== null;
+    this.userId = userId;
+    if (hadUser) this.reset();
+    if (userId) void this.restore(userId);
+  }
+
+  // ===================================================================
+  // Public actions (arrow fields: passed around unbound by the provider)
+  // ===================================================================
+
+  playTrack = (track: PlayableTrack, opts: PlayOptions = {}): void => {
+    this.saveOutgoing();
+    // A single track: no playlist, no shuffle (as before).
+    this.replaceQueue(L.EMPTY_QUEUE);
+    this.update({ playlist: null, shuffle: false });
+    this.startTrack(track, this.startPositionFor(track, opts));
+  };
+
+  playPlaylist = (playlist: PlaylistRef, tracks: PlayableTrack[], startIndex = 0, opts: PlayOptions = {}): void => {
+    if (!tracks.length) return;
+    this.saveOutgoing();
+    const first = tracks[startIndex] ?? tracks[0];
+    // Shuffle stays as the user left it when starting a playlist.
+    const q = L.buildQueue(tracks, this.snap.shuffle, first.id, shuffleArray);
+    this.replaceQueue(q.index === -1 ? { ...q, index: 0 } : q);
+    this.update({ playlist: { id: playlist.id, name: playlist.name } });
+    const track = this.q.queue[this.q.index];
+    this.startTrack(track, this.startPositionFor(track, opts));
+  };
+
+  loadPlaybackState = (state: PlaybackState, opts: { autoplay?: boolean } = {}): void => {
+    const track = state.track;
+    if (!track) return;
+    const autoplay = opts.autoplay ?? true;
+    this.lastAdoptedMs = Math.max(this.lastAdoptedMs, state.recorded_at_ms);
+    if (autoplay) {
+      this.markAction();
+      this.takeOver(false);
+    }
+    this.applyState({
+      track,
+      position: L.applyNearEndRestart(state.position, track.duration),
+      playlist: state.playlist,
+      shuffle: state.shuffle,
+      autoplay,
+      reuseSource: true,
+    });
+    if (autoplay) this.schedulePost();
+  };
+
+  play = (): void => {
+    const audio = this.audio;
+    if (!audio || !this.snap.track || !audio.getAttribute('src')) return;
+    this.markAction();
+    // Playing here takes over from another device, from where it had got to.
+    this.takeOver(true);
+    this.startPlayback();
+  };
+
+  pause = (): void => {
+    const audio = this.audio;
+    if (!audio) return;
+    this.markAction();
+    audio.pause();
+  };
+
+  togglePlay = (): void => {
+    const audio = this.audio;
+    if (!audio) return;
+    if (audio.paused) this.play();
+    else this.pause();
+  };
+
+  seek = (seconds: number, fastSeek = false): void => {
+    const audio = this.audio;
+    if (!audio || !this.snap.track) return;
+    this.markAction();
+    // The user picked a position: stop showing the remote device's.
+    this.remoteBase = null;
+    const position = L.clampPosition(seconds, this.duration());
+    if (fastSeek && !this.pending && typeof audio.fastSeek === 'function') {
+      audio.fastSeek(position);
+      this.emitTime(position);
+    } else {
+      this.seekQuietly(position);
+    }
+    this.schedulePost();
+  };
+
+  skip = (deltaSeconds: number): void => {
+    // From what is shown: the estimate while another device is playing.
+    const from = this.remoteBase ? this.time.position : (this.currentPosition() ?? this.time.position);
+    this.seek(from + deltaSeconds);
+  };
+
+  next = (): void => {
+    if (L.hasNext(this.q.queue.length, this.q.index)) this.stepTo(this.q.index + 1);
+  };
+
+  prev = (): void => {
+    if (L.hasPrev(this.q.queue.length, this.q.index)) this.stepTo(this.q.index - 1);
+  };
+
+  toggleShuffle = (): void => {
+    const shuffle = !this.snap.shuffle;
+    this.q = L.toggleQueueOrder(this.q, shuffle, this.snap.track?.id ?? null);
+    this.markAction();
+    this.update({ shuffle, queue: this.q.queue, index: this.q.index });
+    this.schedulePost();
+  };
+
+  setPlaybackRate = (rate: number): void => {
+    const audio = this.audio;
+    // defaultPlaybackRate too: load() resets playbackRate to it, which used
+    // to drop the chosen speed on every track change.
+    if (audio) audio.playbackRate = audio.defaultPlaybackRate = rate;
+    this.update({ playbackRate: rate });
+  };
+
+  getPodcastPosition = (trackId: number, fallback: number): number => this.overrides.get(trackId) ?? fallback;
+
+  setDeviceName = (name: string): void => {
+    this.update({ deviceName: saveDeviceName(name) });
+  };
+
+  clearAudioError = (): void => {
+    this.update({ audioError: null });
+  };
+
+  // ===================================================================
+  // Snapshot plumbing
+  // ===================================================================
+
+  private update(patch: Partial<EngineSnapshot>): void {
+    const prev = this.snap;
+    const next = { ...prev, ...patch };
+    // Leaving a track can change what getPodcastPosition() says about it.
+    if (next.track?.id !== prev.track?.id && patch.positionsVersion === undefined) {
+      next.positionsVersion = prev.positionsVersion + 1;
+    }
+    this.snap = next;
+    if (next.track !== prev.track || next.playlist !== prev.playlist) {
+      updateMediaMetadata(next.track, next.playlist);
+      document.title = L.documentTitleFor(next.track);
+    }
+    this.onSnapshot?.(next);
+  }
+
+  private bumpPositions(): void {
+    this.update({ positionsVersion: this.snap.positionsVersion + 1 });
+  }
+
+  private replaceQueue(q: L.Queue): void {
+    this.queueToken++;
+    this.q = q;
+    this.update({ queue: q.queue, index: q.index });
+  }
+
+  private emitTime(position: number, duration = this.duration()): void {
+    if (position === this.time.position && duration === this.time.duration) return;
+    this.time = { position, duration };
+    this.onTime?.(this.time);
+  }
+
+  private duration(): number {
+    return L.displayDuration(this.audio ? this.audio.duration : NaN, this.snap.track?.duration);
+  }
+
+  private device(): S.DeviceInfo {
+    return { device_id: this.deviceId, device_name: this.snap.deviceName };
+  }
+
+  // ===================================================================
+  // <audio> element
+  // ===================================================================
+
+  private startPositionFor(track: PlayableTrack, opts: PlayOptions = {}): number {
+    return L.resolveStartPosition(track, {
+      position: opts.position,
+      exact: opts.exactPosition,
+      override: this.overrides.get(track.id),
+    });
+  }
+
+  private stepTo(index: number): void {
+    this.saveOutgoing();
+    this.q = { ...this.q, index };
+    this.update({ index });
+    const track = this.q.queue[index];
+    this.startTrack(track, this.startPositionFor(track));
+  }
+
+  /** A user-chosen track: take over from any remote device and play it. */
+  private startTrack(track: PlayableTrack, startPosition: number): void {
+    this.markAction();
+    this.takeOver(false);
+    this.loadSource(track, startPosition, true);
+    // Report the track change even if autoplay is blocked (no 'play' event then).
+    this.schedulePost();
+  }
+
+  /** If a track is playing, report its state before switching away from it. */
+  private saveOutgoing(): void {
+    if (this.snap.track && this.audio && !this.audio.paused) void this.persist('state');
+  }
+
+  private loadSource(track: PlayableTrack, startPosition: number, autoplay: boolean): void {
+    const audio = this.audio;
+    if (!audio) return;
+    this.loadToken++;
+    this.pending = { position: startPosition, mode: autoplay ? 'afterPlay' : 'onReady' };
+    this.update({ track });
+    // Stop any current playback and fully disassociate the old source
+    // before setting the new one.
+    this.pauseQuietly();
+    audio.removeAttribute('src');
+    audio.load();
+    audio.src = track.stream_url;
+    audio.load();
+    this.emitTime(startPosition, L.displayDuration(NaN, track.duration));
+    if (autoplay) this.startPlayback();
+  }
+
+  /** play(), then seek to any pending start position once playback has begun. */
+  private startPlayback(): void {
+    const audio = this.audio;
+    if (!audio) return;
+    const token = this.loadToken;
+    if (this.pending) this.pending.mode = 'afterPlay';
+    // Older engines return undefined (or throw) instead of a promise.
+    let attempt: Promise<void>;
+    try {
+      attempt = Promise.resolve(audio.play());
+    } catch (err) {
+      attempt = Promise.reject(err);
+    }
+    attempt.then(
+      () => {
+        if (token === this.loadToken) this.applyPending();
+      },
+      (err: unknown) => {
+        // Autoplay was prevented. Keep the start position for when the
+        // user clicks play (or the element becomes ready).
+        console.error('Playback was prevented:', err);
+        if (token !== this.loadToken || !this.pending) return;
+        this.pending.mode = 'onReady';
+        if (audio.readyState > 0) this.applyPending();
+      },
+    );
+  }
+
+  private applyPending(): void {
+    const audio = this.audio;
+    const pending = this.pending;
+    if (!audio || !pending) return;
+    this.pending = null;
+    try {
+      audio.currentTime = pending.position;
+    } catch {
+      /* not seekable yet */
+    }
+    if (!this.remoteBase) this.emitTime(pending.position);
+  }
+
+  /** Move the playhead without reporting it (adopted state, takeover). */
+  private seekQuietly(position: number): void {
+    const audio = this.audio;
+    if (!audio) return;
+    if (this.pending) this.pending.position = position;
+    else {
+      try {
+        audio.currentTime = position;
+      } catch {
+        /* not seekable yet */
+      }
+    }
+    if (!this.remoteBase) this.emitTime(position);
+  }
+
+  /** Pause without it counting as a user pause (so it isn't reported). */
+  private pauseQuietly(): void {
+    const audio = this.audio;
+    if (audio && !audio.paused) {
+      this.suppressPause = true;
+      audio.pause();
+    }
+  }
+
+  /** The playhead, or null while a new source is loading (currentTime reads 0 then). */
+  private currentPosition(): number | null {
+    const audio = this.audio;
+    if (!audio) return null;
+    if (this.pending) return this.pending.position;
+    if (audio.readyState === 0 || isNaN(audio.currentTime)) return null;
+    return audio.currentTime;
+  }
+
+  private handlePlay = (): void => {
+    this.update({ isPlaying: true });
+    setMediaPlaybackState('playing');
+    // Also covers play from the lock screen / OS controls (default handler).
+    this.markAction();
+    this.takeOver(true);
+    this.schedulePost();
+  };
+
+  private handlePause = (): void => {
+    this.update({ isPlaying: false });
+    setMediaPlaybackState('paused');
+    if (this.suppressPause) {
+      this.suppressPause = false;
+      return;
+    }
+    if (!this.audio || this.audio.ended) return; // 'ended' reports it
+    this.markAction();
+    this.schedulePost();
+  };
+
+  private handleEnded = (): void => {
+    const track = this.snap.track;
+    if (!track) return;
+    this.markAction();
+    const isPodcast = track.type === 'podcast';
+    // A finished podcast starts over next time; the next track (if any)
+    // starts right away, so don't flash "paused" to other devices.
+    void this.persist('state', {
+      position: isPodcast ? 0 : undefined,
+      isPlaying: L.hasNext(this.q.queue.length, this.q.index),
+    });
+    if (isPodcast) this.bumpPositions();
+    this.next();
+  };
+
+  private handleTimeUpdate = (): void => {
+    const audio = this.audio;
+    if (!audio || this.pending || this.remoteBase) return;
+    this.emitTime(audio.currentTime);
+  };
+
+  private handleDuration = (): void => {
+    this.emitTime(this.time.position);
+  };
+
+  private handleCanPlay = (): void => {
+    if (this.pending?.mode === 'onReady') this.applyPending();
+  };
+
+  // Diagnostic dump for intermittent stream failures, to read alongside the
+  // browser's Network tab.
+  private handleError = (): void => {
+    const audio = this.audio;
+    if (!audio) return;
+    console.error('Audio Player Error:', audio.error);
+    const buffered: Array<[number, number]> = [];
+    for (let i = 0; i < audio.buffered.length; i++) buffered.push([audio.buffered.start(i), audio.buffered.end(i)]);
+    const details = L.formatAudioDiagnostics({
+      now: new Date(),
+      error: audio.error,
+      track: this.snap.track,
+      src: audio.currentSrc || audio.src,
+      currentTime: audio.currentTime,
+      duration: audio.duration,
+      buffered,
+      readyState: audio.readyState,
+      networkState: audio.networkState,
+      paused: audio.paused,
+      online: navigator.onLine,
+      visibility: document.visibilityState,
+      serviceWorker: !!navigator.serviceWorker?.controller,
+      userAgent: navigator.userAgent,
+    });
+    this.update({ audioError: { details } });
+  };
+
+  private handleKeyDown = (event: KeyboardEvent): void => {
+    if (!this.snap.track) return;
+    const active = document.activeElement as HTMLElement | null;
+    if (!L.shouldHandleShortcut(event, active ? active.tagName : null, !!active?.isContentEditable)) return;
+    switch (event.key) {
+      case ' ':
+        event.preventDefault();
+        this.togglePlay();
+        break;
+      case 'ArrowLeft':
+        event.preventDefault();
+        this.skip(-15);
+        break;
+      case 'ArrowRight':
+        event.preventDefault();
+        this.skip(15);
+        break;
+    }
+  };
+
+  // ===================================================================
+  // Sync: local capture, server reports, polling
+  // ===================================================================
+
+  private markAction(): void {
+    const now = Date.now();
+    this.lastActionAt = now;
+    this.activeUntil = now + L.ACTIVE_WINDOW_MS;
+  }
+
+  /** Only the active device reports state: it is playing, or the user just acted on it. */
+  private isActive(): boolean {
+    return (!!this.audio && !this.audio.paused) || Date.now() < this.activeUntil;
+  }
+
+  private capture(opts: PersistOptions): S.Capture | null {
+    const audio = this.audio;
+    const track = this.snap.track;
+    if (!audio || !track) return null;
+    const position = opts.position ?? this.currentPosition();
+    if (position == null) return null;
+    return {
+      track,
+      position,
+      playlist: this.snap.playlist,
+      shuffle: this.snap.shuffle,
+      isPlaying: opts.isPlaying ?? !audio.paused,
+      recordedAt: Date.now(),
+    };
+  }
+
+  /**
+   * Capture the current state, write it to IndexedDB (local-first), and
+   * for 'state' report it to the server ('podcast': only the podcast's
+   * progress, not the shared playback state).
+   */
+  private async persist(mode: 'local' | 'state' | 'podcast', opts: PersistOptions = {}): Promise<void> {
+    const userId = this.userId;
+    const c = this.capture(opts);
+    if (!userId || !c) return;
+    if (mode === 'state' && !this.isActive()) return;
+    if (c.track.type === 'podcast') this.overrides.set(c.track.id, c.position);
+    const wrote = S.writeCapture(userId, c);
+
+    let body: PlaybackUpdate | null = null;
+    if (mode === 'state') {
+      body = S.stateBody(c, this.device());
+      this.lastOwnMs = Math.max(this.lastOwnMs, c.recordedAt);
+      this.lastPostMs = c.recordedAt;
+    } else if (mode === 'podcast' && c.track.type === 'podcast') {
+      body = { track_id: c.track.id, position: c.position, recorded_at: c.recordedAt, podcast_only: true };
+    }
+    if (!body) return;
+
+    this.postsInFlight++;
+    try {
+      const [local] = await Promise.all([wrote, postPlayback(body, { keepalive: opts.keepalive })]);
+      if (local) await S.markCaptureSynced(c, mode === 'state' ? 'all' : 'podcast');
+    } catch {
+      // Offline or server unreachable: the unsynced local copy is replayed
+      // when connectivity returns.
+    } finally {
+      this.postsInFlight--;
+    }
+  }
+
+  /** Report soon, coalescing bursts (seek-bar drags, play right after a track change). */
+  private schedulePost(): void {
+    if (this.postTimer) clearTimeout(this.postTimer);
+    this.postTimer = setTimeout(() => {
+      this.postTimer = null;
+      void this.persist('state');
+    }, L.POST_DEBOUNCE_MS);
+  }
+
+  private cancelScheduledPost(): void {
+    if (this.postTimer) clearTimeout(this.postTimer);
+    this.postTimer = null;
+  }
+
+  private tick = (): void => {
+    const audio = this.audio;
+    if (!audio || !this.userId) return;
+    const now = Date.now();
+    const playing = !audio.paused;
+    if (playing) void this.persist('local');
+    if (this.remoteBase) this.tickRemoteEstimate(now);
+    if (this.restoring) return;
+    const action = L.syncAction(document.visibilityState === 'visible', playing, now - this.lastPostMs, now - this.lastPollAt);
+    if (action === 'heartbeat') void this.heartbeat();
+    else if (action === 'poll') void this.poll(false);
+  };
+
+  /** While playing: check whether another device took over, else report our state. */
+  private async heartbeat(): Promise<void> {
+    if (this.pollInFlight) return;
+    this.lastPostMs = Date.now(); // no second heartbeat while this one is in flight
+    const remote = await this.fetchRemote();
+    if (remote && this.handleRemote(remote, false) === 'yield') return;
+    if (this.audio && !this.audio.paused) await this.persist('state');
+  }
+
+  private async poll(allowSameDevice: boolean): Promise<void> {
+    if (this.pollInFlight || !this.userId || this.restoring) return;
+    const remote = await this.fetchRemote();
+    if (remote) this.handleRemote(remote, allowSameDevice);
+  }
+
+  /** GET /api/playback/; null on failure or when the answer may predate our own write. */
+  private async fetchRemote(): Promise<PlaybackResponse | null> {
+    const userId = this.userId;
+    if (!userId) return null;
+    this.pollInFlight = true;
+    const startedAt = Date.now();
+    this.lastPollAt = startedAt;
+    try {
+      const res = await getPlayback();
+      if (userId !== this.userId) return null;
+      const pendingPosts = this.postsInFlight + (this.postTimer ? 1 : 0);
+      return L.shouldIgnorePoll(pendingPosts, this.lastActionAt, startedAt) ? null : res;
+    } catch {
+      return null;
+    } finally {
+      this.pollInFlight = false;
+    }
+  }
+
+  private handleRemote(res: PlaybackResponse, allowSameDevice: boolean): L.RemoteDecision['kind'] {
+    const audio = this.audio;
+    if (!audio || !res.state) return 'none';
+    const { kind } = L.decideRemote({
+      state: res.state,
+      serverTimeMs: res.server_time_ms,
+      deviceId: this.deviceId,
+      lastOwnMs: this.lastOwnMs,
+      lastAdoptedMs: this.lastAdoptedMs,
+      localPlaying: !audio.paused,
+      allowSameDevice,
+    });
+    if (kind === 'yield') this.yieldTo(res.state, res.server_time_ms);
+    else if (kind === 'adopt') this.adopt(res.state, res.server_time_ms);
+    return kind;
+  }
+
+  /** Another device started playing: stop here without echoing the pause back. */
+  private yieldTo(state: PlaybackState, serverTimeMs: number): void {
+    // Keep this device's podcast progress; the shared state is theirs now.
+    void this.persist('podcast', { isPlaying: false });
+    this.cancelScheduledPost();
+    this.pauseQuietly();
+    this.activeUntil = 0;
+    this.toast(`Playback moved to ${deviceLabel(state)}`);
+    this.adopt(state, serverTimeMs);
+  }
+
+  /** Show a newer state from elsewhere, without autoplay. */
+  private adopt(state: PlaybackState, serverTimeMs: number): void {
+    const track = state.track;
+    if (!track) return;
+    this.lastAdoptedMs = Math.max(this.lastAdoptedMs, state.recorded_at_ms);
+    const fromOther = L.isOtherDevice(state, this.deviceId);
+    const playing = L.remoteIsPlaying(state, serverTimeMs);
+    const position = L.estimateRemotePosition({ ...state, is_playing: playing }, serverTimeMs, track.duration);
+    // Pages show (and playTrack resumes from) the other device's progress.
+    if (track.type === 'podcast') this.overrides.set(track.id, position);
+    // While the other device plays, tick its position locally rather than
+    // seeking the idle element on every report; the element catches up on
+    // takeover or when the other device pauses.
+    this.remoteBase =
+      fromOther && playing
+        ? {
+            position,
+            reported: state.position,
+            atMs: Date.now(),
+            reportAgeMs: Math.max(0, serverTimeMs - state.recorded_at_ms),
+          }
+        : null;
+    this.applyState({
+      track,
+      position,
+      playlist: state.playlist,
+      shuffle: state.shuffle,
+      autoplay: false,
+      reuseSource: true,
+      seek: !this.remoteBase,
+    });
+    this.update({
+      remoteDevice: fromOther ? { deviceId: state.device_id, name: deviceLabel(state), isPlaying: playing } : null,
+    });
+    this.emitTime(position);
+  }
+
+  private takeOver(seekToEstimate: boolean): void {
+    if (!this.snap.remoteDevice && !this.remoteBase) return;
+    const base = this.remoteBase;
+    this.remoteBase = null;
+    if (base && seekToEstimate) this.seekQuietly(L.tickRemote(base, Date.now(), this.duration()).position);
+    this.update({ remoteDevice: null });
+  }
+
+  private tickRemoteEstimate(now: number): void {
+    const base = this.remoteBase;
+    if (!base) return;
+    const est = L.tickRemote(base, now, this.duration());
+    if (!est.stale) {
+      this.emitTime(est.position);
+      return;
+    }
+    // No report for too long: the other device went away without saying so.
+    this.remoteBase = null;
+    this.seekQuietly(est.position);
+    const remote = this.snap.remoteDevice;
+    if (remote) this.update({ remoteDevice: { ...remote, isPlaying: false } });
+  }
+
+  /** Load a whole state (restore, adoption, bookmark). */
+  private applyState(s: {
+    track: PlayableTrack;
+    position: number;
+    playlist: PlaylistRef | null;
+    shuffle: boolean;
+    autoplay: boolean;
+    /** Keep the loaded source when it is the same track (seek instead of reloading). */
+    reuseSource: boolean;
+    /** With reuseSource: move the playhead to `position` (default true). */
+    seek?: boolean;
+  }): void {
+    const audio = this.audio;
+    if (!audio) return;
+    const sameSource = s.reuseSource && this.snap.track?.id === s.track.id && !!audio.getAttribute('src');
+    if (!sameSource) this.saveOutgoing();
+    this.setQueueFor(s.playlist, s.shuffle, s.track.id);
+    // Keep the current object for an unchanged playlist (adoption repeats every few seconds).
+    const current = this.snap.playlist;
+    const playlist =
+      s.playlist && current && current.id === s.playlist.id && current.name === s.playlist.name ? current : s.playlist;
+    this.update({ playlist, shuffle: s.shuffle, queue: this.q.queue, index: this.q.index });
+    if (!sameSource) {
+      this.loadSource(s.track, s.position, s.autoplay);
+      return;
+    }
+    if (s.seek !== false) this.seekQuietly(s.position);
+    if (s.autoplay) this.startPlayback();
+  }
+
+  /** Point the queue at `playlist`, reusing the loaded one when it is the same playlist. */
+  private setQueueFor(playlist: PlaylistRef | null, shuffle: boolean, trackId: number): void {
+    if (playlist && this.snap.playlist?.id === playlist.id && this.q.original.length) {
+      this.q = L.toggleQueueOrder(this.q, shuffle, trackId);
+      return;
+    }
+    this.queueToken++;
+    this.q = L.EMPTY_QUEUE;
+    if (playlist) void this.loadQueue(playlist, this.queueToken);
+  }
+
+  private async loadQueue(playlist: PlaylistRef, token: number): Promise<void> {
+    try {
+      const detail = await getPlaylist(playlist.id);
+      if (token !== this.queueToken) return;
+      this.q = L.buildQueue(detail.items, this.snap.shuffle, this.snap.track?.id ?? null, shuffleArray);
+      this.update({ queue: this.q.queue, index: this.q.index });
+    } catch (err) {
+      if (token !== this.queueToken) return;
+      console.error('Failed to load playlist tracks:', err);
+      this.q = L.EMPTY_QUEUE;
+      this.update({ playlist: null, queue: [], index: -1 });
+    }
+  }
+
+  // ===================================================================
+  // Session lifecycle
+  // ===================================================================
+
+  /** Restore on login/load: the newer of the cloud state and this device's local capture. */
+  private async restore(userId: string): Promise<void> {
+    const token = this.loadToken;
+    this.restoring = true;
+    try {
+      const local = await S.readLocal(userId);
+      if (userId !== this.userId) return;
+      local.podcastOverrides.forEach((position, trackId) => this.overrides.set(trackId, position));
+      this.lastOwnMs = Math.max(this.lastOwnMs, local.state?.recordedAt ?? 0);
+      // Push any progress recorded while offline back to the server.
+      void this.replay();
+
+      let cloud: PlaybackResponse | null = null;
+      try {
+        cloud = await getPlayback();
+      } catch {
+        /* offline: local state only */
+      }
+      if (userId !== this.userId) return;
+      this.lastPollAt = Date.now();
+      this.bumpPositions();
+      if (token !== this.loadToken) return; // the user already started something
+
+      const cloudState = cloud?.state?.track ? cloud.state : null;
+      const source = L.pickRestoreSource(
+        cloudState ? cloudState.recorded_at_ms : null,
+        local.state ? { recordedAt: local.state.recordedAt, hasTrack: !!local.state.track } : null,
+      );
+      if (source === 'local' && local.state) {
+        const s = local.state;
+        this.applyState({
+          track: s.track,
+          position: L.restoreStartPosition(s.track.type, s.position, false),
+          playlist: s.playlist ?? null,
+          shuffle: !!s.shuffle,
+          autoplay: false,
+          reuseSource: false,
+        });
+      } else if (source === 'cloud' && cloud && cloudState?.track) {
+        if (L.isOtherDevice(cloudState, this.deviceId)) {
+          this.adopt(cloudState, cloud.server_time_ms);
+        } else {
+          this.lastAdoptedMs = Math.max(this.lastAdoptedMs, cloudState.recorded_at_ms);
+          this.applyState({
+            track: cloudState.track,
+            position: L.restoreStartPosition(cloudState.track.type, cloudState.position, false),
+            playlist: cloudState.playlist,
+            shuffle: cloudState.shuffle,
+            autoplay: false,
+            reuseSource: false,
+          });
+        }
+      }
+    } finally {
+      if (userId === this.userId) this.restoring = false;
+    }
+  }
+
+  private async replay(): Promise<void> {
+    const userId = this.userId;
+    if (this.replaying || !userId || navigator.onLine === false) return;
+    this.replaying = true;
+    try {
+      const cleared = await S.replayOffline(userId, {
+        device: this.device(),
+        post: (body) => postPlayback(body),
+        skipState: () => !!this.audio && !this.audio.paused,
+      });
+      if (cleared.length && userId === this.userId) {
+        // The cloud had fresher progress for these podcasts; stop
+        // preferring our stale local position.
+        for (const id of cleared) this.overrides.delete(id);
+        this.bumpPositions();
+      }
+    } finally {
+      this.replaying = false;
+    }
+  }
+
+  /** Logged out (or another user): stop, forget everything, report nothing. */
+  private reset(): void {
+    const audio = this.audio;
+    this.cancelScheduledPost();
+    this.loadToken++;
+    this.queueToken++;
+    this.pending = null;
+    this.remoteBase = null;
+    this.q = L.EMPTY_QUEUE;
+    this.overrides.clear();
+    this.lastOwnMs = this.lastAdoptedMs = this.lastPostMs = this.lastPollAt = this.lastActionAt = this.activeUntil = 0;
+    if (audio) {
+      this.pauseQuietly();
+      audio.removeAttribute('src');
+      audio.load();
+    }
+    this.update({ track: null, playlist: null, queue: [], index: -1, shuffle: false, remoteDevice: null, audioError: null });
+    this.emitTime(0, 0);
+  }
+
+  // ===================================================================
+  // Page events
+  // ===================================================================
+
+  private handleOnline = (): void => {
+    void this.replay();
+    void this.poll(false);
+  };
+
+  private handleFocus = (): void => {
+    void this.poll(false);
+  };
+
+  // Coming back to the page also adopts newer same-user state ("pause on
+  // the phone, open the laptop").
+  private handleVisibility = (): void => {
+    if (document.visibilityState === 'visible') void this.poll(true);
+  };
+
+  private handlePageHide = (event: PageTransitionEvent): void => {
+    if (!this.userId || !this.isActive()) return;
+    this.cancelScheduledPost();
+    // A page that is going away stops playing; one entering the
+    // back/forward cache may come back as it was.
+    void this.persist('state', { isPlaying: event.persisted ? undefined : false, keepalive: true });
+  };
+}
