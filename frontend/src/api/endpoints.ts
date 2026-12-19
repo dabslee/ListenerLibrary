@@ -82,6 +82,19 @@ export const searchTranscripts = (q: string, playlistId?: number, opts?: Request
 
 // --- Playlists ---
 export const listPlaylists = () => api.get<PlaylistSummary[]>('/api/playlists/');
+export type PlaylistSort = 'last_played' | 'name' | 'last_modified';
+export const PLAYLIST_SORTS: readonly PlaylistSort[] = ['last_played', 'name', 'last_modified'];
+export type PlaylistOwnerFilter = '' | 'mine' | 'shared';
+export interface PlaylistQuery {
+  search?: string;
+  owner?: PlaylistOwnerFilter;
+  artist?: string;
+  sort?: PlaylistSort;
+  page?: number;
+}
+/** The playlists page: one filtered, sorted page (summaries carry last_played). */
+export const listPlaylistsPage = (q: PlaylistQuery = {}, opts?: RequestOptions) =>
+  api.get<Paginated<PlaylistSummary>>(`/api/playlists/${qs({ paged: 1, ...q })}`, opts);
 /** fields: name, image?, tracks (repeated ids) */
 export const createPlaylist = (form: FormData) => api.post<{ playlist: PlaylistSummary }>('/api/playlists/', form);
 /** fields: name, image?, default_track_type, default_track_icon?, tracks (repeated files) */

@@ -203,7 +203,7 @@ def playlist_summary_dto(playlist, user):
     if track_count is None or total_duration is None:
         stats = playlist.playlistitem_set.aggregate(count=Count('id'), total=Sum('track__duration'))
         track_count, total_duration = stats['count'], stats['total'] or 0
-    return {
+    dto = {
         'id': playlist.id,
         'name': playlist.name,
         'image_url': file_url(playlist.image),
@@ -213,6 +213,10 @@ def playlist_summary_dto(playlist, user):
         'total_duration': finite(total_duration),
         'updated_at': iso(playlist.updated_at),
     }
+    # Only the paged playlist list annotates this (see api._paged_playlists).
+    if hasattr(playlist, 'user_last_played'):
+        dto['last_played'] = iso(playlist.user_last_played)
+    return dto
 
 
 def playlist_detail(playlist, user, search=None):

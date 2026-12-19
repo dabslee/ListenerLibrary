@@ -47,6 +47,8 @@ export interface PlaylistSummary extends PlaylistRef {
   track_count: number;
   total_duration: number;
   updated_at: string;
+  /** When the user last played any of its tracks; only on the paged list. */
+  last_played?: string | null;
 }
 
 export interface PlaylistDetail extends PlaylistSummary {

@@ -23,6 +23,7 @@ from django.core.exceptions import RequestDataTooBig, SuspiciousOperation
 from django.core.files.base import ContentFile, File
 from django.core.paginator import Paginator
 from django.db import models, transaction
+from django.db.models.functions import Lower
 from django.http import Http404, JsonResponse as DjangoJsonResponse, QueryDict
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
@@ -46,6 +47,7 @@ from .serializers import (
 )
 
 TRACKS_PER_PAGE = 10
+PLAYLISTS_PER_PAGE = 10
 TRANSCRIPTS_PER_PAGE = 20
 # Transcript search parses at most this many matching transcripts' SRT and
 # returns at most this many segments, to bound the work per request.
@@ -704,10 +706,60 @@ def _playlist_summary(playlist, user):
     return playlist_summary_dto(with_playlist_stats(Playlist.objects.filter(pk=playlist.pk)).get(), user)
 
 
+def _paged_playlists(request):
+    """The playlists page: one page of the user's accessible playlists,
+    filtered and sorted like the track list.
+
+    search: name contains (case-insensitive); owner: 'mine' or 'shared';
+    artist: playlists holding at least one track by that artist;
+    sort: 'last_played' (default: most recently played track first, never
+    played last), 'name' or 'last_modified'; page."""
+    user = request.user
+    queryset = Playlist.objects.accessible_by(user)
+
+    search = request.GET.get('search')
+    owner = request.GET.get('owner')
+    artist = request.GET.get('artist')
+    if search:
+        queryset = queryset.filter(name__icontains=search)
+    if owner == 'mine':
+        queryset = queryset.filter(owner=user)
+    elif owner == 'shared':
+        queryset = queryset.exclude(owner=user)
+    if artist:
+        # A subquery, not a join, so the stats annotations aren't multiplied.
+        queryset = queryset.filter(
+            pk__in=PlaylistItem.objects.filter(track__artist=artist).values('playlist_id')
+        )
+
+    # When this user last played any of the playlist's tracks. A subquery for
+    # the same reason as above.
+    last_played = (
+        UserTrackLastPlayed.objects.filter(user=user, track__playlistitem__playlist=models.OuterRef('pk'))
+        .order_by('-last_played').values('last_played')[:1]
+    )
+    queryset = with_playlist_stats(queryset).annotate(user_last_played=models.Subquery(last_played))
+
+    sort = request.GET.get('sort') or 'last_played'
+    if sort == 'name':
+        queryset = queryset.order_by(Lower('name'), 'id')
+    elif sort == 'last_modified':
+        queryset = queryset.order_by('-updated_at', '-id')
+    else:
+        queryset = queryset.order_by(
+            models.F('user_last_played').desc(nulls_last=True), Lower('name'), 'id'
+        )
+
+    page, meta = _paginate(queryset, request, PLAYLISTS_PER_PAGE)
+    return JsonResponse({'results': [playlist_summary_dto(p, user) for p in page.object_list], **meta})
+
+
 @api_view('GET', 'POST')
 def playlists(request):
     user = request.user
     if request.method == 'GET':
+        if _bool(request.GET.get('paged')):
+            return _paged_playlists(request)
         queryset = with_playlist_stats(Playlist.objects.accessible_by(user)).order_by('id')
         return JsonResponse([playlist_summary_dto(p, user) for p in queryset], safe=False)
 

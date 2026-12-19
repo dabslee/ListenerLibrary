@@ -3,27 +3,27 @@
 // each track's menu. Filters, sort, search and page live in the URL, so they
 // survive reloads and work with back/forward.
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Link, useSearchParams } from 'react-router';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Link } from 'react-router';
 import { getLibrary, listPlaylists, listTracks, TRACK_SORTS, type TrackSort } from '../api/endpoints';
 import type { LibraryInfo, Paginated, PlaylistSummary, Track } from '../api/types';
 import TranscriptSearch from '../components/TranscriptSearch';
 import Pagination, { pageHref } from '../components/tracks/Pagination';
 import TrackRow from '../components/tracks/TrackRow';
 import { formatBytes } from '../lib/format';
+import { useUrlFilters } from '../lib/useUrlFilters';
 import { usePlayerActions } from '../player/context';
 
-const SEARCH_DEBOUNCE_MS = 300;
+// Most recently played first; picking it leaves `sort` out of the URL.
+const DEFAULT_SORT: TrackSort = 'last_played';
 
 export default function TracksPage() {
   const player = usePlayerActions();
-  const [searchParams, setSearchParams] = useSearchParams();
-  const urlSearch = searchParams.get('search') ?? '';
+  const { searchParams, urlSearch, page, updateParams, searchInput, setSearchInput } = useUrlFilters();
   const artist = searchParams.get('artist') ?? '';
   const playlist = searchParams.get('playlist') ?? '';
   const sortParam = searchParams.get('sort') as TrackSort | null;
-  const sort: TrackSort = sortParam && TRACK_SORTS.includes(sortParam) ? sortParam : 'name';
-  const page = Math.max(1, parseInt(searchParams.get('page') ?? '1', 10) || 1);
+  const sort: TrackSort = sortParam && TRACK_SORTS.includes(sortParam) ? sortParam : DEFAULT_SORT;
 
   const [library, setLibrary] = useState<LibraryInfo | null>(null);
   const [menuPlaylists, setMenuPlaylists] = useState<PlaylistSummary[] | null>(null);
@@ -32,45 +32,6 @@ export default function TracksPage() {
   const [error, setError] = useState<string | null>(null);
   // Bumped to refetch the list and library (after a delete, or "Retry").
   const [reloadKey, setReloadKey] = useState(0);
-
-  /** Update URL params; any filter change goes back to page 1. */
-  const updateParams = useCallback(
-    (changes: Record<string, string>, opts: { replace?: boolean } = {}) => {
-      setSearchParams(
-        (prev) => {
-          const next = new URLSearchParams(prev);
-          for (const [k, v] of Object.entries(changes)) {
-            if (v) next.set(k, v);
-            else next.delete(k);
-          }
-          next.delete('page');
-          return next;
-        },
-        { replace: opts.replace },
-      );
-    },
-    [setSearchParams],
-  );
-
-  // Title search: typing updates the input immediately and the URL after a
-  // pause. lastCommitted tells our own URL writes apart from back/forward, so
-  // an in-flight debounce never clobbers what the user is still typing.
-  const [searchInput, setSearchInput] = useState(urlSearch);
-  const lastCommitted = useRef(urlSearch);
-  useEffect(() => {
-    if (urlSearch !== lastCommitted.current) {
-      lastCommitted.current = urlSearch;
-      setSearchInput(urlSearch);
-    }
-  }, [urlSearch]);
-  useEffect(() => {
-    if (searchInput === lastCommitted.current) return;
-    const timer = window.setTimeout(() => {
-      lastCommitted.current = searchInput;
-      updateParams({ search: searchInput }, { replace: true });
-    }, SEARCH_DEBOUNCE_MS);
-    return () => window.clearTimeout(timer);
-  }, [searchInput, updateParams]);
 
   // Filter options, storage usage, and the playlists offered in track menus
   // (the full summaries carry updated_at for the menu's "Modified" sort).
@@ -208,10 +169,10 @@ export default function TracksPage() {
                   id="sort-select"
                   className="form-select"
                   value={sort}
-                  onChange={(e) => updateParams({ sort: e.target.value === 'name' ? '' : e.target.value })}
+                  onChange={(e) => updateParams({ sort: e.target.value === DEFAULT_SORT ? '' : e.target.value })}
                 >
-                  <option value="name">Alphabetical</option>
                   <option value="last_played">Last Played</option>
+                  <option value="name">Alphabetical</option>
                   <option value="last_modified">Last Modified</option>
                 </select>
               </div>
