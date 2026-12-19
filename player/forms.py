@@ -71,6 +71,8 @@ class PlaylistForm(forms.ModelForm):
 
 class PlaylistUploadForm(forms.Form):
     name = forms.CharField(max_length=255)
+    # Applied to every track; blank keeps each file's own tag (an .m4b's artist).
+    artist = forms.CharField(max_length=255, required=False)
     image = forms.ImageField(required=False)
     default_track_type = forms.ChoiceField(choices=Track.TYPE_CHOICES, initial='song')
     default_track_icon = forms.ImageField(required=False)

@@ -19,7 +19,9 @@ class Command(BaseCommand):
 
         while True:
             # Re-fetch to avoid stale objects
-            pending = Transcript.objects.filter(status='pending').first()
+            # Wait for new audio to be converted (run_transcode_worker) so the
+            # transcript is made from the file that stays.
+            pending = Transcript.objects.filter(status='pending', track__needs_transcode=False).first()
             if not pending:
                 time.sleep(5)
                 continue

@@ -11,8 +11,8 @@ You can find a demo instance of the website at [https://listen.brandonssandbox.c
 
 ## Key Features
 
-*   **Music Upload:** Upload audio files (eg. MP3, WAV) one at a time or a whole folder as a playlist, optionally adding a single upload straight into any of your playlists. The duration is read from the file automatically.
-*   **Playlist Management:** Create, rename and delete playlists. Upload a batch of files as a new playlist, or an `.m4b` audiobook to get one track per chapter (named after the chapter and tagged with the book's artist; the audio is stream-copied with ffmpeg, so splitting is quick and lossless). Add or remove tracks and reorder them with drag and drop. Playlists can be shared with other users (granted in the Django admin); shared playlists show a "Shared" badge.
+*   **Music Upload:** Upload audio files (eg. MP3, WAV) one at a time or a whole folder as a playlist, optionally adding a single upload straight into any of your playlists. The duration is read from the file automatically. Every upload is converted in the background to 48 kbps mono MP3, the library's standard format (the original plays until the conversion finishes; files already at or under 48 kbps MP3 are kept as they are).
+*   **Playlist Management:** Create, rename and delete playlists. Upload a batch of files as a new playlist, optionally with one artist for every track, or an `.m4b` audiobook to get one track per chapter (named after the chapter and tagged with the book's artist). Attaching an `.m4b` fills in the playlist name, artist, playlist image and default track icon from the book's tags and cover art. Add or remove tracks and reorder them with drag and drop. Playlists can be shared with other users (granted in the Django admin); shared playlists show a "Shared" badge.
 *   **Sorting:** The library sorts tracks by name, last played or last modified (most recently uploaded or edited first); playlists sort by name or last modified.
 *   **Audio Playback:** A persistent audio player that keeps playing while you navigate the site, with a full-screen view, sleep timer, bookmarks, playback speed and media-key / lock-screen controls. Tracks are either "Song" or "Podcast"; for podcasts the player remembers where you left off.
 *   **Transcripts:** Upload an `.srt` file or request automatic transcription (Whisper, run by a background worker). The full-screen player shows the transcript in sync with the audio, and transcript text is searchable from the library and playlist pages: picking a result plays the track from that moment.
@@ -32,14 +32,14 @@ player/api.py             JSON API views (session auth, CSRF)
 player/serializers.py     model -> JSON helpers
 player/spa.py             serves the SPA's index.html, sw.js and the PWA manifest
 player/views.py           audio streaming/download and transcript export
-player/management/        fix_track_durations and run_transcription_worker
+player/management/        fix_track_durations, run_transcode_worker, run_transcription_worker
 ```
 
 Django keeps the models, session login, file streaming, the admin, the background workers and the password-reset pages. Every other page is a React route: Django returns the built `index.html` for any path it does not own. The full API contract (endpoints, response shapes, sync rules) is in [docs/react-port.md](docs/react-port.md).
 
 ## Development
 
-Requirements: Python 3.12+, Node.js 22+, and ffmpeg (for the workers and for splitting `.m4b` uploads).
+Requirements: Python 3.12+, Node.js 22+, and ffmpeg (for the workers and for splitting `.m4b` uploads). Uploads are converted by `python manage.py run_transcode_worker`; without it running they stay in their original format.
 
 ```sh
 # Backend (http://127.0.0.1:8000), using a local SQLite database
@@ -64,7 +64,7 @@ cd frontend && npm run build    # type-checks, then writes frontend/dist/ (no so
 python manage.py collectstatic  # copies the hashed bundles to staticfiles/
 ```
 
-With `frontend/dist` present, Django serves the app at `/` (without a build it returns a 503 page explaining how to build). The Docker image does both steps: a `node:22-slim` stage builds the frontend, and the container runs `collectstatic` before starting gunicorn. `docker-compose.yml` runs the web server and the two workers.
+With `frontend/dist` present, Django serves the app at `/` (without a build it returns a 503 page explaining how to build). The Docker image does both steps: a `node:22-slim` stage builds the frontend, and the container runs `collectstatic` before starting gunicorn. `docker-compose.yml` runs the web server and the three workers (durations, audio conversion, transcription).
 
 The container does **not** run migrations. Run them explicitly after building and before starting the new containers; code that expects new columns (for example migration 0020's playback device fields) otherwise fails with 500s:
 

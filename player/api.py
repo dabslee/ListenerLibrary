@@ -410,6 +410,7 @@ def _create_track(request):
     track.owner = user
     track.file_size = audio_file.size
     track.duration = _audio_duration(audio_file)
+    track.needs_transcode = True
     track.save()
 
     # Optional `playlists` (ids of the user's own playlists, validated by the
@@ -487,6 +488,7 @@ def track_detail(request, track_id):
             raise validation_error({'__all__': [limit_error]})
         edited.file_size = audio_file.size
         edited.duration = _audio_duration(audio_file)
+        edited.needs_transcode = True
     edited.save()
     # A replaced audio file or icon is no longer counted by the storage
     # quota, so it must not stay on disk.
@@ -825,6 +827,7 @@ def upload_playlist(request):
                 # Each track gets its own copy of the default icon file.
                 default_icon = form.cleaned_data['default_track_icon']
                 default_type = form.cleaned_data['default_track_type']
+                artist = _one_line(form.cleaned_data['artist']) or None
                 default_icon_bytes = None
                 default_icon_name = None
                 if default_icon:
@@ -838,13 +841,14 @@ def upload_playlist(request):
                         icon_file = ContentFile(default_icon_bytes, name=default_icon_name)
                     track = Track.objects.create(
                         name=entry['name'],
-                        artist=entry['artist'],
+                        artist=artist or entry['artist'],
                         owner=user,
                         file=entry['file'],
                         icon=icon_file,
                         duration=entry['duration'],
                         file_size=entry['size'],
                         type=default_type,
+                        needs_transcode=True,
                     )
                     PlaylistItem.objects.create(playlist=playlist, track=track, order=order)
         except Exception:

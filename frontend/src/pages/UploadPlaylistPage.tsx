@@ -1,6 +1,7 @@
 // Upload a set of audio files (picked individually or as a folder) as a new
 // playlist. Each file becomes a track with the default type and icon, except
 // an .m4b audiobook, which the server splits into one track per chapter.
+// Picking an .m4b fills in the name, artist, images and type from its tags.
 
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Link, useNavigate } from 'react-router';
@@ -9,6 +10,7 @@ import type { PlaylistSummary, TrackType } from '../api/types';
 import FieldErrors, { fieldLabel } from '../components/FieldErrors';
 import { useToast } from '../components/Toasts';
 import { formatBytes } from '../lib/format';
+import { readMp4Tags } from '../lib/mp4Tags';
 import { uploadWithProgress } from '../lib/upload';
 
 const AUDIO_EXT = /\.(mp3|m4a|m4b|aac|wav|flac|ogg|oga|opus|wma|aif|aiff|webm|mp4)$/i;
@@ -33,11 +35,50 @@ function sortFiles(files: File[]): File[] {
 
 type Errors = Record<string, string[]>;
 
+/** Form values filled in from an .m4b's tags. */
+interface Autofill {
+  source: string;
+  name?: string;
+  artist?: string;
+  cover?: File;
+}
+
+/** Shows `file` in a file input (not possible where DataTransfer is missing). */
+function showInInput(input: HTMLInputElement | null, file: File | null) {
+  if (!input) return;
+  if (!file) {
+    input.value = '';
+    return;
+  }
+  if (typeof DataTransfer === 'undefined') return;
+  const transfer = new DataTransfer();
+  transfer.items.add(file);
+  input.files = transfer.files;
+}
+
+async function readAutofill(book: File): Promise<Autofill> {
+  const stem = book.name.replace(/\.[^/.]+$/, '');
+  let tags: Awaited<ReturnType<typeof readMp4Tags>> = {};
+  try {
+    tags = await readMp4Tags(book);
+  } catch {
+    // Unreadable tags just mean nothing to fill in beyond the file name.
+  }
+  const extension = tags.cover?.type === 'image/png' ? 'png' : 'jpg';
+  return {
+    source: book.name,
+    name: tags.title || tags.album || stem,
+    artist: tags.artist || tags.albumArtist,
+    cover: tags.cover && new File([tags.cover], `${stem} cover.${extension}`, { type: tags.cover.type }),
+  };
+}
+
 export default function UploadPlaylistPage() {
   const navigate = useNavigate();
   const toast = useToast();
 
   const [name, setName] = useState('');
+  const [artist, setArtist] = useState('');
   const [image, setImage] = useState<File | null>(null);
   const [files, setFiles] = useState<File[]>([]);
   const [skipped, setSkipped] = useState(0);
@@ -51,7 +92,52 @@ export default function UploadPlaylistPage() {
 
   const filesInputRef = useRef<HTMLInputElement>(null);
   const folderInputRef = useRef<HTMLInputElement>(null);
+  const imageInputRef = useRef<HTMLInputElement>(null);
+  const iconInputRef = useRef<HTMLInputElement>(null);
   const abortRef = useRef<AbortController | null>(null);
+
+  // What the last .m4b filled in. A field still holding that value (or still
+  // empty) follows the next pick; anything the user typed or chose stays.
+  const [autofill, setAutofill] = useState<Autofill | null>(null);
+  const autofillRef = useRef<Autofill | null>(null);
+  const valuesRef = useRef({ name, artist, image, defaultIcon, defaultType });
+  valuesRef.current = { name, artist, image, defaultIcon, defaultType };
+  const pickCount = useRef(0);
+
+  const applyAutofill = (next: Autofill | null) => {
+    const prev = autofillRef.current;
+    const v = valuesRef.current;
+    const follows = <T,>(current: T, previous: T | undefined, empty: T) => current === empty || current === previous;
+    if (follows(v.name, prev?.name, '')) setName(next?.name ?? '');
+    if (follows(v.artist, prev?.artist, '')) setArtist(next?.artist ?? '');
+    const cover = next?.cover ?? null;
+    if (follows(v.image, prev?.cover, null)) {
+      setImage(cover);
+      showInInput(imageInputRef.current, cover);
+    }
+    if (follows(v.defaultIcon, prev?.cover, null)) {
+      setDefaultIcon(cover);
+      showInInput(iconInputRef.current, cover);
+    }
+    // Audiobooks are podcasts (so each chapter remembers its position).
+    if (next && !prev && v.defaultType === 'song') setDefaultType('podcast');
+    if (!next && prev && v.defaultType === 'podcast') setDefaultType('song');
+    autofillRef.current = next;
+    setAutofill(next);
+  };
+
+  const autofillFrom = (picked: File[]) => {
+    const pick = ++pickCount.current;
+    const book = picked.find(isAudiobook);
+    if (!book) {
+      applyAutofill(null);
+      return;
+    }
+    void readAutofill(book).then((next) => {
+      // A later pick wins over a slow read of an earlier one.
+      if (pick === pickCount.current) applyAutofill(next);
+    });
+  };
 
   // Leaving the page cancels the upload (as it did with the old full-page
   // form); warn before a reload/close while it runs.
@@ -64,20 +150,23 @@ export default function UploadPlaylistPage() {
   }, [uploading]);
 
   const pickFiles = (list: FileList | null) => {
-    setFiles(sortFiles(Array.from(list ?? [])));
+    const picked = sortFiles(Array.from(list ?? []));
+    setFiles(picked);
     setSkipped(0);
     if (folderInputRef.current) folderInputRef.current.value = '';
+    autofillFrom(picked);
   };
 
   const pickFolder = (list: FileList | null) => {
     const all = Array.from(list ?? []);
-    const audio = all.filter(isAudio);
-    setFiles(sortFiles(audio));
+    const audio = sortFiles(all.filter(isAudio));
+    setFiles(audio);
     setSkipped(all.length - audio.length);
     if (filesInputRef.current) filesInputRef.current.value = '';
     // Default the playlist name to the folder's name.
     const folder = all[0]?.webkitRelativePath.split('/')[0];
     if (folder && !name.trim()) setName(folder);
+    autofillFrom(audio);
   };
 
   const onSubmit = async (e: FormEvent) => {
@@ -88,6 +177,7 @@ export default function UploadPlaylistPage() {
     }
     const form = new FormData();
     form.set('name', name);
+    form.set('artist', artist);
     if (image) form.set('image', image);
     form.set('default_track_type', defaultType);
     if (defaultIcon) form.set('default_track_icon', defaultIcon);
@@ -158,10 +248,29 @@ export default function UploadPlaylistPage() {
                 <FieldErrors messages={errors?.name} />
               </div>
               <div className="mb-3">
+                <label htmlFor="id_artist" className="form-label">
+                  Artist (Optional)
+                </label>
+                <input
+                  type="text"
+                  id="id_artist"
+                  className={`form-control${errors?.artist ? ' is-invalid' : ''}`}
+                  maxLength={255}
+                  aria-describedby="artist-help"
+                  value={artist}
+                  onChange={(e) => setArtist(e.target.value)}
+                />
+                <small id="artist-help" className="form-text text-muted">
+                  Set on every track. Leave blank to keep each file's own artist.
+                </small>
+                <FieldErrors messages={errors?.artist} />
+              </div>
+              <div className="mb-3">
                 <label htmlFor="id_image" className="form-label">
                   Playlist Image
                 </label>
                 <input
+                  ref={imageInputRef}
                   type="file"
                   id="id_image"
                   accept="image/*"
@@ -186,6 +295,13 @@ export default function UploadPlaylistPage() {
                   Pick one or more audio files, or an <strong>.m4b</strong> audiobook to split it into one track per
                   chapter.
                 </small>
+                {autofill && (
+                  <div className="small text-success mt-1" id="autofill-note">
+                    <i className="fas fa-wand-magic-sparkles me-1"></i>
+                    Filled in the playlist details from {autofill.source}
+                    {autofill.cover ? ', including its cover art' : ''}. Change anything you like.
+                  </div>
+                )}
                 <div className="mt-2">
                   <button
                     type="button"
@@ -229,6 +345,7 @@ export default function UploadPlaylistPage() {
                   Default Track Icon (Optional)
                 </label>
                 <input
+                  ref={iconInputRef}
                   type="file"
                   id="id_default_track_icon"
                   accept="image/*"
@@ -255,8 +372,8 @@ export default function UploadPlaylistPage() {
             {errorEntries.length > 0 && (
               <div className="alert alert-danger" role="alert">
                 {errorEntries.flatMap(([field, msgs]) =>
-                  // Name errors already show under the field.
-                  field === 'name'
+                  // Name and artist errors already show under their fields.
+                  field === 'name' || field === 'artist'
                     ? []
                     : msgs.map((m) => (
                         <p key={`${field}:${m}`} className="mb-0">

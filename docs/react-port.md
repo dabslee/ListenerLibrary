@@ -232,7 +232,7 @@ the old views, plus:
 |---|---|---|
 | `GET /api/playlists/` | | `PlaylistSummary[]` (owned or shared with me) |
 | `POST /api/playlists/` | multipart `name, image?, tracks` (repeated track ids) | `201 {playlist: PlaylistSummary}` |
-| `POST /api/playlists/upload/` | multipart `name, image?, default_track_type, default_track_icon?, tracks` (repeated audio files; an `.m4b` becomes one track per chapter) | `201 {playlist: PlaylistSummary}` |
+| `POST /api/playlists/upload/` | multipart `name, artist?, image?, default_track_type, default_track_icon?, tracks` (repeated audio files; an `.m4b` becomes one track per chapter) | `201 {playlist: PlaylistSummary}` |
 | `GET /api/playlists/<id>/` | `?search=` | `PlaylistDetail` |
 | `POST /api/playlists/<id>/` | multipart `name?, image?, tracks?` (when `tracks` present it replaces the set, keeping order of tracks that stay) | `{playlist: PlaylistSummary}` (owner only) |
 | `DELETE /api/playlists/<id>/` | | `{status: 'success'}` |
@@ -254,6 +254,15 @@ order is kept, chapters in place of their `.m4b`. The storage limit is
 checked against the uploaded sizes. A file ffprobe can't read or ffmpeg
 can't split (or a server without them) is a `400` whose `error` and
 `errors.__all__[0]` start with the file name, and nothing is created.
+A non-blank `artist` replaces every track's artist, the `.m4b` tag included.
+
+Every upload (`POST /api/tracks/`, new audio in a track edit, and each track
+of a playlist upload) is flagged `needs_transcode`; `run_transcode_worker`
+then converts it to 48 kbps mono MP3 at 32 kHz (`player/transcode.py`),
+oldest first, swapping in the new file and updating `file_size`,
+`duration` and `updated_at`. An MP3 already at or under 48 kbps is kept
+as is, and a file that fails to convert keeps playing in its original
+format. Auto-transcription waits until a track is converted.
 
 `GET /api/playlists/<id>/` without `search` is also what the player uses to
 build its queue (`items` in order, with each podcast's `position`).

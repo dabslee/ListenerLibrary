@@ -1,4 +1,4 @@
-# One image, three processes. Host network: web binds 127.0.0.1:5000 (as before)
+# One image, four processes. Host network: web binds 127.0.0.1:5000 (as before)
 # and all services reach the localhost-only host Postgres.
 x-app: &app
   build: .
@@ -23,6 +23,11 @@ services:
     <<: *app
     container_name: listenerlibrary-duration
     command: python manage.py fix_track_durations
+
+  transcode_worker:
+    <<: *app
+    container_name: listenerlibrary-transcode
+    command: python manage.py run_transcode_worker
 
   transcription_worker:
     <<: *app

@@ -47,6 +47,9 @@ class Track(models.Model):
     owner = models.ForeignKey(User, on_delete=models.CASCADE)
     duration = models.FloatField(default=0)
     file_size = models.BigIntegerField(default=0)
+    # Set when new audio is uploaded; run_transcode_worker converts the file
+    # to the library's 48 kbps MP3 format and clears it (player/transcode.py).
+    needs_transcode = models.BooleanField(default=False)
     # Bumped whenever the track is saved (upload or edit).
     updated_at = models.DateTimeField(auto_now=True)
 

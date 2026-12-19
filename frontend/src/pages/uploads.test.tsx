@@ -5,6 +5,7 @@ import { ApiError } from '../api/client';
 import * as endpoints from '../api/endpoints';
 import type { LibraryInfo, Track } from '../api/types';
 import { ToastProvider } from '../components/Toasts';
+import * as mp4Tags from '../lib/mp4Tags';
 import * as upload from '../lib/upload';
 import UploadPlaylistPage from './UploadPlaylistPage';
 import UploadTrackPage from './UploadTrackPage';
@@ -14,9 +15,11 @@ vi.mock('../api/endpoints', async (importOriginal) => ({
   getLibrary: vi.fn(),
 }));
 vi.mock('../lib/upload', () => ({ uploadWithProgress: vi.fn() }));
+vi.mock('../lib/mp4Tags', () => ({ readMp4Tags: vi.fn() }));
 
 const getLibrary = vi.mocked(endpoints.getLibrary);
 const uploadWithProgress = vi.mocked(upload.uploadWithProgress);
+const readMp4Tags = vi.mocked(mp4Tags.readMp4Tags);
 
 const library: LibraryInfo = {
   artists: [],
@@ -82,6 +85,7 @@ function sentForm(): FormData {
 
 beforeEach(() => {
   getLibrary.mockResolvedValue(library);
+  readMp4Tags.mockResolvedValue({});
 });
 afterEach(() => {
   cleanup();
@@ -188,5 +192,70 @@ describe('UploadPlaylistPage m4b support', () => {
 
     await act(async () => finish({ playlist: { id: 5 } }));
     await screen.findByText('playlists page');
+  });
+});
+
+
+describe('UploadPlaylistPage artist and .m4b autofill', () => {
+  const cover = new Blob([new Uint8Array([0xff, 0xd8])], { type: 'image/jpeg' });
+  const value = (id: string) => (document.getElementById(id) as HTMLInputElement).value;
+  const pick = (...files: File[]) => fireEvent.change(document.getElementById('id_tracks')!, { target: { files } });
+
+  beforeEach(() => {
+    readMp4Tags.mockResolvedValue({ title: 'The Way of Kings', artist: 'Brandon Sanderson', cover });
+    uploadWithProgress.mockResolvedValue({ playlist: { id: 5 } });
+  });
+
+  it('sends the artist typed for a plain upload', async () => {
+    renderAt('/playlists/upload/');
+    fireEvent.change(document.getElementById('id_name')!, { target: { value: 'Mix' } });
+    fireEvent.change(document.getElementById('id_artist')!, { target: { value: 'Someone' } });
+    pick(new File(['y'], 'Song.mp3', { type: 'audio/mpeg' }));
+    submit();
+    await screen.findByText('playlists page');
+    expect(sentForm().get('artist')).toBe('Someone');
+    expect(sentForm().get('default_track_type')).toBe('song');
+  });
+
+  it('fills name, artist, images and podcast type from a picked .m4b', async () => {
+    renderAt('/playlists/upload/');
+    pick(new File(['x'], 'Book 1.m4b', { type: 'audio/mp4' }));
+    await waitFor(() => expect(value('id_name')).toBe('The Way of Kings'));
+    expect(value('id_artist')).toBe('Brandon Sanderson');
+    expect(value('id_default_track_type')).toBe('podcast');
+    expect(document.getElementById('autofill-note')?.textContent).toContain('Book 1.m4b, including its cover art');
+
+    submit();
+    await screen.findByText('playlists page');
+    const form = sentForm();
+    expect(form.get('name')).toBe('The Way of Kings');
+    expect(form.get('artist')).toBe('Brandon Sanderson');
+    expect((form.get('image') as File).name).toBe('Book 1 cover.jpg');
+    expect((form.get('default_track_icon') as File).name).toBe('Book 1 cover.jpg');
+  });
+
+  it('keeps what the user typed, and clears its own values when the .m4b is removed', async () => {
+    renderAt('/playlists/upload/');
+    fireEvent.change(document.getElementById('id_name')!, { target: { value: 'My Name' } });
+    pick(new File(['x'], 'Book.m4b', { type: 'audio/mp4' }));
+    await waitFor(() => expect(value('id_artist')).toBe('Brandon Sanderson'));
+    expect(value('id_name')).toBe('My Name');
+
+    pick(new File(['y'], 'Song.mp3', { type: 'audio/mpeg' }));
+    await waitFor(() => expect(value('id_artist')).toBe(''));
+    expect(value('id_name')).toBe('My Name');
+    expect(value('id_default_track_type')).toBe('song');
+    expect(document.getElementById('autofill-note')).toBeNull();
+    submit();
+    await screen.findByText('playlists page');
+    expect(sentForm().get('image')).toBeNull();
+  });
+
+  it('falls back to the file name when the .m4b has no tags', async () => {
+    readMp4Tags.mockResolvedValue({});
+    renderAt('/playlists/upload/');
+    pick(new File(['x'], 'Untagged Book.m4b', { type: 'audio/mp4' }));
+    await waitFor(() => expect(value('id_name')).toBe('Untagged Book'));
+    expect(value('id_artist')).toBe('');
   });
 });
