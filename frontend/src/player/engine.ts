@@ -15,7 +15,7 @@ import { shuffleArray } from '../lib/format';
 import type { AudioErrorInfo, PlayableTrack, PlayerTime, PlayOptions, RemoteDevice } from './context';
 import { getDeviceId, getDeviceName, setDeviceName as saveDeviceName } from './device';
 import * as L from './logic';
-import { setMediaHandlers, setMediaPlaybackState, updateMediaMetadata } from './mediaSession';
+import { refreshMediaHandlers, setMediaHandlers, setMediaPlaybackState, updateMediaMetadata } from './mediaSession';
 import * as S from './sync';
 
 export interface EngineSnapshot {
@@ -154,6 +154,7 @@ export class PlayerEngine {
     audio.playbackRate = audio.defaultPlaybackRate = this.snap.playbackRate;
     const listeners: Array<[EventTarget, string, EventListener]> = [
       [audio, 'play', this.handlePlay],
+      [audio, 'playing', this.handlePlaying],
       [audio, 'pause', this.handlePause],
       [audio, 'ended', this.handleEnded],
       [audio, 'timeupdate', this.handleTimeUpdate],
@@ -557,6 +558,11 @@ export class PlayerEngine {
     this.markAction();
     this.takeOver(true);
     this.schedulePost();
+  };
+
+  // Lock-screen controls only take once the audio is iOS's Now Playing item.
+  private handlePlaying = (): void => {
+    refreshMediaHandlers();
   };
 
   private handlePause = (): void => {

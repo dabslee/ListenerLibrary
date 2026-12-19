@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { PlayableTrack } from './context';
-import { setMediaHandlers, updateMediaMetadata, type MediaHandlers } from './mediaSession';
+import { refreshMediaHandlers, setMediaHandlers, updateMediaMetadata, type MediaHandlers } from './mediaSession';
 
 const handlersSet = new Map<string, ((details: MediaSessionActionDetails) => void) | null>();
 
@@ -53,6 +53,17 @@ describe('lock-screen controls', () => {
   it('keep podcast skip buttons when handlers are reinstalled', () => {
     updateMediaMetadata(track('podcast'), null);
     setMediaHandlers(h);
+    expect(handlersSet.get('nexttrack')).toBeNull();
+  });
+
+  it('registers every handler again when refreshed (iOS drops ones set before playback)', () => {
+    updateMediaMetadata(track('podcast'), null);
+    handlersSet.clear();
+    refreshMediaHandlers();
+    expect([...handlersSet.keys()].sort()).toEqual(
+      ['nexttrack', 'pause', 'play', 'previoustrack', 'seekbackward', 'seekforward', 'seekto'],
+    );
+    expect(handlersSet.get('seekforward')).toBeTypeOf('function');
     expect(handlersSet.get('nexttrack')).toBeNull();
   });
 });

@@ -79,3 +79,12 @@ export function setMediaHandlers(h: MediaHandlers | null): void {
   applyTrackButtons(ms);
   setHandler(ms, 'seekto', h ? (d) => d.seekTime != null && h.seekTo(d.seekTime, !!d.fastSeek) : null);
 }
+
+/**
+ * Register the current handlers again. iOS ignores handlers set before the
+ * audio became its Now Playing item (it then shows disabled previous/next
+ * buttons), so this runs every time playback starts.
+ */
+export function refreshMediaHandlers(): void {
+  if (handlers) setMediaHandlers(handlers);
+}
