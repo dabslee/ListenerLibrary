@@ -77,8 +77,17 @@ export const getTranscriptSegments = (trackId: number, opts?: RequestOptions) =>
   );
 export const listTranscripts = (page = 1) =>
   api.get<Paginated<TranscriptListItem>>(`/api/transcripts/${qs({ page })}`);
-export const searchTranscripts = (q: string, playlistId?: number, opts?: RequestOptions) =>
-  api.get<TranscriptSearchHit[]>(`/api/transcripts/search/${qs({ q, playlist_id: playlistId })}`, opts);
+/** playlistId limits to one playlist; inPlaylists limits to tracks in any
+ *  playlist the user can open, one hit per playlist (each carries `playlist`). */
+export const searchTranscripts = (
+  q: string,
+  scope: { playlistId?: number; inPlaylists?: boolean } = {},
+  opts?: RequestOptions,
+) =>
+  api.get<TranscriptSearchHit[]>(
+    `/api/transcripts/search/${qs({ q, playlist_id: scope.playlistId, in_playlists: scope.inPlaylists ? 1 : undefined })}`,
+    opts,
+  );
 
 // --- Playlists ---
 export const listPlaylists = () => api.get<PlaylistSummary[]>('/api/playlists/');

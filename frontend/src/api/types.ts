@@ -131,6 +131,8 @@ export interface TranscriptSearchHit {
   start_time: number;
   start_time_formatted: string;
   text: string;
+  /** Only with in_playlists: the playlist this hit plays (one hit per playlist). */
+  playlist?: PlaylistRef;
 }
 
 export interface TranscriptListItem {

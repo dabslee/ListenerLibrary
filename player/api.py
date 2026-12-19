@@ -609,6 +609,14 @@ def search_transcripts(request):
     playlist_id = _optional_id(request.GET, 'playlist_id')
     if playlist_id is not None:
         queryset = queryset.filter(track__playlistitem__playlist_id=playlist_id)
+    # The playlists page: only tracks in a playlist the user can open, and
+    # each hit names the playlist it would play (one hit per playlist).
+    in_playlists = _bool(request.GET.get('in_playlists'))
+    if in_playlists:
+        playlists = Playlist.objects.accessible_by(request.user)
+        queryset = queryset.filter(
+            track_id__in=PlaylistItem.objects.filter(playlist__in=playlists).values('track_id')
+        )
 
     hits = []
     needle = query.lower()
@@ -628,16 +636,32 @@ def search_transcripts(request):
 
     unique_tracks = list({track.id: track for track, _ in hits}.values())
     dto_by_id = {dto['id']: dto for dto in serialize_tracks(unique_tracks, request.user)}
-    results = [
-        {
+
+    def hit_dto(track, sub, **extra):
+        return {
             'track': dto_by_id[track.id],
             'start_time': sub.start.ordinal / 1000.0,
             'start_time_formatted': str(sub.start).split(',')[0],  # HH:MM:SS
             'text': sub.text.replace('\n', ' '),
+            **extra,
         }
+
+    if not in_playlists:
+        return JsonResponse([hit_dto(track, sub) for track, sub in hits], safe=False)
+
+    playlists_by_track = {}
+    items = (
+        PlaylistItem.objects.filter(track__in=unique_tracks, playlist__in=playlists)
+        .select_related('playlist').order_by(Lower('playlist__name'), 'playlist_id')
+    )
+    for item in items:
+        playlists_by_track.setdefault(item.track_id, []).append(playlist_ref(item.playlist))
+    results = [
+        hit_dto(track, sub, playlist=ref)
         for track, sub in hits
+        for ref in playlists_by_track.get(track.id, [])
     ]
-    return JsonResponse(results, safe=False)
+    return JsonResponse(results[:SEARCH_MAX_RESULTS], safe=False)
 
 
 # --- Playlists ---

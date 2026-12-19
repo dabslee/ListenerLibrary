@@ -1,29 +1,34 @@
 // "Your Playlists": playlists the user owns or that are shared with them,
 // with the same navigation as the tracks page: name search, owner and artist
-// filters, sort and pagination. Filters, sort, search and page live in the
-// URL. Owners get edit/delete buttons; delete confirms in a modal.
+// filters, sort, pagination and transcript search (a hit plays its playlist
+// from that moment). Filters, sort, search and page live in the URL. Owners
+// get edit/delete buttons; delete confirms in a modal.
 
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router';
 import { ApiError } from '../api/client';
 import {
   getLibrary,
+  getPlaylist,
   listPlaylistsPage,
   PLAYLIST_SORTS,
   type PlaylistOwnerFilter,
   type PlaylistSort,
 } from '../api/endpoints';
-import type { Paginated, PlaylistRef, PlaylistSummary } from '../api/types';
+import type { Paginated, PlaylistRef, PlaylistSummary, TranscriptSearchHit } from '../api/types';
 import CoverArt from '../components/CoverArt';
 import DeletePlaylistModal from '../components/playlists/DeletePlaylistModal';
+import TranscriptSearch from '../components/TranscriptSearch';
 import Pagination, { pageHref } from '../components/tracks/Pagination';
 import { formatDateTime } from '../lib/format';
 import { useUrlFilters } from '../lib/useUrlFilters';
+import { usePlayerActions } from '../player/context';
 
 // Most recently played first; picking it leaves `sort` out of the URL.
 const DEFAULT_SORT: PlaylistSort = 'last_played';
 
 export default function PlaylistsPage() {
+  const player = usePlayerActions();
   const { searchParams, urlSearch, page, updateParams, searchInput, setSearchInput } = useUrlFilters();
   const ownerParam = searchParams.get('owner');
   const owner: PlaylistOwnerFilter = ownerParam === 'mine' || ownerParam === 'shared' ? ownerParam : '';
@@ -67,6 +72,24 @@ export default function PlaylistsPage() {
       });
     return () => controller.abort();
   }, [urlSearch, owner, artist, sort, page, reloadKey]);
+
+  // A transcript hit plays its playlist from that track, starting exactly at
+  // the hit (not at any saved resume position). If the playlist can't be
+  // loaded, the track still plays on its own.
+  const playHit = useCallback(
+    (hit: TranscriptSearchHit) => {
+      const at = { position: hit.start_time, exactPosition: true };
+      if (!hit.playlist) return player.playTrack(hit.track, at);
+      getPlaylist(hit.playlist.id)
+        .then((pl) => {
+          const index = pl.items.findIndex((t) => t.id === hit.track.id);
+          if (index >= 0) player.playPlaylist({ id: pl.id, name: pl.name }, pl.items, index, at);
+          else player.playTrack(hit.track, at);
+        })
+        .catch(() => player.playTrack(hit.track, at));
+    },
+    [player],
+  );
 
   return (
     <>
@@ -149,6 +172,9 @@ export default function PlaylistsPage() {
                   <option value="last_modified">Last Modified</option>
                 </select>
               </div>
+            </div>
+            <div className="row g-3 align-items-end mt-2">
+              <TranscriptSearch className="col-md-6 col-lg-12" inPlaylists onPick={playHit} />
             </div>
           </form>
         </div>
