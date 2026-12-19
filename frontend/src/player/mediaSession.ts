@@ -12,7 +12,10 @@ function session(): MediaSession | null {
 
 export function updateMediaMetadata(track: PlayableTrack | null, playlist: PlaylistRef | null): void {
   const ms = session();
-  if (!ms || typeof MediaMetadata === 'undefined') return;
+  if (!ms) return;
+  isPodcast = track?.type === 'podcast';
+  applyTrackButtons(ms);
+  if (typeof MediaMetadata === 'undefined') return;
   if (!track) {
     ms.metadata = null;
     return;
@@ -46,10 +49,25 @@ function setHandler(ms: MediaSession, action: MediaSessionAction, handler: Media
   }
 }
 
+let handlers: MediaHandlers | null = null;
+let isPodcast = false;
+
+/**
+ * Previous/next track for songs; none for podcasts. iOS shows its skip
+ * back/forward buttons (seekbackward/seekforward) only when there are no
+ * track handlers, so a podcast gets the same skip controls as in the app.
+ */
+function applyTrackButtons(ms: MediaSession): void {
+  const h = isPodcast ? null : handlers;
+  setHandler(ms, 'previoustrack', h ? () => h.previous() : null);
+  setHandler(ms, 'nexttrack', h ? () => h.next() : null);
+}
+
 /** Install the handlers (null removes them). */
 export function setMediaHandlers(h: MediaHandlers | null): void {
   const ms = session();
   if (!ms) return;
+  handlers = h;
   // Leave play/pause to the browser's built-in handling. iOS freezes a
   // backgrounded page's JS shortly after audio pauses, so a JS 'play'
   // handler may not run until the page is reopened; the default action
@@ -58,7 +76,6 @@ export function setMediaHandlers(h: MediaHandlers | null): void {
   setHandler(ms, 'pause', null);
   setHandler(ms, 'seekbackward', h ? (d) => h.seekBy(-(d.seekOffset || 15)) : null);
   setHandler(ms, 'seekforward', h ? (d) => h.seekBy(d.seekOffset || 15) : null);
-  setHandler(ms, 'previoustrack', h ? () => h.previous() : null);
-  setHandler(ms, 'nexttrack', h ? () => h.next() : null);
+  applyTrackButtons(ms);
   setHandler(ms, 'seekto', h ? (d) => d.seekTime != null && h.seekTo(d.seekTime, !!d.fastSeek) : null);
 }
