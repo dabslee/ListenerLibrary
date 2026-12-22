@@ -208,6 +208,47 @@ describe('PlayerProvider', () => {
     delete (HTMLElement.prototype as { scrollTo?: unknown }).scrollTo;
   });
 
+  it('stops following the transcript only when the listener actually scrolls it', async () => {
+    segments = {
+      status: 'success',
+      transcript: [
+        { start: 0, end: 5, text: 'Hello there' },
+        { start: 5, end: 10, text: 'General Kenobi' },
+      ],
+    };
+    Object.defineProperty(HTMLElement.prototype, 'scrollTo', { configurable: true, value: vi.fn() });
+    renderApp('focus');
+    await waitFor(() => expect(vi.mocked(fetch).mock.calls.length).toBeGreaterThan(1));
+    fireEvent.click(screen.getByText('play song'));
+    await screen.findByText('Hello there');
+    const content = document.getElementById('transcript-content')!;
+    const jumpButton = () => document.getElementById('scroll-to-current-btn');
+
+    // A tap that isn't quite still, or dragging the sheet down from the top:
+    // the finger moves, the text doesn't.
+    fireEvent.touchStart(content);
+    fireEvent.touchMove(content);
+    fireEvent.scroll(content);
+    fireEvent.touchEnd(content);
+    expect(jumpButton()).toBeNull();
+
+    // A wheel nudge that scrolls a few pixels is not enough either.
+    fireEvent.wheel(content);
+    content.scrollTop = 10;
+    fireEvent.scroll(content);
+    expect(jumpButton()).toBeNull();
+
+    // Really scrolling it with a finger stops following.
+    fireEvent.touchStart(content);
+    content.scrollTop = 200;
+    fireEvent.scroll(content);
+    expect(jumpButton()).not.toBeNull();
+
+    fireEvent.click(jumpButton()!);
+    expect(jumpButton()).toBeNull();
+    delete (HTMLElement.prototype as { scrollTo?: unknown }).scrollTo;
+  });
+
   it('plays a row on click, then plays/pauses it on click, Enter and Space', async () => {
     renderApp('row');
     await waitFor(() => expect(vi.mocked(fetch).mock.calls.length).toBeGreaterThan(1));

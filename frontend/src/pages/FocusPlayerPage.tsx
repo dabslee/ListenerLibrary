@@ -118,6 +118,12 @@ function useTranscript(trackId: number | undefined): TranscriptSegment[] {
   return loaded && loaded.id === trackId ? loaded.segments : NO_SEGMENTS;
 }
 
+/** Scrolling the transcript this far by hand stops following it; less is a
+ * tap that wasn't quite still. */
+const UNFOLLOW_PX = 24;
+/** Scrolling that goes on after a finger lifts or a wheel stops (momentum). */
+const MANUAL_SCROLL_TAIL_MS = 1000;
+
 /** One track's transcript (remounted per track, so search and following reset). */
 function TranscriptView({ segments }: { segments: TranscriptSegment[] }) {
   const { seek, play } = usePlayer();
@@ -126,10 +132,23 @@ function TranscriptView({ segments }: { segments: TranscriptSegment[] }) {
   const [activeIndex, setActiveIndex] = useState(-1);
   const contentRef = useRef<HTMLDivElement>(null);
   const term = query.toLowerCase();
+  /**
+   * The listener's own scrolling: a finger on the transcript, or a wheel
+   * turning (until `until`), and how far it was scrolled when that began.
+   * Only scrolling it actually moves by UNFOLLOW_PX stops following: a tap,
+   * or dragging the sheet down to close it, moves a finger but not the text.
+   */
+  const manual = useRef<{ top: number; touching: boolean; until: number } | null>(null);
+  const inManualScroll = () => {
+    const m = manual.current;
+    return !!m && (m.touching || performance.now() < m.until);
+  };
 
   // Keep the current line in view until the listener scrolls or searches.
+  // Not while they have a finger on it or are scrolling: that would move the
+  // text under them (and read as their own scrolling).
   useEffect(() => {
-    if (following && activeIndex >= 0) scrollToLine(contentRef.current, activeIndex);
+    if (following && activeIndex >= 0 && !inManualScroll()) scrollToLine(contentRef.current, activeIndex);
   }, [following, activeIndex]);
 
   // Searching jumps to the first match (following stops in onSearch).
@@ -170,6 +189,25 @@ function TranscriptView({ segments }: { segments: TranscriptSegment[] }) {
     if (t && segments.some((s) => matchesTerm(s.text, t))) setFollowing(false);
   };
   const stopFollowing = () => setFollowing(false);
+  const beginManual = (touching: boolean) => {
+    const el = contentRef.current;
+    if (!el) return;
+    // A wheel keeps turning: measure from where this burst of it began.
+    if (touching || !inManualScroll()) manual.current = { top: el.scrollTop, touching, until: 0 };
+    manual.current!.touching ||= touching;
+    manual.current!.until = performance.now() + MANUAL_SCROLL_TAIL_MS;
+  };
+  const endTouch = () => {
+    if (!manual.current) return;
+    manual.current.touching = false;
+    manual.current.until = performance.now() + MANUAL_SCROLL_TAIL_MS;
+  };
+  const onScroll = () => {
+    const el = contentRef.current;
+    if (el && manual.current && inManualScroll() && Math.abs(el.scrollTop - manual.current.top) > UNFOLLOW_PX) {
+      stopFollowing();
+    }
+  };
 
   return (
     <div className="focus-panel-body" id="transcript-container">
@@ -190,8 +228,12 @@ function TranscriptView({ segments }: { segments: TranscriptSegment[] }) {
           No results
         </div>
       )}
-      <div id="transcript-content" ref={contentRef} className="transcript-scroll" onWheel={stopFollowing}
-        onTouchMove={stopFollowing}
+      <div id="transcript-content" ref={contentRef} className="transcript-scroll"
+        onWheel={() => beginManual(false)}
+        onTouchStart={() => beginManual(true)}
+        onTouchEnd={endTouch}
+        onTouchCancel={endTouch}
+        onScroll={onScroll}
         // Moving through the lines with the keyboard, too.
         onKeyDown={(e) => ['Tab', 'PageUp', 'PageDown', 'Home', 'End', 'ArrowUp', 'ArrowDown'].includes(e.key) && stopFollowing()}
         onFocus={(e) => {
