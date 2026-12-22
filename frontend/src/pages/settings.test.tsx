@@ -70,19 +70,19 @@ describe('profile picture', () => {
 describe('AppearancePage', () => {
   it('applies what is picked at once, and resets', async () => {
     renderPage(<AppearancePage />);
-    await screen.findByText('Looks');
-    expect((screen.getByRole('radio', { name: 'Classic' }) as HTMLInputElement).checked).toBe(true);
+    await screen.findByText('Colors');
     expect((screen.getByText('Reset') as HTMLButtonElement).disabled).toBe(true);
 
     fireEvent.click(screen.getByRole('radio', { name: 'Raised' }));
     fireEvent.click(screen.getByRole('radio', { name: 'Teal' }));
     expect(document.documentElement.dataset.button).toBe('raised');
     expect(getLook().accent).toBe('#0d9aa8');
-    expect((screen.getByRole('radio', { name: 'Classic' }) as HTMLInputElement).checked).toBe(false);
 
-    fireEvent.click(screen.getByRole('radio', { name: 'Paperback' }));
-    expect(document.documentElement.dataset.theme).toBe('sepia');
-    expect(getLook().font).toBe('literata');
+    // Only a background can show through.
+    expect(screen.queryByLabelText('Transparent panels')).toBeNull();
+    fireEvent.click(screen.getByRole('radio', { name: 'Dots' }));
+    fireEvent.click(screen.getByLabelText('Transparent panels'));
+    expect(document.documentElement.dataset.surface).toBe('glass');
 
     fireEvent.click(screen.getByText('Reset'));
     expect(getLook()).toEqual({ ...DEFAULT_LOOK, theme: 'light' });

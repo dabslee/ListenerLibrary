@@ -96,7 +96,7 @@ export default function TrackFields({
           onChange={(e) => onChange({ ...values, artist: e.target.value })}
         />
       </Field>
-      <Field id="id_type" label="Type" required errors={errors.type} help="Podcasts and audiobooks remember where you stopped.">
+      <Field id="id_type" label="Type" required errors={errors.type} help="Podcasts and audiobooks resume where you left off.">
         <select
           id="id_type"
           name="type"
@@ -119,7 +119,7 @@ export default function TrackFields({
         label="Audio file"
         required={!editing}
         errors={errors.file}
-        help={editing ? 'Leave empty to keep the current audio file.' : undefined}
+        help={editing ? 'Leave blank to keep the current file.' : undefined}
       >
         <input
           key={fileInputKey}
@@ -136,7 +136,7 @@ export default function TrackFields({
         id="id_icon"
         label="Cover image"
         errors={errors.icon}
-        help={editing ? 'Leave empty to keep the current image.' : undefined}
+        help={editing ? 'Leave blank to keep the current image.' : undefined}
       >
         {currentIcon && <img src={currentIcon} alt="Current cover" className="img-thumbnail d-block mb-2" style={{ maxWidth: 120 }} />}
         <input

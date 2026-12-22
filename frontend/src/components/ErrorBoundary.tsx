@@ -56,7 +56,7 @@ export function PageErrorBoundary({ children, resetKey }: { children: ReactNode;
       fallback={(reset) => (
         <div className="alert alert-danger" role="alert">
           <h4 className="alert-heading">Something went wrong</h4>
-          <p>This page hit an error. Playback is not affected.</p>
+          <p>Something went wrong on this page.</p>
           <div className="d-flex gap-2">
             <button type="button" className="btn btn-outline-danger btn-sm" onClick={reset}>
               Try again
@@ -83,7 +83,7 @@ export function AppErrorBoundary({ children }: { children: ReactNode }) {
         <div className="container mt-5">
           <div className="alert alert-danger" role="alert">
             <h4 className="alert-heading">Something went wrong</h4>
-            <p>ListenerLibrary hit an unexpected error.</p>
+            <p>Something went wrong.</p>
             <button type="button" className="btn btn-danger" onClick={() => window.location.reload()}>
               Reload
             </button>

@@ -81,7 +81,7 @@ export default function TranscriptsPage() {
         loading && <RowsSkeleton />
       ) : data.results.length === 0 ? (
         <EmptyState icon="fa-align-left" title="No transcripts yet">
-          Add one when you upload or edit a track, then read along or search for something you heard.
+          Add one when you upload or edit a track.
         </EmptyState>
       ) : (
         <>

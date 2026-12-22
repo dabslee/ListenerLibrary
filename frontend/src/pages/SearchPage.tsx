@@ -135,13 +135,13 @@ export default function SearchPage() {
       </>
     );
   } else if (failed) {
-    body = <ErrorAlert message="The search didn't go through." onRetry={() => setReloadKey((k) => k + 1)} />;
+    body = <ErrorAlert message="Search failed." onRetry={() => setReloadKey((k) => k + 1)} />;
   } else if (!results) {
     body = <RowsSkeleton />;
   } else if (!results.playlists.length && !results.tracks.length && !results.hits.length && !matchingArtists.length) {
     body = (
       <EmptyState icon="fa-magnifying-glass" title={`Nothing matches “${results.query}”`}>
-        Check the spelling, or try fewer words.
+        Try a different search.
       </EmptyState>
     );
   } else {
@@ -193,7 +193,7 @@ export default function SearchPage() {
         <h1>Search</h1>
       </div>
       <form role="search" className="mb-4 d-flex" onSubmit={(e) => e.preventDefault()}>
-        <SearchBox id="global-search" label="Titles, artists or transcripts" value={searchInput} onChange={setSearchInput} autoFocus={!query} />
+        <SearchBox id="global-search" label="Search" value={searchInput} onChange={setSearchInput} autoFocus={!query} />
       </form>
       {body}
     </>

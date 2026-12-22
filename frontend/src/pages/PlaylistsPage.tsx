@@ -1,5 +1,5 @@
 // Playlists (albums, shows, books) the user owns or that are shared with
-// them, as covers or as a list: search, type chips, owner and artist filters,
+// them, as covers or as a list: search, type, owner and artist filters,
 // sort, pagination and transcript search (a hit plays its playlist from that
 // moment). Filters, sort, search and page live in the URL.
 
@@ -10,7 +10,7 @@ import { getLibrary, listPlaylistsPage, PLAYLIST_SORTS, type PlaylistOwnerFilter
 import type { Paginated, PlaylistSummary } from '../api/types';
 import CoverArt from '../components/CoverArt';
 import { PlaylistCard, playlistSubtitle } from '../components/MediaCards';
-import { CardsSkeleton, EmptyState, ErrorAlert, FilterBar, SearchBox, SelectFilter, TypeChips } from '../components/PageParts';
+import { CardsSkeleton, EmptyState, ErrorAlert, FilterBar, SearchBox, SelectFilter, TypeFilter } from '../components/PageParts';
 import TranscriptSearch from '../components/TranscriptSearch';
 import Pagination, { pageHref } from '../components/tracks/Pagination';
 import { formatAgo, formatDateTime } from '../lib/format';
@@ -123,13 +123,11 @@ export default function PlaylistsPage() {
               Upload an album or audiobook
             </Link>
             <Link to="/playlists/create/" className="btn btn-secondary">
-              Make one from your tracks
+              Create a playlist
             </Link>
           </>
         }
-      >
-        A playlist can be an album, a podcast, an audiobook, or any mix you like.
-      </EmptyState>
+      />
     );
   } else {
     list = (
@@ -180,16 +178,17 @@ export default function PlaylistsPage() {
       </div>
 
       <FilterBar
-        search={<SearchBox id="playlist-search-input" label="Search by name or artist" value={searchInput} onChange={setSearchInput} />}
-        type={<TypeChips value={kind} onChange={(k) => updateParams({ kind: k })} />}
-        activeCount={[owner, artist, sort !== DEFAULT_SORT].filter(Boolean).length}
+        search={<SearchBox id="playlist-search-input" label="Search playlists" value={searchInput} onChange={setSearchInput} />}
+        activeCount={[kind, owner, artist].filter(Boolean).length}
+        onClear={() => updateParams({ owner: '', artist: '', kind: '' })}
       >
+        <TypeFilter value={kind} onChange={(k) => updateParams({ kind: k })} />
         <SelectFilter id="owner-filter" label="Owner" value={owner} onChange={(v) => updateParams({ owner: v })}>
-          <option value="">Mine and shared</option>
+          <option value="">Everyone</option>
           <option value="mine">Mine</option>
           <option value="shared">Shared with me</option>
         </SelectFilter>
-        <SelectFilter id="playlist-artist-filter" label="Contains artist" value={artist} onChange={(v) => updateParams({ artist: v })}>
+        <SelectFilter id="playlist-artist-filter" label="Artist" value={artist} onChange={(v) => updateParams({ artist: v })}>
           <option value="">All artists</option>
           {artists?.map((a) => (
             <option key={a} value={a}>
@@ -207,7 +206,7 @@ export default function PlaylistsPage() {
         >
           <option value="last_played">Last played</option>
           <option value="name">Name</option>
-          <option value="last_modified">Last changed</option>
+          <option value="last_modified">Date modified</option>
         </SelectFilter>
         <TranscriptSearch inPlaylists onPick={playHit} />
       </FilterBar>

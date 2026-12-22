@@ -1,4 +1,4 @@
-// How the app looks: ready-made looks, then every part of them on its own.
+// How the app looks.
 // Changes show at once on the page itself, so there is no separate preview
 // and nothing to save.
 
@@ -6,31 +6,27 @@ import { useEffect, useRef, useState, type ChangeEvent, type CSSProperties } fro
 import { Link } from 'react-router';
 import Options from '../components/Options';
 import { useToast } from '../components/Toasts';
-import { companion, tickOn } from '../lib/accent';
+import { tickOn } from '../lib/accent';
 import { declareFont, FONTS, fontStack } from '../lib/fonts';
 import {
   ACCENTS,
-  applyPreset,
   BACKGROUNDS,
   BLUR_RANGE,
   BUTTONS,
   CORNERS,
-  DEFAULT_LOOK,
   FADE_RANGE,
-  matchPreset,
-  PRESETS,
+  isDefaultLook,
   removePhoto,
   resetLook,
   setLook,
   setPhoto,
   SHAPES,
-  SURFACES,
   TEXT_SIZES,
   useLook,
   useLookPhoto,
   type Look,
 } from '../lib/look';
-import { isDark, resolveTheme, THEMES, type Theme } from '../lib/theme';
+import { isDark, THEMES, type Theme } from '../lib/theme';
 import { ApiError } from '../api/client';
 import { cleanIconUrl } from '../player/logic';
 import { usePlayer } from '../player/context';
@@ -46,42 +42,14 @@ function ThemeArt({ theme }: { theme: Theme }) {
   ));
 }
 
-function PresetArt({ name }: { name: string }) {
-  const p = PRESETS.find((x) => x.name === name)!;
-  const { look } = p;
-  // Without an accent of its own, the theme's: not the one on the page now.
-  const colors = {
-    ...(look.accent ? { '--ll-accent': look.accent, '--ll-on-accent': '#fff' } : {}),
-    '--ll-accent-2': look.accent ? companion(look.accent) : 'var(--ll-accent)',
-  } as CSSProperties;
-  return (
-    <span
-      className="mini-page"
-      data-theme={resolveTheme(p.theme)}
-      data-bs-theme={isDark(resolveTheme(p.theme)) ? 'dark' : 'light'}
-      data-surface={look.surface}
-      data-button={look.button}
-      data-shape={look.shape}
-      data-corners={look.corners}
-      style={{ ...colors, fontFamily: fontStack(look.font) }}
-    >
-      {look.background !== 'plain' && <span className={`app-bg bg-${look.background === 'cover' ? 'glow' : look.background}`}></span>}
-      <span className="mini-panel d-grid" style={{ placeItems: 'center', color: 'var(--ll-text)' }}>
-        Aa
-      </span>
-      <span className="mini-dot"></span>
-    </span>
-  );
-}
-
 function AccentPicker({ accent }: { accent: string | null }) {
   const custom = accent !== null && !ACCENTS.some((a) => a.value === accent);
   return (
     <fieldset className="option-group">
       <legend>Accent color</legend>
       <div className="swatches">
-        <label className="swatch swatch-auto" title="The theme's own">
-          <input type="radio" className="visually-hidden" name="accent" aria-label="The theme's own" checked={accent === null} onChange={() => setLook({ accent: null })} />
+        <label className="swatch swatch-auto" title="Theme default">
+          <input type="radio" className="visually-hidden" name="accent" aria-label="Theme default" checked={accent === null} onChange={() => setLook({ accent: null })} />
           <i className="fas fa-wand-magic-sparkles" aria-hidden="true"></i>
         </label>
         {ACCENTS.map((a) => (
@@ -99,14 +67,13 @@ function AccentPicker({ accent }: { accent: string | null }) {
         ))}
         <label
           className={`swatch swatch-custom${custom ? ' set' : ''}`}
-          title="Pick a color"
+          title="Custom color"
           style={custom ? ({ '--swatch': accent, color: tickOn(accent) } as CSSProperties) : undefined}
         >
           <i className={`fas ${custom ? 'fa-check' : 'fa-eye-dropper'}`} aria-hidden="true"></i>
-          <input type="color" aria-label="Pick a color" value={accent ?? '#7656e8'} onChange={(e) => setLook({ accent: e.target.value })} />
+          <input type="color" aria-label="Custom color" value={accent ?? '#7656e8'} onChange={(e) => setLook({ accent: e.target.value })} />
         </label>
       </div>
-      <div className="form-text">Made lighter or darker where needed, so text in it stays readable.</div>
     </fieldset>
   );
 }
@@ -187,7 +154,7 @@ function BackgroundSection({ look }: { look: Look }) {
       onPointerDownCapture={() => (byKeyboard.current = false)}
     >
       <h2>Background</h2>
-      <Options legend="Behind every page" name="background" options={BACKGROUNDS} value={look.background} onChange={pick} art={art} />
+      <Options legend="Background" hideLegend name="background" options={BACKGROUNDS} value={look.background} onChange={pick} art={art} />
       <input ref={fileRef} type="file" accept="image/*" hidden onChange={onFile} data-testid="background-file" />
       {asking && !photo && (
         <div className="photo-row mb-3">
@@ -212,8 +179,16 @@ function BackgroundSection({ look }: { look: Look }) {
           {look.background === 'photo' && <RangeRow id="look-blur" label="Blur" range={BLUR_RANGE} value={look.blur} onChange={(blur) => setLook({ blur })} />}
         </div>
       )}
+      {look.background !== 'plain' && (
+        <div className="setting-row">
+          <label htmlFor="look-glass">Transparent panels</label>
+          <div className="form-check form-switch">
+            <input id="look-glass" type="checkbox" role="switch" className="form-check-input" checked={look.glass} onChange={(e) => setLook({ glass: e.target.checked })} />
+          </div>
+        </div>
+      )}
       <div className="setting-row">
-        <label htmlFor="look-tint">Color playlists and the player from the cover art</label>
+        <label htmlFor="look-tint">Match playlists and player to cover art</label>
         <div className="form-check form-switch">
           <input id="look-tint" type="checkbox" role="switch" className="form-check-input" checked={look.tint} onChange={(e) => setLook({ tint: e.target.checked })} />
         </div>
@@ -224,8 +199,6 @@ function BackgroundSection({ look }: { look: Look }) {
 
 export default function AppearancePage() {
   const look = useLook();
-  const preset = matchPreset(look);
-  const untouched = preset === PRESETS[0] && look.textSize === DEFAULT_LOOK.textSize;
 
   // The tiles show each font as itself.
   useEffect(() => FONTS.forEach((f) => declareFont(f.value)), []);
@@ -239,22 +212,10 @@ export default function AppearancePage() {
           </Link>
           <h1>Appearance</h1>
         </div>
-        <button type="button" className="btn btn-sm btn-outline-secondary" disabled={untouched} onClick={resetLook}>
+        <button type="button" className="btn btn-sm btn-outline-secondary" disabled={isDefaultLook(look)} onClick={resetLook}>
           Reset
         </button>
       </div>
-
-      <section className="panel">
-        <h2>Looks</h2>
-        <Options
-          legend="Start from one, then change what you like"
-          name="preset"
-          options={PRESETS.map((p) => ({ value: p.name, label: p.name }))}
-          value={preset?.name}
-          onChange={(name) => applyPreset(PRESETS.find((p) => p.name === name)!)}
-          art={(name) => <PresetArt name={name} />}
-        />
-      </section>
 
       <section className="panel">
         <h2>Colors</h2>
@@ -265,22 +226,10 @@ export default function AppearancePage() {
       <BackgroundSection look={look} />
 
       <section className="panel">
-        <h2>Surfaces</h2>
-        <Options
-          legend="Bars, cards and dialogs"
-          name="surface"
-          options={SURFACES}
-          value={look.surface}
-          onChange={(surface) => setLook({ surface })}
-          art={(value) => (
-            <span className="mini-page" data-surface={value}>
-              <span className="app-bg bg-glow"></span>
-              <span className="mini-panel"></span>
-            </span>
-          )}
-        />
+        <h2>Corners</h2>
         <Options
           legend="Corners"
+          hideLegend
           name="corners"
           options={CORNERS}
           value={look.corners}
@@ -344,7 +293,6 @@ export default function AppearancePage() {
           )}
         />
       </section>
-      <p className="text-muted small">Your look is saved to your account and shows on every device you sign in on.</p>
     </div>
   );
 }

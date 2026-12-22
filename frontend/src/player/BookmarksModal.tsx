@@ -155,7 +155,7 @@ export default function BookmarksModal({ show, onHide }: { show: boolean; onHide
           ) : bookmarks === null ? (
             <p className="text-muted">Loading…</p>
           ) : bookmarks.length === 0 ? (
-            <p className="text-muted mb-0">No bookmarks yet. Save one to come back to a passage later.</p>
+            <p className="text-muted mb-0">No bookmarks yet</p>
           ) : (
             <ul className="queue-list mb-0 mx-n2">
               {bookmarks.map((b) => (

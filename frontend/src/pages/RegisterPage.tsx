@@ -17,8 +17,7 @@ interface FieldDef {
   label: string;
   type: 'text' | 'password';
   autoComplete: string;
-  /** UserCreationForm's help text (password1's is the validator list). */
-  help: string[];
+  help?: string;
 }
 
 const FIELDS: FieldDef[] = [
@@ -27,26 +26,20 @@ const FIELDS: FieldDef[] = [
     label: 'Username',
     type: 'text',
     autoComplete: 'username',
-    help: ['Required. 150 characters or fewer. Letters, digits and @/./+/-/_ only.'],
+    help: 'Letters, numbers and @ . + - _ only',
   },
   {
     name: 'password1',
     label: 'Password',
     type: 'password',
     autoComplete: 'new-password',
-    help: [
-      'Your password can’t be too similar to your other personal information.',
-      'Your password must contain at least 8 characters.',
-      'Your password can’t be a commonly used password.',
-      'Your password can’t be entirely numeric.',
-    ],
+    help: 'At least 8 characters',
   },
   {
     name: 'password2',
-    label: 'Password confirmation',
+    label: 'Confirm password',
     type: 'password',
     autoComplete: 'new-password',
-    help: ['Enter the same password as before, for verification.'],
   },
 ];
 
@@ -130,17 +123,7 @@ export default function RegisterPage() {
                   required
                   autoFocus={f.name === 'username'}
                 />
-                <div className="form-text text-muted">
-                  {f.help.length > 1 ? (
-                    <ul className="mb-0 ps-3">
-                      {f.help.map((h) => (
-                        <li key={h}>{h}</li>
-                      ))}
-                    </ul>
-                  ) : (
-                    f.help[0]
-                  )}
-                </div>
+                {f.help && <div className="form-text text-muted">{f.help}</div>}
                 <FieldErrors id={id} messages={errs} />
               </div>
             );

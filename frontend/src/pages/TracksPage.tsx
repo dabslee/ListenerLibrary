@@ -1,4 +1,4 @@
-// The library page: every track, with search, type chips, artist/playlist
+// The library page: every track, with search, type, artist and playlist
 // filters, sort, transcript search and each track's menu. Filters, sort,
 // search and page live in the URL, so they survive reloads and work with
 // back/forward.
@@ -7,7 +7,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router';
 import { getLibrary, listTracks, TRACK_SORTS, type TrackSort } from '../api/endpoints';
 import type { LibraryInfo, Paginated, Track } from '../api/types';
-import { EmptyState, ErrorAlert, FilterBar, RowsSkeleton, SearchBox, SelectFilter, TypeChips } from '../components/PageParts';
+import { EmptyState, ErrorAlert, FilterBar, RowsSkeleton, SearchBox, SelectFilter, TypeFilter } from '../components/PageParts';
 import TranscriptSearch from '../components/TranscriptSearch';
 import Pagination, { pageHref } from '../components/tracks/Pagination';
 import TrackRow from '../components/tracks/TrackRow';
@@ -108,9 +108,7 @@ export default function TracksPage() {
             Upload a track
           </Link>
         }
-      >
-        Songs, podcast episodes and audiobook chapters you upload show up here.
-      </EmptyState>
+      />
     );
   } else {
     list = (
@@ -144,10 +142,11 @@ export default function TracksPage() {
       </div>
 
       <FilterBar
-        search={<SearchBox id="title-search-input" label="Search by title or artist" value={searchInput} onChange={setSearchInput} />}
-        type={<TypeChips value={type} onChange={(t) => updateParams({ type: t })} />}
-        activeCount={[artist, playlist, sort !== DEFAULT_SORT].filter(Boolean).length}
+        search={<SearchBox id="title-search-input" label="Search tracks" value={searchInput} onChange={setSearchInput} />}
+        activeCount={[type, artist, playlist].filter(Boolean).length}
+        onClear={() => updateParams({ artist: '', playlist: '', type: '' })}
       >
+        <TypeFilter value={type} onChange={(t) => updateParams({ type: t })} />
         <SelectFilter id="artist-filter" label="Artist" value={artist} onChange={(v) => updateParams({ artist: v })}>
           <option value="">All artists</option>
           {library?.artists
@@ -161,7 +160,7 @@ export default function TracksPage() {
           {artist && !library?.artists.includes(artist) && <option value={artist}>{artist}</option>}
         </SelectFilter>
         <SelectFilter id="playlist-filter" label="Playlist" value={playlist} onChange={(v) => updateParams({ playlist: v })}>
-          <option value="">Any playlist</option>
+          <option value="">All playlists</option>
           {library?.playlists.map((p) => (
             <option key={p.id} value={String(p.id)}>
               {p.name}
@@ -172,7 +171,7 @@ export default function TracksPage() {
         <SelectFilter id="sort-select" label="Sort by" value={sort} onChange={(v) => updateParams({ sort: v === DEFAULT_SORT ? '' : v })}>
           <option value="last_played">Last played</option>
           <option value="name">Title</option>
-          <option value="last_modified">Last changed</option>
+          <option value="last_modified">Date modified</option>
         </SelectFilter>
         <TranscriptSearch onPick={playHit} />
       </FilterBar>

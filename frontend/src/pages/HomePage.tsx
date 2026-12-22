@@ -68,7 +68,7 @@ export default function HomePage() {
         </div>
         {failed ? (
           <>
-            <ErrorAlert message="Your library can't be reached right now." onRetry={() => setReloadKey((k) => k + 1)} />
+            <ErrorAlert message="Couldn't load your library." onRetry={() => setReloadKey((k) => k + 1)} />
             <p>
               Tracks saved on this device are in <Link to="/downloads/">Downloads</Link>.
             </p>
@@ -121,8 +121,7 @@ export default function HomePage() {
             </>
           }
         >
-          Add your own music, podcasts and audiobooks. An .m4b audiobook is split into chapters for you, and spoken audio
-          remembers where you stopped, on every device.
+          Upload music, podcasts or audiobooks to get started.
         </EmptyState>
       )}
       {home.continue_listening.length > 0 && (
@@ -137,7 +136,7 @@ export default function HomePage() {
       <PlaylistShelf title="Recently played" to="/playlists/" playlists={home.recent_playlists} />
       <PlaylistShelf title="Audiobooks" to="/playlists/?kind=audiobook" playlists={home.audiobooks} />
       {trackShelf('New episodes', '/tracks/?type=podcast&sort=last_modified', home.new_episodes)}
-      {trackShelf('Songs you played', '/tracks/?type=song', home.recent_songs)}
+      {trackShelf('Recent songs', '/tracks/?type=song', home.recent_songs)}
       <PlaylistShelf title="Recently added" to="/playlists/?sort=last_modified" playlists={added} />
     </>
   );

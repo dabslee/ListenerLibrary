@@ -181,7 +181,7 @@ function PlaylistDetailView({ id }: { id: number }) {
             </Link>
           }
         >
-          It may have been deleted, or is no longer shared with you.
+          It may have been deleted or is no longer shared with you.
         </EmptyState>
       );
     }
@@ -329,10 +329,10 @@ function PlaylistDetailView({ id }: { id: number }) {
             <Dropdown.Menu className="playlist-menu" popperConfig={MENU_POPPER}>
               {/* Opens the upload form with this playlist preselected; it comes back here after. */}
               <Dropdown.Item as={Link} to={`/upload/?playlist=${playlist.id}`}>
-                <i className="fas fa-arrow-up-from-bracket" aria-hidden="true"></i>Upload a track to it
+                <i className="fas fa-arrow-up-from-bracket" aria-hidden="true"></i>Upload a track
               </Dropdown.Item>
               <Dropdown.Item as={Link} to={`/playlists/${playlist.id}/edit/`}>
-                <i className="fas fa-pen" aria-hidden="true"></i>Edit name, cover and tracks
+                <i className="fas fa-pen" aria-hidden="true"></i>Edit playlist
               </Dropdown.Item>
               {items.length > 1 && (
                 <Dropdown.Item
@@ -343,13 +343,13 @@ function PlaylistDetailView({ id }: { id: number }) {
                     setReordering(true);
                   }}
                 >
-                  <i className="fas fa-arrow-down-up-across-line" aria-hidden="true"></i>Change the order
+                  <i className="fas fa-arrow-down-up-across-line" aria-hidden="true"></i>Reorder tracks
                 </Dropdown.Item>
               )}
               {items.length > 0 && (
                 <>
                   <Dropdown.Divider />
-                  <Dropdown.Header as="div">Play it as</Dropdown.Header>
+                  <Dropdown.Header as="div">Type</Dropdown.Header>
                   {TRACK_TYPES.map((t) => (
                     <Dropdown.Item key={t.value} as="button" type="button" aria-current={kind === t.value ? 'true' : undefined} onClick={() => kind !== t.value && void setType(t.value)}>
                       <i className={`fas ${kind === t.value ? 'fa-check' : t.icon}`} aria-hidden="true"></i>
@@ -373,7 +373,7 @@ function PlaylistDetailView({ id }: { id: number }) {
 
         <form role="search" className="playlist-tools" onSubmit={(e) => e.preventDefault()}>
           {(items.length >= FILTER_FROM || searchInput) && (
-            <SearchBox id="title-search-input" label="Find a title" value={searchInput} onChange={setSearchInput} />
+            <SearchBox id="title-search-input" label="Search playlist" value={searchInput} onChange={setSearchInput} />
           )}
           {hasTranscripts && <TranscriptSearch pill playlistId={playlist.id} onPick={playHit} />}
         </form>
@@ -381,7 +381,7 @@ function PlaylistDetailView({ id }: { id: number }) {
 
       {sorting && (
         <div className="d-flex align-items-center justify-content-between gap-3 mb-2">
-          <span className="text-muted">Drag tracks into place, or move them with Space and the arrow keys. The order is saved as you go.</span>
+          <span className="text-muted">Drag to reorder</span>
           <button type="button" className="btn btn-primary" onClick={() => {
               setReordering(false);
               document.getElementById('playlist-menu-btn')?.focus();
@@ -414,12 +414,12 @@ function PlaylistDetailView({ id }: { id: number }) {
       ) : (
         <EmptyState
           icon="fa-music"
-          title="Nothing in here yet"
+          title="No tracks yet"
           actions={
             isOwner && (
               <>
                 <Link to={`/playlists/${playlist.id}/edit/`} className="btn btn-primary">
-                  Choose tracks
+                  Add tracks
                 </Link>
                 <Link to={`/upload/?playlist=${playlist.id}`} className="btn btn-secondary">
                   Upload a track

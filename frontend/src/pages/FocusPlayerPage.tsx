@@ -174,15 +174,15 @@ function TranscriptView({ segments }: { segments: TranscriptSegment[] }) {
           type="search"
           id="transcript-search"
           className="form-control form-control-sm"
-          placeholder="Search this transcript"
-          aria-label="Search this transcript"
+          placeholder="Search transcript"
+          aria-label="Search transcript"
           value={query}
           onChange={(e) => onSearch(e.target.value)}
         />
       </div>
       {term && !segments.some((s) => matchesTerm(s.text, term)) && (
         <div className="text-muted small px-3 pt-2" role="status">
-          No line has those words.
+          No results
         </div>
       )}
       <div id="transcript-content" ref={contentRef} className="transcript-scroll" onWheel={stopFollowing}
@@ -197,7 +197,7 @@ function TranscriptView({ segments }: { segments: TranscriptSegment[] }) {
       </div>
       {!following && (
         <button type="button" id="scroll-to-current-btn" className="btn btn-sm btn-primary" onClick={() => setFollowing(true)}>
-          Back to the current line
+          Jump to current line
         </button>
       )}
     </div>
@@ -301,7 +301,7 @@ export default function FocusPlayerPage() {
           title="No track selected"
           actions={
             <Link to="/" className="btn btn-primary" replace>
-              Find something to play
+              Go to library
             </Link>
           }
         />

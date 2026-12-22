@@ -39,7 +39,7 @@ export default function SleepTimerModal({ show, onHide }: { show: boolean; onHid
       <Modal.Body>
         {active ? (
           <div id="active-timer-view" className="text-center">
-            <p className="text-muted mb-1">{state.paused ? 'Paused, with this left' : 'Playback stops in'}</p>
+            <p className="text-muted mb-1">{state.paused ? 'Paused' : 'Playback stops in'}</p>
             <p className="display-5 fw-bold tabular mb-3" id="sleep-timer-countdown">
               {formatCountdown(state.remainingMs)}
             </p>
@@ -71,7 +71,7 @@ export default function SleepTimerModal({ show, onHide }: { show: boolean; onHid
           </div>
         ) : (
           <div id="setup-timer-view">
-            <p className="text-muted">Stop playback after:</p>
+            <p className="text-muted">Stop playback after</p>
             <div className="d-flex flex-wrap gap-2 mb-3">
               {PRESETS.map((m) => (
                 <button key={m} type="button" className="chip" onClick={() => begin(m)}>
@@ -105,7 +105,7 @@ export default function SleepTimerModal({ show, onHide }: { show: boolean; onHid
                 inputMode="numeric"
                 id="sleep-timer-minutes"
                 className="form-control"
-                placeholder="Other number of minutes"
+                placeholder="Custom minutes"
                 min="1"
                 max={MAX_MINUTES}
                 value={minutes}

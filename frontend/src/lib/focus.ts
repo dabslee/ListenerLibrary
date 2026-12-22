@@ -4,7 +4,7 @@
  */
 export function focusIfLost(selector: string): void {
   // A moment later: a closing dialog still holds on to the focus.
-  setTimeout(() => {
+  window.requestAnimationFrame(() => {
     const { activeElement } = document;
     if (activeElement && activeElement !== document.body) return;
     document.querySelector<HTMLElement>(selector)?.focus();

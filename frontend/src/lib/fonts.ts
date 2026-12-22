@@ -27,7 +27,7 @@ interface FontOption {
 }
 
 export const FONTS = [
-  { value: 'system', label: 'Device', stack: SANS },
+  { value: 'system', label: 'System', stack: SANS },
   {
     value: 'inter',
     label: 'Inter',

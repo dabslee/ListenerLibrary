@@ -68,7 +68,7 @@ export default function TranscriptSearch({ playlistId, inPlaylists, onPick, pill
     <div className="position-relative" ref={boxRef}>
       {!pill && (
         <label htmlFor="transcript-search-input" className="form-label">
-          Search in transcripts
+          Search transcripts
         </label>
       )}
       <div className={pill ? 'search-box' : undefined}>
@@ -77,8 +77,8 @@ export default function TranscriptSearch({ playlistId, inPlaylists, onPick, pill
           type="search"
           id="transcript-search-input"
           className="form-control"
-          placeholder={pill ? 'Search in transcripts' : 'Words you remember'}
-          aria-label="Search in transcripts"
+          placeholder={pill ? 'Search transcripts' : undefined}
+          aria-label="Search transcripts"
           autoComplete="off"
           value={query}
           onChange={(e) => setQuery(e.target.value)}
@@ -89,9 +89,9 @@ export default function TranscriptSearch({ playlistId, inPlaylists, onPick, pill
       {open && results && (
         <div className="dropdown-menu show p-2 end-0" style={{ width: 'max(100%, min(420px, 92vw))', left: 'auto', maxHeight: 360, overflowY: 'auto' }}>
           {results === 'failed' ? (
-            <div className="text-muted p-2">The search didn't work. Check your connection and try again.</div>
+            <div className="text-muted p-2">Search failed. Try again.</div>
           ) : results.length === 0 ? (
-            <div className="text-muted p-2">No transcript has those words.</div>
+            <div className="text-muted p-2">No results</div>
           ) : (
             <TranscriptHits
               hits={results}

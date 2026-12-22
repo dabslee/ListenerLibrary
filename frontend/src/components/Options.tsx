@@ -3,6 +3,7 @@ import type { ReactNode } from 'react';
 /** A set of tiles to pick one from. Native radio buttons, so arrow keys work. */
 export default function Options<T extends string | number>({
   legend,
+  hideLegend = false,
   name,
   options,
   value,
@@ -10,6 +11,8 @@ export default function Options<T extends string | number>({
   art,
 }: {
   legend: string;
+  /** For screen readers only, when a heading says it already. */
+  hideLegend?: boolean;
   name: string;
   options: ReadonlyArray<{ value: T; label: string }>;
   /** undefined when none applies. */
@@ -20,7 +23,7 @@ export default function Options<T extends string | number>({
 }) {
   return (
     <fieldset className="option-group">
-      <legend>{legend}</legend>
+      <legend className={hideLegend ? 'visually-hidden' : undefined}>{legend}</legend>
       <div className="option-grid">
         {options.map((o) => (
           <label key={o.value} className="option">

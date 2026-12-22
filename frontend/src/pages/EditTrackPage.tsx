@@ -69,7 +69,7 @@ function TranscriptCard({
 
   const onRequest = async (e: FormEvent) => {
     e.preventDefault();
-    if (status === 'completed' && !window.confirm('Replace the transcript this track has with an automatic one?')) return;
+    if (status === 'completed' && !window.confirm('Replace the current transcript with an automatic one?')) return;
     setBusy(true);
     try {
       const { transcript: t } = await requestTranscript(trackId);
@@ -109,7 +109,7 @@ function TranscriptCard({
       <form className="mb-3" onSubmit={(e) => void onUpload(e)}>
         <div className="mb-3">
           <label className="form-label" htmlFor="id_source_file">
-            A transcript you have (.srt)
+            Upload a file (.srt)
           </label>
           <input
             key={srtKey}
@@ -127,7 +127,7 @@ function TranscriptCard({
 
       <form className="mt-3" onSubmit={(e) => void onRequest(e)}>
         <button type="submit" className="btn btn-secondary" disabled={busy || active}>
-          {status === 'pending' ? 'Waiting to be transcribed…' : status === 'processing' ? 'Transcribing…' : 'Transcribe it automatically'}
+          {status === 'pending' ? 'Queued…' : status === 'processing' ? 'Transcribing…' : 'Transcribe automatically'}
         </button>
       </form>
     </section>

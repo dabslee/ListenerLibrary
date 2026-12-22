@@ -10,11 +10,11 @@ export default function NotFoundPage() {
       title="Page not found"
       actions={
         <Link to="/" className="btn btn-primary">
-          Back to your library
+          Go home
         </Link>
       }
     >
-      The page you were looking for doesn't exist or has moved.
+      This page doesn't exist or has moved.
     </EmptyState>
   );
 }

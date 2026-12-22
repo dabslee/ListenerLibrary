@@ -47,7 +47,7 @@ export default function Layout() {
       <PageAnnouncer />
       {nav && (
         <button type="button" className="skip-link btn btn-primary" onClick={() => document.querySelector('main')?.focus()}>
-          Skip to the page
+          Skip to content
         </button>
       )}
       {nav && <Sidebar />}

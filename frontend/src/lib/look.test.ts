@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { companion, contrast, deriveAccent, parseColor } from './accent';
 import type { User } from '../api/types';
-import { ACCENTS, DEFAULT_LOOK, parseLook, PRESETS } from './look';
+import { ACCENTS, DEFAULT_LOOK, parseLook } from './look';
 
 // The page and panel colors of themes.css, light and dark.
 const THEMES = [
@@ -77,10 +77,10 @@ describe('the look on the page', () => {
   afterEach(() => vi.useRealTimers());
 
   it('is applied when the module loads', async () => {
-    localStorage.setItem('ll-look', JSON.stringify({ theme: 'sepia', surface: 'frosted', textSize: 125, tint: false }));
+    localStorage.setItem('ll-look', JSON.stringify({ theme: 'sepia', background: 'glow', glass: true, textSize: 125, tint: false }));
     await import('./look');
     const { theme, surface, button, tint } = onPage();
-    expect([theme, surface, button, tint, document.documentElement.style.fontSize]).toEqual(['sepia', 'frosted', 'flat', 'off', '125%']);
+    expect([theme, surface, button, tint, document.documentElement.style.fontSize]).toEqual(['sepia', 'glass', 'flat', 'off', '125%']);
   });
 
   it.each([true, false])('gives a new account the theme its device is in (dark: %s), for good', async (dark) => {
@@ -94,7 +94,6 @@ describe('the look on the page', () => {
     device.dark = !dark;
     look.setLook({ corners: 'round' });
     expect(onPage().theme).toBe(dark ? 'dark' : 'light');
-    expect(look.matchPreset({ ...look.getLook(), corners: 'normal' })?.name).toBe('Classic');
   });
 
   it('keeps a theme picked before looks were kept in the account', async () => {
@@ -159,17 +158,21 @@ describe('the look on the page', () => {
     expect(stored()).toMatchObject({ theme: 'system', photo: null, owner: null });
   });
 
-  it('switches to a preset, keeping the text size, and back', async () => {
+  it('goes back to the default in the light or dark of the device', async () => {
     const look = await import('./look');
-    look.setLook({ textSize: 112 });
-    const candy = PRESETS.find((p) => p.name === 'Candy')!;
-    look.applyPreset(candy);
-    expect(look.getLook()).toMatchObject({ ...candy.look, theme: 'light', textSize: 112 });
-    expect(look.matchPreset(look.getLook())?.name).toBe('Candy');
-    look.setLook({ shape: 'square' });
-    expect(look.matchPreset(look.getLook())).toBeUndefined();
+    look.setLook({ theme: 'sepia', textSize: 112, background: 'dots', glass: true });
+    expect(look.isDefaultLook(look.getLook())).toBe(false);
     look.resetLook();
     expect(look.getLook()).toEqual({ ...DEFAULT_LOOK, theme: 'light' });
+    expect(look.isDefaultLook(look.getLook())).toBe(true);
+  });
+
+  it('keeps panels solid on a plain page', async () => {
+    const look = await import('./look');
+    look.setLook({ glass: true });
+    expect(onPage().surface).toBe('solid');
+    look.setLook({ background: 'gradient' });
+    expect(onPage().surface).toBe('glass');
   });
 
   it('follows another tab', async () => {

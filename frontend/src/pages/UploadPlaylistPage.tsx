@@ -225,9 +225,8 @@ export default function UploadPlaylistPage() {
     <div className="page-narrow">
       <div className="page-head">
         <h1>Upload a playlist</h1>
-        <Link to="/upload/">Upload one track instead</Link>
+        <Link to="/upload/">Upload a track</Link>
       </div>
-      <p className="text-muted">An album, a podcast or an audiobook: several files at once, or one .m4b.</p>
       <form id="upload-form" ref={formRef} onSubmit={onSubmit}>
         <fieldset className="panel" disabled={uploading}>
           <div className="mb-3">
@@ -259,7 +258,7 @@ export default function UploadPlaylistPage() {
               onChange={(e) => setArtist(e.target.value)}
             />
             <small id="artist-help" className="form-text text-muted">
-              Set on every track. Leave blank to keep each file's own artist.
+              Applies to every track. Leave blank to use each file's tags.
             </small>
             <FieldErrors messages={errors?.artist} />
           </div>
@@ -290,14 +289,12 @@ export default function UploadPlaylistPage() {
               onChange={(e) => pickFiles(e.target.files)}
             />
             <small id="tracks-help" className="form-text text-muted">
-              Pick one or more audio files, or an <strong>.m4b</strong> audiobook to split it into one track per
-              chapter.
+              Audio files, or an .m4b audiobook (split into chapters).
             </small>
             {autofill && (
               <div className="small text-success mt-1" id="autofill-note">
                 <i className="fas fa-wand-magic-sparkles me-1"></i>
-                Filled in the playlist details from {autofill.source}
-                {autofill.cover ? ', including its cover art' : ''}. Change anything you like.
+                Details{autofill.cover ? ' and cover' : ''} filled in from {autofill.source}
               </div>
             )}
             <div className="mt-2">

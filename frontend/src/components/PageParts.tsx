@@ -1,7 +1,7 @@
 // Small pieces most pages share: empty and error states, loading skeletons,
-// type chips and the search-and-filter bar.
+// and the search-and-filter bar.
 
-import { useState, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import type { TrackType } from '../api/types';
 import { TRACK_TYPES } from '../lib/media';
 
@@ -72,19 +72,6 @@ export function CardsSkeleton({ cards = 6, shelf = false }: { cards?: number; sh
   );
 }
 
-/** All / Music / Podcasts / Audiobooks. */
-export function TypeChips({ value, onChange }: { value: TrackType | ''; onChange: (type: TrackType | '') => void }) {
-  return (
-    <div className="chips" role="group" aria-label="Type">
-      {[{ value: '' as const, plural: 'All' }, ...TRACK_TYPES].map((t) => (
-        <button key={t.value} type="button" className="chip" aria-pressed={value === t.value} onClick={() => onChange(t.value)}>
-          {t.plural}
-        </button>
-      ))}
-    </div>
-  );
-}
-
 export function SearchBox({
   id,
   label,
@@ -119,42 +106,71 @@ export function SearchBox({
 }
 
 /**
- * Search, type chips and more filters. The extra filters are always open on a
- * wide screen; on a phone a button opens them, so the list itself is what you
- * see first.
+ * Search, and a button that opens the filters. They open by themselves when
+ * something is filtered (a link to an artist's tracks), so it shows why.
  */
 export function FilterBar({
   search,
-  type,
   activeCount,
+  onClear,
   children,
 }: {
   search: ReactNode;
-  type: ReactNode;
-  /** How many of the extra filters are set (shown on the button). */
+  /** How many filters are set (shown on the button). */
   activeCount: number;
+  onClear: () => void;
   children: ReactNode;
 }) {
-  const [open, setOpen] = useState(false);
+  const active = activeCount > 0;
+  const [open, setOpen] = useState(active);
+  useEffect(() => {
+    if (active) setOpen(true);
+  }, [active]);
+  const label = active ? `Filters (${activeCount} on)` : 'Filters';
   return (
     <form className="filters" role="search" onSubmit={(e) => e.preventDefault()}>
       <div className="filters-top">
         {search}
         <button
           type="button"
-          className="btn btn-secondary filters-toggle"
+          className={`icon-btn filters-toggle${open || active ? ' on' : ''}`}
+          title="Filters"
+          aria-label={label}
           aria-expanded={open}
-          aria-controls="more-filters"
+          aria-controls="filter-panel"
           onClick={() => setOpen((o) => !o)}
         >
-          <i className="fas fa-sliders me-2" aria-hidden="true"></i>Filter{activeCount > 0 && ` (${activeCount})`}
+          <i className="fas fa-filter" aria-hidden="true"></i>
+          {active && (
+            <span className="filters-count" aria-hidden="true">
+              {activeCount}
+            </span>
+          )}
         </button>
       </div>
-      {type}
-      <div id="more-filters" className={`filters-more${open ? ' open' : ''}`}>
-        {children}
+      <div id="filter-panel" hidden={!open}>
+        <div className="filters-panel">{children}</div>
+        {active && (
+          <button type="button" className="btn btn-link filters-clear" onClick={onClear}>
+            Clear filters
+          </button>
+        )}
       </div>
     </form>
+  );
+}
+
+/** All / Music / Podcasts / Audiobooks. */
+export function TypeFilter({ value, onChange }: { value: TrackType | ''; onChange: (type: TrackType | '') => void }) {
+  return (
+    <SelectFilter id="type-filter" label="Type" value={value} onChange={(v) => onChange(v as TrackType | '')}>
+      <option value="">All types</option>
+      {TRACK_TYPES.map((t) => (
+        <option key={t.value} value={t.value}>
+          {t.plural}
+        </option>
+      ))}
+    </SelectFilter>
   );
 }
 

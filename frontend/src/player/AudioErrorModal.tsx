@@ -20,8 +20,8 @@ export default function AudioErrorModal() {
       <Modal.Body>
         <p>
           {navigator.onLine
-            ? 'This track could not be played. Check your connection, then try again.'
-            : "You're offline, and this track isn't saved on this device. Saved ones are in Downloads."}
+            ? "This track couldn't be played. Check your connection and try again."
+            : "You're offline and this track isn't downloaded."}
         </p>
         <details>
           <summary className="text-muted mb-2">Technical details</summary>

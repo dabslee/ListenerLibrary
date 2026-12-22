@@ -27,11 +27,10 @@ body {
 [data-theme],
 [data-surface] {
   --ll-panel: var(--ll-surface);
+  --ll-card: var(--ll-surface);
   --ll-panel-edge: var(--ll-border);
   --ll-panel-filter: none;
-  --ll-panel-sheen: none;
   --ll-panel-shadow: var(--none);
-  --ll-bar-sheen: none;
   --ll-menu: var(--ll-surface);
   --ll-sheet: var(--ll-surface);
   --ll-fill: var(--ll-surface-2);
@@ -41,9 +40,10 @@ body {
 }
 /* A browser that can't do these keeps the solid surfaces above. */
 @supports (color: color-mix(in srgb, red, blue)) and ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
-  [data-surface='frosted'],
-  [data-surface='glossy'] {
+  [data-surface='glass'] {
     --ll-panel: color-mix(in srgb, var(--ll-surface) 64%, transparent);
+    /* Cards lie on the page itself; the bars also pass over covers. */
+    --ll-card: color-mix(in srgb, var(--ll-surface) 36%, transparent);
     --ll-panel-edge: color-mix(in srgb, var(--ll-text) 14%, transparent);
     --ll-panel-filter: blur(22px) saturate(1.5);
     --ll-panel-shadow: inset 0 0 0 1px var(--ll-panel-edge);
@@ -52,21 +52,13 @@ body {
     --ll-sheet: color-mix(in srgb, var(--ll-surface) 92%, transparent);
   }
   /* Fills that show on any color: the theme's grays can match a background. */
-  [data-surface='frosted'],
-  [data-surface='glossy'],
+  [data-surface='glass'],
   html[data-background]:not([data-background='plain']) {
     --ll-fill: color-mix(in srgb, var(--ll-text) 9%, transparent);
     --ll-fill-2: color-mix(in srgb, var(--ll-text) 17%, transparent);
   }
-  [data-surface='glossy'] {
-    --ll-panel: color-mix(in srgb, color-mix(in srgb, var(--ll-surface) 72%, var(--ll-accent-soft)) 78%, transparent);
-    --ll-panel-sheen: linear-gradient(var(--ll-shine), transparent 72px);
-    --ll-bar-sheen: linear-gradient(var(--ll-shine), transparent 70%);
-    --ll-panel-shadow: inset 0 1px 0 var(--ll-shine), inset 0 0 0 1px var(--ll-panel-edge), 0 4px 16px rgba(0, 0, 0, 0.1);
-  }
   /* The top bar is page-colored; over a background or glass it lets it through. */
-  [data-surface='frosted'],
-  [data-surface='glossy'],
+  [data-surface='glass'],
   html[data-background]:not([data-background='plain']) {
     --ll-topbar: color-mix(in srgb, var(--ll-bg) 62%, transparent);
     --ll-topbar-filter: blur(18px) saturate(1.4);
@@ -317,7 +309,7 @@ html[data-tint='off'] :is(.hero, .focus) {
   flex: 1;
   align-self: stretch;
   border-radius: calc(5px * var(--ll-r));
-  background: var(--ll-panel) var(--ll-panel-sheen);
+  background: var(--ll-panel);
   box-shadow: var(--ll-panel-shadow);
   -webkit-backdrop-filter: blur(4px);
   backdrop-filter: blur(4px);
@@ -445,9 +437,9 @@ html[data-tint='off'] :is(.hero, .focus) {
 
 /* A solid look where the browser can't blur, or the user asked for less. */
 @media (prefers-reduced-transparency: reduce) {
-  [data-surface='frosted'],
-  [data-surface='glossy'] {
+  [data-surface='glass'] {
     --ll-panel: var(--ll-surface);
+    --ll-card: var(--ll-surface);
     --ll-sheet: var(--ll-surface);
     --ll-topbar: var(--ll-bg);
     --ll-panel-filter: none;

@@ -40,7 +40,7 @@ export default function TrackPicker({ options, selected, onChange, invalid = fal
   if (options.length === 0) {
     return (
       <div className={`alert alert-info mb-0${invalid ? ' border-danger' : ''}`}>
-        You don't have any tracks yet. <Link to="/upload/" className="alert-link">Upload a track</Link> first.
+        No tracks yet <Link to="/upload/" className="alert-link">Upload a track</Link> first.
       </div>
     );
   }
@@ -50,7 +50,7 @@ export default function TrackPicker({ options, selected, onChange, invalid = fal
       <input
         type="search"
         className="form-control form-control-sm mb-2"
-        placeholder="Filter tracks by name or artist..."
+        placeholder="Search tracks"
         aria-label="Filter tracks"
         value={filter}
         onChange={(e) => setFilter(e.target.value)}
@@ -73,7 +73,7 @@ export default function TrackPicker({ options, selected, onChange, invalid = fal
         style={{ maxHeight: 320, overflowY: 'auto' }}
         id="id_tracks"
       >
-        {shown.length === 0 && <div className="list-group-item text-muted">No tracks match "{filter}".</div>}
+        {shown.length === 0 && <div className="list-group-item text-muted">No results</div>}
         {shown.map((o) => (
           <label key={o.id} className="list-group-item list-group-item-action d-flex align-items-center gap-2">
             <input

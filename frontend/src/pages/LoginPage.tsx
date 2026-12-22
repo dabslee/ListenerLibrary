@@ -62,7 +62,7 @@ export default function LoginPage() {
         )}
         {offlineGuest && (
           <div className="alert alert-warning">
-            The server can't be reached right now, so logging in may not work. Tracks saved on this device are still available in{' '}
+            Can't reach the server. Saved tracks are still available in{' '}
             <Link to="/downloads/">Downloads</Link>.
           </div>
         )}

@@ -145,7 +145,7 @@ export default function UploadTrackPage() {
     <div className="page-narrow">
       <div className="page-head">
         <h1>Upload a track</h1>
-        <Link to="/playlists/upload/">Upload an album or audiobook instead</Link>
+        <Link to="/playlists/upload/">Upload a playlist</Link>
       </div>
       <form id="upload-form" ref={formRef} onSubmit={(e) => void onSubmit(e)}>
         <div className="panel">
@@ -185,11 +185,10 @@ export default function UploadTrackPage() {
         )}
 
         <fieldset className="panel" disabled={uploading}>
-          <h2>Transcript</h2>
-          <p className="text-muted">Optional. A transcript can be read along with the audio and searched.</p>
+          <h2>Transcript (optional)</h2>
           <div className="mb-3">
             <label className="form-label" htmlFor="id_source_file">
-              A transcript you have (.srt)
+              Upload a file (.srt)
             </label>
             <input
               type="file"
@@ -211,7 +210,7 @@ export default function UploadTrackPage() {
               onChange={(e) => setRequestTranscript(e.target.checked)}
             />
             <label className="form-check-label" htmlFor="request-transcript-checkbox">
-              Or have it transcribed automatically
+              Transcribe automatically
             </label>
           </div>
         </fieldset>

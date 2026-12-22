@@ -1,5 +1,5 @@
 // How the app looks: color theme (lib/theme.ts), accent color, background,
-// surfaces, buttons, corners and text. The values become data attributes and
+// buttons, corners and text. The values become data attributes and
 // custom properties on <html>, which styles/look.css turns into tokens.
 //
 // The look belongs to the account. localStorage keeps a copy, so the next
@@ -21,13 +21,8 @@ export const BACKGROUNDS = [
   { value: 'gradient', label: 'Gradient' },
   { value: 'glow', label: 'Glow' },
   { value: 'dots', label: 'Dots' },
-  { value: 'cover', label: 'Now playing' },
-  { value: 'photo', label: 'Your picture' },
-] as const;
-export const SURFACES = [
-  { value: 'solid', label: 'Solid' },
-  { value: 'frosted', label: 'Frosted' },
-  { value: 'glossy', label: 'Glossy' },
+  { value: 'cover', label: 'Cover art' },
+  { value: 'photo', label: 'Custom' },
 ] as const;
 export const BUTTONS = [
   { value: 'flat', label: 'Flat' },
@@ -62,7 +57,8 @@ export interface Look {
   fade: number;
   /** Blur of a picture background, in px. */
   blur: number;
-  surface: (typeof SURFACES)[number]['value'];
+  /** Let a background show through bars, cards and dialogs. */
+  glass: boolean;
   button: (typeof BUTTONS)[number]['value'];
   shape: (typeof SHAPES)[number]['value'];
   corners: (typeof CORNERS)[number]['value'];
@@ -82,7 +78,7 @@ export const DEFAULT_LOOK: Look = {
   background: 'plain',
   fade: 80,
   blur: 0,
-  surface: 'solid',
+  glass: false,
   button: 'flat',
   shape: 'pill',
   corners: 'normal',
@@ -102,24 +98,6 @@ export const ACCENTS = [
   { value: '#d6409f', label: 'Pink' },
 ] as const;
 
-/** What a preset decides besides the theme; text size stays as the user set it. */
-type PresetLook = Omit<Look, 'textSize' | 'fade' | 'blur' | 'theme'>;
-
-/** "system" in a preset: light or dark, whichever the device is in when it is picked. */
-export const PRESETS: ReadonlyArray<{ name: string; theme: Theme; look: PresetLook }> = [
-  { name: 'Classic', theme: 'system', look: preset({}) },
-  { name: 'Glass', theme: 'dark', look: preset({ accent: '#7656e8', background: 'glow', surface: 'frosted', corners: 'round' }) },
-  { name: 'Now playing', theme: 'dark', look: preset({ background: 'cover', surface: 'frosted', button: 'soft', font: 'inter' }) },
-  { name: 'Paperback', theme: 'sepia', look: preset({ button: 'outline', shape: 'rounded', font: 'literata' }) },
-  { name: 'Candy', theme: 'light', look: preset({ accent: '#d6409f', background: 'gradient', surface: 'glossy', button: 'glossy', corners: 'round', font: 'nunito' }) },
-  { name: 'Arcade', theme: 'black', look: preset({ accent: '#2f9e55', background: 'dots', button: 'raised', shape: 'square', corners: 'sharp', font: 'grotesk' }) },
-];
-
-function preset(changes: Partial<PresetLook>): PresetLook {
-  const { textSize: _textSize, fade: _fade, blur: _blur, theme: _theme, ...rest } = DEFAULT_LOOK;
-  return { ...rest, ...changes };
-}
-
 const STORAGE_KEY = 'll-look';
 /** Where the theme alone was kept before there were looks. */
 const OLD_THEME_KEY = 'theme';
@@ -138,7 +116,7 @@ export function parseLook(raw: unknown): Look {
     background: pick(BACKGROUNDS, saved.background, d.background),
     fade: within(FADE_RANGE, saved.fade, d.fade),
     blur: within(BLUR_RANGE, saved.blur, d.blur),
-    surface: pick(SURFACES, saved.surface, d.surface),
+    glass: saved.glass === true,
     button: pick(BUTTONS, saved.button, d.button),
     shape: pick(SHAPES, saved.shape, d.shape),
     corners: pick(CORNERS, saved.corners, d.corners),
@@ -209,7 +187,8 @@ function paint() {
   const root = document.documentElement;
   const { style, dataset } = root;
   dataset.background = current.background;
-  dataset.surface = current.surface;
+  // On a plain page there is nothing to see through to.
+  dataset.surface = current.glass && current.background !== 'plain' ? 'glass' : 'solid';
   dataset.button = current.button;
   dataset.shape = current.shape;
   dataset.corners = current.corners;
@@ -321,19 +300,13 @@ export function forgetLook(): void {
   changed();
 }
 
-export function applyPreset(p: (typeof PRESETS)[number]): void {
-  setLook({ ...p.look, theme: resolveTheme(p.theme) });
-}
-
 export function resetLook(): void {
   setLook({ ...DEFAULT_LOOK, theme: deviceTheme() });
 }
 
-/** The preset on screen, or undefined once anything was changed. */
-export function matchPreset(look: Look): (typeof PRESETS)[number] | undefined {
-  const sameTheme = (theme: Theme) => (theme === 'system' ? ['system', 'light', 'dark'].includes(look.theme) : theme === look.theme);
-  return PRESETS.find((p) => sameTheme(p.theme) && (Object.keys(p.look) as Array<keyof PresetLook>).every((k) => p.look[k] === look[k]));
-}
+/** Whether resetLook() would change nothing. */
+export const isDefaultLook = (look: Look): boolean =>
+  (Object.keys(DEFAULT_LOOK) as Array<keyof Look>).every((k) => look[k] === (k === 'theme' ? deviceTheme() : DEFAULT_LOOK[k]));
 
 /** Longest side of a background picture; the server keeps no more than this. */
 const PHOTO_SIZE = 1920;

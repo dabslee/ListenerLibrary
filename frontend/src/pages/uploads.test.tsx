@@ -167,7 +167,7 @@ describe('UploadPlaylistPage m4b support', () => {
     renderAt('/playlists/upload/');
     const input = document.getElementById('id_tracks')!;
     const help = document.getElementById(input.getAttribute('aria-describedby')!)!;
-    expect(help.textContent).toContain('.m4b audiobook to split it into one track per chapter');
+    expect(help.textContent).toContain('.m4b audiobook (split into chapters)');
   });
 
   it('marks picked .m4b files and keeps a processing state until the server answers', async () => {
@@ -223,7 +223,7 @@ describe('UploadPlaylistPage artist and .m4b autofill', () => {
     await waitFor(() => expect(value('id_name')).toBe('The Way of Kings'));
     expect(value('id_artist')).toBe('Brandon Sanderson');
     expect(value('id_default_track_type')).toBe('audiobook');
-    expect(document.getElementById('autofill-note')?.textContent).toContain('Book 1.m4b, including its cover art');
+    expect(document.getElementById('autofill-note')?.textContent).toContain('Details and cover filled in from Book 1.m4b');
 
     submit();
     await screen.findByText('playlist detail page');

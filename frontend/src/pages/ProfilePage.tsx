@@ -59,7 +59,7 @@ function ProfileSection({ user }: { user: User }) {
             </button>
           )}
         </div>
-        <div className="form-text">People you share a playlist with see it too.</div>
+        <div className="form-text">Visible to people you share playlists with.</div>
       </div>
     </section>
   );
@@ -71,7 +71,6 @@ function AppearanceLink() {
       <i className="fas fa-palette fs-4 text-primary" aria-hidden="true"></i>
       <div className="flex-grow-1">
         <h2>Appearance</h2>
-        <span className="text-muted">Theme, background, buttons, font and more</span>
       </div>
       <i className="fas fa-chevron-right text-muted" aria-hidden="true"></i>
     </Link>
@@ -114,10 +113,7 @@ function DeviceSection() {
             Save
           </button>
         </div>
-        <div className="form-text">
-          Shown on your other devices when playback moves between them, e.g. "Playing on {trimmed || deviceName}".
-          Each browser you use has its own name.
-        </div>
+        <div className="form-text">Shown on your other devices.</div>
       </form>
     </section>
   );

@@ -58,7 +58,7 @@ export function QueueList({ chapters = false }: { chapters?: boolean }) {
   const { currentTrack, playlist, queue, queueIndex, upNext, isPlaying, jumpTo, togglePlay, removeFromUpNext, clearUpNext } =
     usePlayer();
   const [limit, setLimit] = useState(PAGE);
-  if (!currentTrack) return <p className="text-muted p-2">Nothing is playing.</p>;
+  if (!currentTrack) return <p className="text-muted p-2">Nothing playing</p>;
 
   // While a hand-queued track plays, the playlist waits at queueIndex.
   const inQueue = queue[queueIndex]?.id === currentTrack.id;
@@ -132,7 +132,7 @@ export function QueueList({ chapters = false }: { chapters?: boolean }) {
       )}
       {!chapters && !rest.length && !upNext.length && (
         <p className="text-muted px-2">
-          Nothing is up next. Use “Play next” or “Add to queue” in any track's menu to line something up.
+          Queue is empty
         </p>
       )}
     </>

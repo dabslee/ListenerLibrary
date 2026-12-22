@@ -19,7 +19,7 @@ frontend/                 Vite + React + TypeScript SPA
   src/offline/            IndexedDB, downloads, offline hooks, SW registration
   src/pages/              one component per route
   src/components/         shared UI (shell/ = sidebar and tab bar, rows, cards, toasts, modals)
-  src/styles/             themes.css (color tokens per theme), look.css (tokens for surfaces, buttons, corners, backgrounds), style.css
+  src/styles/             themes.css (color tokens per theme), look.css (tokens for panels, buttons, corners, backgrounds), style.css
 player/api.py             JSON API views
 player/serializers.py     model -> dict helpers shared by the API views
 player/spa.py             serves the SPA index.html, sw.js and manifest
@@ -57,7 +57,7 @@ working:
 | `/playlists/:id/` | Playlist detail |
 | `/playlists/:id/edit/` | Edit playlist |
 | `/downloads/` | Offline downloads |
-| `/appearance/` | Theme, accent color, background, surfaces, buttons, corners and font |
+| `/appearance/` | Theme, accent color, background, corners, buttons and font |
 | `/profile/` | Settings: profile picture, this device's name, storage |
 | `/login/` | Login (`/accounts/login/` redirects here) |
 | `/register/` | Register |
@@ -434,8 +434,8 @@ playing anywhere.
 
 ## Themes and looks
 
-The look (theme, accent, background, surfaces, buttons, corners, font, text
-size) belongs to the account:
+The look (theme, accent, background, transparent panels, buttons, corners, font,
+text size) belongs to the account:
 
 - `lib/look.ts` holds it, saves changes with `PUT /api/profile/appearance/`
   and takes over what the server has when the session loads. `localStorage`

@@ -148,7 +148,7 @@ export default function DownloadsPage() {
       {empty && (
         <EmptyState
           icon="fa-circle-down"
-          title="Nothing saved on this device yet"
+          title="No downloads yet"
           actions={
             user && (
               <Link to="/playlists/" className="btn btn-primary">
@@ -157,13 +157,13 @@ export default function DownloadsPage() {
             )
           }
         >
-          Save a playlist, or a single track from its menu, to play it without a connection.
+          Save tracks or playlists to listen offline.
         </EmptyState>
       )}
 
       {saved.length >= FILTER_FROM && (
         <div className="d-flex mb-3">
-          <SearchBox id="downloads-search" label="Find a download" value={query} onChange={setQuery} />
+          <SearchBox id="downloads-search" label="Search downloads" value={query} onChange={setQuery} />
         </div>
       )}
 
