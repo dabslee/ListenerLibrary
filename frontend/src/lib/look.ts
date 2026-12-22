@@ -193,6 +193,7 @@ function paint() {
   dataset.shape = current.shape;
   dataset.corners = current.corners;
   dataset.tint = current.tint ? 'on' : 'off';
+  dataset.font = current.font;
   declareFont(current.font);
   style.setProperty('--ll-font', fontStack(current.font));
   style.fontSize = current.textSize === 100 ? '' : `${current.textSize}%`;

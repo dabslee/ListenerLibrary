@@ -143,8 +143,8 @@ function BackgroundSection({ look }: { look: Look }) {
       );
     }
     if (value === 'photo') return <i className={`fas ${busy ? 'fa-spinner fa-spin' : 'fa-image'} fs-4 text-muted`}></i>;
-    if (value === 'cover') return <><span className="app-bg bg-glow"></span><i className="fas fa-compact-disc fs-4 position-relative"></i></>;
-    return <span className={`app-bg bg-${value}`}></span>;
+    if (value === 'cover') return <><span className="app-bg backdrop-glow"></span><i className="fas fa-compact-disc fs-4 position-relative"></i></>;
+    return <span className={`app-bg backdrop-${value}`}></span>;
   };
 
   return (
@@ -271,6 +271,7 @@ export default function AppearancePage() {
         <Options
           legend="Font"
           name="font"
+          wide
           options={FONTS}
           value={look.font}
           onChange={(font) => setLook({ font })}

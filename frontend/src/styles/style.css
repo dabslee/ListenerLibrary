@@ -255,6 +255,11 @@ a.plain-link:hover {
   font-weight: 600;
   text-decoration: none;
 }
+/* A very wide font: the labels would run into each other. */
+[data-font='opendyslexic'] .tab {
+  font-size: 9.5px;
+  letter-spacing: -0.08em;
+}
 .tab i {
   font-size: 1.1rem;
 }

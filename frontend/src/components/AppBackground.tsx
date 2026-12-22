@@ -15,7 +15,7 @@ export default function AppBackground() {
   const image = background === 'cover' ? cover : background === 'photo' ? photo : null;
   if (!image || image === broken) {
     // Nothing to show (yet): a glow, rather than a page that looks broken.
-    return <div className={`app-bg bg-${background === 'cover' || background === 'photo' ? 'glow' : background}`} aria-hidden="true"></div>;
+    return <div className={`app-bg backdrop-${background === 'cover' || background === 'photo' ? 'glow' : background}`} aria-hidden="true"></div>;
   }
   const px = background === 'cover' ? 48 : blur;
   return (

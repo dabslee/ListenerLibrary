@@ -4,6 +4,7 @@ import type { ReactNode } from 'react';
 export default function Options<T extends string | number>({
   legend,
   hideLegend = false,
+  wide = false,
   name,
   options,
   value,
@@ -13,6 +14,8 @@ export default function Options<T extends string | number>({
   legend: string;
   /** For screen readers only, when a heading says it already. */
   hideLegend?: boolean;
+  /** For long names. */
+  wide?: boolean;
   name: string;
   options: ReadonlyArray<{ value: T; label: string }>;
   /** undefined when none applies. */
@@ -24,7 +27,7 @@ export default function Options<T extends string | number>({
   return (
     <fieldset className="option-group">
       <legend className={hideLegend ? 'visually-hidden' : undefined}>{legend}</legend>
-      <div className="option-grid">
+      <div className={`option-grid${wide ? ' is-wide' : ''}`}>
         {options.map((o) => (
           <label key={o.value} className="option">
             <input type="radio" className="visually-hidden" name={name} checked={value === o.value} onChange={() => onChange(o.value)} />
