@@ -200,6 +200,8 @@ export function Transport({ compact = false }: { compact?: boolean }) {
           <ShuffleButton />
         </span>
       )}
+      {/* Balances the repeat button, so that play stays in the middle. */}
+      {skips && !spoken && <span className={`icon-btn invisible${wide}`} aria-hidden="true"></span>}
       {steps && (
         <button
           id="prev-track-btn"

@@ -30,7 +30,7 @@ export default function DeletePlaylistModal({ playlist, onHide, onDeleted }: Pro
       toast(`Deleted playlist "${playlist.name}".`, 'success');
       onDeleted(playlist.id);
     } catch (err) {
-      toast(err instanceof ApiError ? `Error: ${err.message}` : 'An error occurred while deleting the playlist.', 'error');
+      toast(err instanceof ApiError ? err.message : "Couldn't delete the playlist.", 'error');
     } finally {
       setBusy(false);
     }
@@ -45,7 +45,7 @@ export default function DeletePlaylistModal({ playlist, onHide, onDeleted }: Pro
       onConfirm={confirm}
       onHide={onHide}
     >
-      Delete the playlist "<strong>{shown?.name}</strong>"? Its tracks stay in your library.
+      Delete "<strong>{shown?.name}</strong>"? Its tracks stay in your library.
     </ConfirmModal>
   );
 }

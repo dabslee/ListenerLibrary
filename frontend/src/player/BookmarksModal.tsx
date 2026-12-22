@@ -12,7 +12,7 @@ import { formatTime } from '../lib/format';
 import { usePlayer, usePlayerTime } from './context';
 
 function errorMessage(err: unknown): string {
-  return err instanceof ApiError ? err.allMessages.join(' ') : 'An error occurred.';
+  return err instanceof ApiError ? err.allMessages.join(' ') : 'Something went wrong. Try again.';
 }
 
 /** "Add new bookmark at current position" (its own component: it re-renders with playback time). */
@@ -73,7 +73,7 @@ function CreateBookmarkForm({ onCreated }: { onCreated: (b: Bookmark) => void })
           value={name}
           onChange={(e) => setName(e.target.value)}
         />
-        <button className="btn btn-primary" type="submit" disabled={busy}>
+        <button className="btn btn-primary flex-shrink-0" type="submit" disabled={busy}>
           Save
         </button>
       </div>
@@ -128,7 +128,7 @@ export default function BookmarksModal({ show, onHide }: { show: boolean; onHide
   };
 
   const remove = async (bookmark: Bookmark) => {
-    if (!window.confirm('Are you sure you want to delete this bookmark?')) return;
+    if (!window.confirm('Delete this bookmark?')) return;
     try {
       const res = await deleteBookmark(bookmark.id);
       toast(res.message, 'success');
@@ -151,7 +151,7 @@ export default function BookmarksModal({ show, onHide }: { show: boolean; onHide
         <CreateBookmarkForm onCreated={(b) => setBookmarks((list) => [...(list ?? []), b])} />
         <div id="bookmark-list">
           {failed ? (
-            <ErrorAlert message="Your bookmarks could not be loaded." onRetry={() => setAttempt((n) => n + 1)} />
+            <ErrorAlert message="Couldn't load your bookmarks." onRetry={() => setAttempt((n) => n + 1)} />
           ) : bookmarks === null ? (
             <p className="text-muted">Loading…</p>
           ) : bookmarks.length === 0 ? (

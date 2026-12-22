@@ -21,7 +21,7 @@ export default function AccountMenu({ compact = false }: { compact?: boolean }) 
     } catch {
       // AuthContext has already logged this device out; the server session
       // could not be ended (offline, or the server is down).
-      toast('Could not reach the server; you are logged out on this device only.', 'warning');
+      toast("Couldn't reach the server. You're logged out on this device only.", 'warning');
     } finally {
       navigate('/login/');
     }

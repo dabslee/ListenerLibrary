@@ -60,7 +60,7 @@ export default function TracksPage() {
       })
       .catch((err: unknown) => {
         if (controller.signal.aborted) return;
-        setError(err instanceof Error ? err.message : 'Could not load tracks.');
+        setError(err instanceof Error ? err.message : "Couldn't load tracks.");
         setLoading(false);
       });
     return () => controller.abort();
@@ -95,7 +95,7 @@ export default function TracksPage() {
         title="No tracks match"
         actions={
           <button type="button" className="btn btn-secondary" onClick={clearFilters}>
-            Clear filters
+            {!(artist || playlist || type) ? 'Clear search' : urlSearch ? 'Clear search and filters' : 'Clear filters'}
           </button>
         }
       />
@@ -170,7 +170,7 @@ export default function TracksPage() {
         </SelectFilter>
         <SelectFilter id="sort-select" label="Sort by" value={sort} onChange={(v) => updateParams({ sort: v === DEFAULT_SORT ? '' : v })}>
           <option value="last_played">Last played</option>
-          <option value="name">Title</option>
+          <option value="name">Name</option>
           <option value="last_modified">Date modified</option>
         </SelectFilter>
         <TranscriptSearch onPick={playHit} />

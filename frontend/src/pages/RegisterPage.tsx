@@ -78,7 +78,7 @@ export default function RegisterPage() {
         setFieldErrors(byField);
         setFormErrors(general);
       } else {
-        setFormErrors(['Could not reach the server. Check your connection and try again.']);
+        setFormErrors(["Couldn't reach the server. Check your connection and try again."]);
       }
       setSubmitting(false);
     }

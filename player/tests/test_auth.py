@@ -121,7 +121,7 @@ class RegisterTests(ApiTestCase):
         self.assertEqual(response.status_code, 400)
         self.assertEqual(
             response.json()['errors']['__all__'],
-            ['Registration is currently disabled due to storage limitations.'],
+            ['Sign-ups are closed because the server is out of space.'],
         )
         self.assertFalse(User.objects.filter(username='newbie').exists())
 

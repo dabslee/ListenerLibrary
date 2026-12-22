@@ -297,11 +297,12 @@ export default function FocusPlayerPage() {
 
       {!track ? (
         <EmptyState
+          isPage
           icon="fa-headphones"
           title="No track selected"
           actions={
             <Link to="/" className="btn btn-primary" replace>
-              Go to library
+              Go home
             </Link>
           }
         />

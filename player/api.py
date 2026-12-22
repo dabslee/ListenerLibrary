@@ -368,7 +368,7 @@ def auth_register(request):
     # closes once the allowances would exceed the server's total storage.
     total_storage_limit = UserProfile.objects.aggregate(total=models.Sum('storage_limit_gb'))['total'] or 0
     if total_storage_limit + settings.DEFAULT_USER_STORAGE_LIMIT_GB > settings.STORAGE_LIMIT_GB_TOTAL:
-        raise validation_error({'__all__': ["Registration is currently disabled due to storage limitations."]})
+        raise validation_error({'__all__': ["Sign-ups are closed because the server is out of space."]})
     if not form.is_valid():
         raise validation_error(form_errors(form))
     user = form.save()

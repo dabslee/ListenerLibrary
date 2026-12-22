@@ -88,7 +88,7 @@ export default function PlaylistsPage() {
       })
       .catch((err: unknown) => {
         if (controller.signal.aborted) return;
-        setError(err instanceof ApiError ? err.message : 'Could not load playlists.');
+        setError(err instanceof ApiError ? err.message : "Couldn't load playlists.");
         setLoading(false);
       });
     return () => controller.abort();
@@ -109,7 +109,7 @@ export default function PlaylistsPage() {
         title="No playlists match"
         actions={
           <button type="button" className="btn btn-secondary" onClick={clearFilters}>
-            Clear filters
+            {!(kind || owner || artist) ? 'Clear search' : urlSearch ? 'Clear search and filters' : 'Clear filters'}
           </button>
         }
       />

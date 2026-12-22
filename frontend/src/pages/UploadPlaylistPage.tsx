@@ -202,7 +202,7 @@ export default function UploadPlaylistPage() {
       if (controller.signal.aborted) return; // page left mid-upload
       if (err instanceof ApiError && err.status === 0) {
         setErrors({
-          __all__: ['An error occurred during the upload. Please check your network connection and try again.'],
+          __all__: ['Upload failed. Check your connection and try again.'],
         });
       } else if (err instanceof ApiError) {
         setErrors(Object.keys(err.errors).length ? err.errors : { __all__: [err.message] });
@@ -264,7 +264,7 @@ export default function UploadPlaylistPage() {
           </div>
           <div className="mb-3">
             <label htmlFor="id_image" className="form-label">
-              Cover image
+              Cover image (optional)
             </label>
             <input
               ref={imageInputRef}
@@ -398,12 +398,14 @@ export default function UploadPlaylistPage() {
           </div>
         )}
 
-        <button type="submit" id="upload-button" className="btn btn-primary btn-lg fs-6 me-2" disabled={uploading}>
-          {uploading ? 'Uploading…' : 'Upload playlist'}
-        </button>
-        <Link to="/playlists/" className="btn btn-secondary btn-lg fs-6" data-leave={uploading ? undefined : ''}>
-          Cancel
-        </Link>
+        <div className="d-flex flex-wrap gap-2">
+          <button type="submit" id="upload-button" className="btn btn-primary btn-lg fs-6" disabled={uploading}>
+            {uploading ? 'Uploading…' : 'Upload playlist'}
+          </button>
+          <Link to="/playlists/" className="btn btn-secondary btn-lg fs-6" data-leave={uploading ? undefined : ''}>
+            Cancel
+          </Link>
+        </div>
       </form>
     </div>
   );

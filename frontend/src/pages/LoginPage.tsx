@@ -43,7 +43,7 @@ export default function LoginPage() {
       setErrors(
         err instanceof ApiError
           ? err.allMessages
-          : ['Could not reach the server. Check your connection and try again.'],
+          : ["Couldn't reach the server. Check your connection and try again."],
       );
       setSubmitting(false);
     }
@@ -120,7 +120,7 @@ export default function LoginPage() {
         </p>
       </div>
       <p className="text-center text-muted">
-        Don't have an account? <Link to="/register/">Register</Link>
+        Don't have an account? <Link to="/register/">Sign up</Link>
       </p>
     </div>
   );

@@ -10,17 +10,21 @@ export function EmptyState({
   title,
   children,
   actions,
+  isPage,
 }: {
   /** Font Awesome icon name, e.g. "fa-music". */
   icon: string;
   title: string;
   children?: ReactNode;
   actions?: ReactNode;
+  /** It is all the page has, so its title is the page's heading. */
+  isPage?: boolean;
 }) {
+  const Heading = isPage ? 'h1' : 'h2';
   return (
     <div className="empty">
       <i className={`fas ${icon}`} aria-hidden="true"></i>
-      <h2>{title}</h2>
+      <Heading className="h2">{title}</Heading>
       {children && <p>{children}</p>}
       {actions && <div className="empty-actions">{actions}</div>}
     </div>

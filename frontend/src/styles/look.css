@@ -168,6 +168,13 @@ body {
 html[data-background]:not([data-background='plain']) {
   --ll-muted: var(--ll-muted-strong);
 }
+/* A picture shows through more unevenly than the drawn backgrounds. */
+html:is([data-background='cover'], [data-background='photo']) {
+  --ll-muted: color-mix(in srgb, var(--ll-muted-strong) 55%, var(--ll-text));
+}
+html[data-background]:not([data-background='plain']) .status-cell > .text-danger:not(.badge) {
+  color: color-mix(in srgb, var(--ll-danger) 35%, var(--ll-text)) !important;
+}
 .app-bg {
   position: fixed;
   inset: 0;

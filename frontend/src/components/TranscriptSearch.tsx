@@ -22,6 +22,16 @@ interface Props {
   onPick(hit: TranscriptSearchHit): void;
 }
 
+const RESULTS_WIDTH = 420;
+
+/** The results are wider than the field: move them left as far as it takes to stay in the window. */
+function placeResults(el: HTMLElement | null) {
+  const field = el?.parentElement?.getBoundingClientRect();
+  if (!el || !field) return;
+  const room = document.documentElement.clientWidth - 8 - field.left;
+  el.style.left = `${Math.min(0, room - el.offsetWidth)}px`;
+}
+
 export default function TranscriptSearch({ playlistId, inPlaylists, onPick, pill }: Props) {
   const [query, setQuery] = useState('');
   const [results, setResults] = useState<TranscriptSearchHit[] | 'failed' | null>(null);
@@ -87,7 +97,7 @@ export default function TranscriptSearch({ playlistId, inPlaylists, onPick, pill
         />
       </div>
       {open && results && (
-        <div className="dropdown-menu show p-2 end-0" style={{ width: 'max(100%, min(420px, 92vw))', left: 'auto', maxHeight: 360, overflowY: 'auto' }}>
+        <div ref={placeResults} className="dropdown-menu show p-2" style={{ width: `max(100%, min(${RESULTS_WIDTH}px, 92vw))`, maxHeight: 360, overflowY: 'auto' }}>
           {results === 'failed' ? (
             <div className="text-muted p-2">Search failed. Try again.</div>
           ) : results.length === 0 ? (

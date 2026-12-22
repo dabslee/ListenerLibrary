@@ -115,7 +115,7 @@ export default function UploadTrackPage() {
         setErrors(err.errors);
         setErrorMessage(
           err.status === 0
-            ? 'An error occurred during the upload. Please check your network connection and try again.'
+            ? 'Upload failed. Check your connection and try again.'
             : err.message,
         );
       } else {
@@ -241,12 +241,14 @@ export default function UploadTrackPage() {
           </div>
         )}
 
-        <button type="submit" id="upload-button" className="btn btn-primary btn-lg fs-6 me-2" disabled={uploading}>
-          {uploading ? 'Uploading…' : 'Upload track'}
-        </button>
-        <button type="button" className="btn btn-secondary btn-lg fs-6" onClick={uploading ? cancelUpload : goBack}>
-          Cancel
-        </button>
+        <div className="d-flex flex-wrap gap-2">
+          <button type="submit" id="upload-button" className="btn btn-primary btn-lg fs-6" disabled={uploading}>
+            {uploading ? 'Uploading…' : 'Upload track'}
+          </button>
+          <button type="button" className="btn btn-secondary btn-lg fs-6" onClick={uploading ? cancelUpload : goBack}>
+            Cancel
+          </button>
+        </div>
       </form>
     </div>
   );

@@ -23,7 +23,7 @@ export default function TranscriptStatusBadge({
     <>
       <span className={`badge status-badge ${badgeClass[status]}`}>
         {label}
-        {status === 'processing' && '...'}
+        {status === 'processing' && '…'}
       </span>
       {status === 'failed' && errorMessage && <span className="ms-1 text-danger">{errorMessage}</span>}
     </>

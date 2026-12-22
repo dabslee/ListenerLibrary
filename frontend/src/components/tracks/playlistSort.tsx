@@ -106,7 +106,7 @@ export function PlaylistSortControls({
   return (
     <div className="btn-group btn-group-sm playlist-sort-controls" role="group" aria-label="Sort playlists">
       {button('name', 'Name')}
-      {button('updated', 'Last changed')}
+      {button('updated', 'Date modified')}
     </div>
   );
 }

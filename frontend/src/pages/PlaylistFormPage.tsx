@@ -53,7 +53,7 @@ export default function PlaylistFormPage({ mode }: { mode: 'create' | 'edit' }) 
       .catch((err: unknown) => {
         if (cancelled) return;
         if (err instanceof ApiError && err.status === 404) setLoadError('Playlist not found.');
-        else setLoadError(err instanceof ApiError ? err.message : 'Could not load the form.');
+        else setLoadError(err instanceof ApiError ? err.message : "Couldn't load the form.");
       });
     return () => {
       cancelled = true;
@@ -153,7 +153,7 @@ export default function PlaylistFormPage({ mode }: { mode: 'create' | 'edit' }) 
         </div>
         <div className="mb-3">
           <label htmlFor="id_image" className="form-label">
-            Cover image
+            Cover image (optional)
           </label>
           {existing?.image_url && (
             <div className="mb-2">
@@ -185,13 +185,15 @@ export default function PlaylistFormPage({ mode }: { mode: 'create' | 'edit' }) 
           />
           <FieldErrors messages={errors.tracks} />
         </div>
-        <button type="submit" className="btn btn-primary me-2" disabled={submitting}>
-          {submitting && <i className="fas fa-spinner fa-spin me-2"></i>}
-          {id !== null ? 'Save changes' : 'Create playlist'}
-        </button>
-        <button type="button" className="btn btn-secondary" onClick={goBack}>
-          Cancel
-        </button>
+        <div className="d-flex flex-wrap gap-2">
+          <button type="submit" className="btn btn-primary" disabled={submitting}>
+            {submitting && <i className="fas fa-spinner fa-spin me-2"></i>}
+            {id !== null ? 'Save changes' : 'Create playlist'}
+          </button>
+          <button type="button" className="btn btn-secondary" onClick={goBack}>
+            Cancel
+          </button>
+        </div>
       </form>
     );
   }

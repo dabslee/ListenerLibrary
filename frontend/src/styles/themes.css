@@ -163,7 +163,8 @@ a:hover {
   color: var(--ll-warning) !important;
 }
 .status-badge {
-  background: color-mix(in srgb, currentColor 14%, transparent);
+  /* On the panel color, so that it reads the same over any background. */
+  background: color-mix(in srgb, currentColor 12%, var(--ll-surface));
 }
 .text-success {
   color: var(--ll-success) !important;
@@ -333,6 +334,9 @@ a:hover {
   background-color: var(--ll-surface);
   border-color: var(--ll-border);
   color: var(--ll-text);
+}
+.form-select {
+  text-overflow: ellipsis;
 }
 .form-control:focus,
 .form-select:focus {

@@ -143,7 +143,7 @@ function TrackMenuDialogs({
       setMemberOf(next);
       onTrackChange?.({ ...track, playlist_ids: next });
     } catch {
-      toast('An error occurred.', 'error');
+      toast("Couldn't update the playlist.", 'error');
     } finally {
       inFlight.current.delete(playlistId);
       setBusy(new Set(inFlight.current));
@@ -160,7 +160,7 @@ function TrackMenuDialogs({
       setConfirmDelete(false);
       onDeleted?.(track);
     } catch (err) {
-      toast(err instanceof Error && err.message ? err.message : 'An error occurred.', 'error');
+      toast(err instanceof Error && err.message ? err.message : "Couldn't delete the track.", 'error');
     } finally {
       setDeleting(false);
     }
@@ -284,7 +284,7 @@ function TrackMenuDialogs({
         onHide={() => setConfirmDelete(false)}
         onExited={() => focusIfLost(`[data-testid="kebab-menu-${track.id}"]`)}
       >
-        Are you sure you want to delete the track "<strong>{track.name}</strong>"? This action cannot be undone.
+        Delete "<strong>{track.name}</strong>"? This can't be undone.
       </ConfirmModal>
     </>
   );

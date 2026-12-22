@@ -80,7 +80,7 @@ function ContinueProgress({ item, position }: { item: ContinueItem; position: nu
   const total = book ? book.duration : track.duration;
   return (
     <>
-      <div className="continue-sub mb-2">
+      <div className="continue-sub text-wrap mb-2">
         {book && `Chapter ${book.chapter} · `}
         {formatLong(total - done)} left
       </div>

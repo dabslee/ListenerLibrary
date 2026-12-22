@@ -37,7 +37,7 @@ export default function TranscriptsPage() {
       })
       .catch((err: unknown) => {
         if (cancelled) return;
-        setError(err instanceof Error && err.message ? err.message : 'Could not load transcripts.');
+        setError(err instanceof Error && err.message ? err.message : "Couldn't load transcripts.");
       })
       .finally(() => !cancelled && setLoading(false));
     return () => {

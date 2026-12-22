@@ -40,7 +40,7 @@ export default function TrackPicker({ options, selected, onChange, invalid = fal
   if (options.length === 0) {
     return (
       <div className={`alert alert-info mb-0${invalid ? ' border-danger' : ''}`}>
-        No tracks yet <Link to="/upload/" className="alert-link">Upload a track</Link> first.
+        No tracks yet. <Link to="/upload/" className="alert-link">Upload a track</Link>
       </div>
     );
   }

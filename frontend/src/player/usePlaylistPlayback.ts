@@ -59,7 +59,7 @@ export function usePlaylistPlayback() {
       const playlist = await getPlaylist(ref.id);
       if (isLatest()) start(playlist, { trackId });
     } catch {
-      if (isLatest()) toast(`Could not load "${ref.name}".`, 'error');
+      if (isLatest()) toast(`Couldn't load "${ref.name}".`, 'error');
     }
   };
 

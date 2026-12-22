@@ -32,6 +32,7 @@ import DeletePlaylistModal from '../components/playlists/DeletePlaylistModal';
 import PlaylistOfflineButton from '../components/playlists/PlaylistOfflineButton';
 import PlaylistTrackRow from '../components/playlists/PlaylistTrackRow';
 import TranscriptSearch from '../components/TranscriptSearch';
+import { MENU_POPPER } from '../lib/menu';
 import { useToast } from '../components/Toasts';
 import { useCoverTint } from '../lib/coverColor';
 import { formatLong } from '../lib/format';
@@ -45,16 +46,6 @@ import { resumes, usePlaylistPlayback } from '../player/usePlaylistPlayback';
 
 /** A short list needs no title filter. */
 const FILTER_FROM = 8;
-
-// The bars at the bottom (and a phone's top bar) lie over the page: a menu
-// that would reach under them moves up instead.
-const menuRoom = { padding: { top: 64, bottom: 136, left: 8, right: 8 } };
-const MENU_POPPER = {
-  modifiers: [
-    { name: 'flip', options: menuRoom },
-    { name: 'preventOverflow', options: { ...menuRoom, altAxis: true } },
-  ],
-};
 
 export default function PlaylistDetailPage() {
   const { id } = useParams();
@@ -98,7 +89,7 @@ function PlaylistDetailView({ id }: { id: number }) {
       .catch((err: unknown) => {
         if (controller.signal.aborted) return;
         setNotFound(err instanceof ApiError && err.status === 404);
-        setLoadError(err instanceof ApiError ? err.message : 'Could not load this playlist.');
+        setLoadError(err instanceof ApiError ? err.message : "Couldn't load this playlist.");
       });
     return () => controller.abort();
   }, [id, reloadKey]);
@@ -224,7 +215,7 @@ function PlaylistDetailView({ id }: { id: number }) {
     setPlaylist({ ...playlist, items: reordered, track_ids: reordered.map((t) => t.id) });
     reorderPlaylist(playlist.id, reordered.map((t) => t.id)).catch((err: unknown) => {
       setPlaylist(previous);
-      toast(`The new order could not be saved${err instanceof ApiError ? `: ${err.message}` : '.'}`, 'error');
+      toast(`Couldn't save the new order${err instanceof ApiError ? `: ${err.message}` : '.'}`, 'error');
     });
   };
 
@@ -247,7 +238,7 @@ function PlaylistDetailView({ id }: { id: number }) {
       toast(res.message, 'success');
       setToRemove(null);
     } catch (err) {
-      toast(err instanceof ApiError ? `Error: ${err.message}` : 'An error occurred while removing the track.', 'error');
+      toast(err instanceof ApiError ? err.message : "Couldn't remove the track.", 'error');
     } finally {
       setRemoving(false);
     }
@@ -261,7 +252,7 @@ function PlaylistDetailView({ id }: { id: number }) {
       toast(type === 'song' ? 'This is now music.' : `This is now ${type === 'podcast' ? 'a podcast' : 'an audiobook'}.`, 'success');
       setReloadKey((k) => k + 1);
     } catch (err) {
-      toast(err instanceof ApiError ? `Error: ${err.message}` : 'The type could not be changed.', 'error');
+      toast(err instanceof ApiError ? err.message : "Couldn't change the type.", 'error');
     }
   };
 

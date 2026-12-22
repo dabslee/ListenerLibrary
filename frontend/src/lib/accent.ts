@@ -74,8 +74,8 @@ export function deriveAccent(seed: string, bg: string, surface: string, dark: bo
       // A row under the pointer.
       mix(page, dark ? WHITE : INK, 0.09),
       mix(page, accent, tint),
-      // A picture can be anything; reckon with a fairly unhelpful one.
-      mix(page, dark ? WHITE : BLACK, picture * 0.6),
+      // A picture can be anything, so reckon with the worst.
+      mix(page, dark ? WHITE : BLACK, picture),
     ];
     if (behind.every((c) => contrast(accent, c) >= READABLE)) break;
   }

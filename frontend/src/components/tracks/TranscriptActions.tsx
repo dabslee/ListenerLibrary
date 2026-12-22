@@ -13,6 +13,7 @@ import { ApiError } from '../../api/client';
 import { cancelTranscript, requestTranscript } from '../../api/endpoints';
 import type { Transcript, TranscriptStatus } from '../../api/types';
 import { useToast } from '../Toasts';
+import { MENU_POPPER } from '../../lib/menu';
 
 /**
  * Export URL for a completed transcript. The Track DTO has no export_url
@@ -36,7 +37,7 @@ export function useTranscriptActions(trackId: number, onChange: (transcript: Tra
       onChange(transcript);
       toast('Transcription canceled.', 'success');
     } catch (err) {
-      toast(err instanceof ApiError && err.status !== 0 ? err.message : 'Unable to cancel transcription.', 'error');
+      toast(err instanceof ApiError && err.status !== 0 ? err.message : "Couldn't cancel the transcription.", 'error');
     } finally {
       setBusy(false);
     }
@@ -47,9 +48,9 @@ export function useTranscriptActions(trackId: number, onChange: (transcript: Tra
     try {
       const { transcript } = await requestTranscript(trackId);
       onChange(transcript);
-      toast('Transcription retry requested.', 'success');
+      toast('Transcription requested.', 'success');
     } catch {
-      toast('Unable to retry transcription.', 'error');
+      toast("Couldn't start the transcription.", 'error');
     } finally {
       setBusy(false);
     }
@@ -89,8 +90,7 @@ export function TranscriptActionsDropdown({ trackId, status, exportUrl, showEdit
       >
         <i className="fas fa-ellipsis-v"></i>
       </Dropdown.Toggle>
-      {/* Fixed positioning so the menu isn't clipped by .table-responsive. */}
-      <Dropdown.Menu popperConfig={{ strategy: 'fixed' }}>
+      <Dropdown.Menu popperConfig={MENU_POPPER}>
         {showEditTrack && (
           <Dropdown.Item as={Link} to={`/track/${trackId}/edit/`}>
             <i className="fas fa-edit me-2"></i>Edit track

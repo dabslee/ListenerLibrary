@@ -6,6 +6,7 @@ import { EmptyState } from '../components/PageParts';
 export default function NotFoundPage() {
   return (
     <EmptyState
+      isPage
       icon="fa-compass"
       title="Page not found"
       actions={

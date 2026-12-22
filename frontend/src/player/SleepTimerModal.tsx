@@ -112,7 +112,7 @@ export default function SleepTimerModal({ show, onHide }: { show: boolean; onHid
                 onChange={(e) => setMinutes(e.target.value)}
                 aria-label="Minutes"
               />
-              <button className="btn btn-primary" id="start-sleep-timer" type="submit">
+              <button className="btn btn-primary flex-shrink-0" id="start-sleep-timer" type="submit">
                 Start
               </button>
             </form>

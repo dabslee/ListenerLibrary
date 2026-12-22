@@ -74,9 +74,9 @@ function TranscriptCard({
     try {
       const { transcript: t } = await requestTranscript(trackId);
       applyLocal(t);
-      toast('Auto-transcription requested.', 'success');
+      toast('Transcription requested.', 'success');
     } catch (err) {
-      toast(err instanceof ApiError ? err.message : 'Unable to request transcription.', 'error');
+      toast(err instanceof ApiError ? err.message : "Couldn't start the transcription.", 'error');
     } finally {
       setBusy(false);
     }
@@ -121,7 +121,7 @@ function TranscriptCard({
           />
         </div>
         <button type="submit" className="btn btn-secondary" disabled={busy || !srt}>
-          Upload it
+          Upload transcript
         </button>
       </form>
 
@@ -168,7 +168,7 @@ export default function EditTrackPage() {
       .catch((err: unknown) => {
         if (cancelled) return;
         setLoadError(
-          err instanceof ApiError && err.status === 404 ? 'Track not found.' : err instanceof Error ? err.message : 'Could not load the track.',
+          err instanceof ApiError && err.status === 404 ? 'Track not found.' : err instanceof Error ? err.message : "Couldn't load the track.",
         );
       });
     return () => {
@@ -262,12 +262,14 @@ export default function EditTrackPage() {
             </div>
           )}
 
-          <button type="submit" className="btn btn-primary" disabled={saving}>
-            {saving ? 'Saving…' : 'Save changes'}
-          </button>{' '}
-          <button type="button" className="btn btn-secondary" onClick={goBack}>
-            Cancel
-          </button>
+          <div className="d-flex flex-wrap gap-2">
+            <button type="submit" className="btn btn-primary" disabled={saving}>
+              {saving ? 'Saving…' : 'Save changes'}
+            </button>
+            <button type="button" className="btn btn-secondary" onClick={goBack}>
+              Cancel
+            </button>
+          </div>
         </form>
       </section>
       <TranscriptCard trackId={trackId} transcript={transcript} onChange={onTranscriptChange} />

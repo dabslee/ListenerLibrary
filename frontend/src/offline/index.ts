@@ -107,7 +107,7 @@ export function useOfflineTrack(track: PlayableTrack | null): OfflineTrackState 
     // 'busy': already downloading (here or in another tab); the menu shows
     // that, so there is nothing to report.
     if (outcome === 'saved') toast(`"${track.name}" saved for offline.`, 'success');
-    else if (outcome === 'failed') toast(`Could not save "${track.name}" for offline.`, 'error');
+    else if (outcome === 'failed') toast(`Couldn't save "${track.name}" for offline.`, 'error');
   }, [track, toast]);
 
   const remove = useCallback(async () => {
@@ -117,7 +117,7 @@ export function useOfflineTrack(track: PlayableTrack | null): OfflineTrackState 
       toast(`Removed "${track.name || 'track'}" from offline downloads.`, 'success');
     } catch (err) {
       console.error('Failed to remove offline track:', err);
-      toast('Could not remove the offline download.', 'error');
+      toast("Couldn't remove the offline download.", 'error');
     }
   }, [track, toast]);
 
@@ -154,7 +154,7 @@ export function useOfflinePlaylist(tracks: PlayableTrack[]): OfflinePlaylistStat
       result = await store.savePlaylist(tracks.filter((t) => t.stream_url).map(toDownloadTrack));
     } catch (err) {
       console.error('Error saving playlist:', err);
-      toast(`Could not save the playlist${errorReason(err)}`, 'error');
+      toast(`Couldn't save the playlist${errorReason(err)}`, 'error');
       return;
     }
     if (!result) return; // everything already saved or downloading
@@ -172,7 +172,7 @@ export function useOfflinePlaylist(tracks: PlayableTrack[]): OfflinePlaylistStat
       await store.removePlaylist(ids);
     } catch (err) {
       console.error('Error removing playlist downloads:', err);
-      toast(`Could not remove the downloads${errorReason(err)}`, 'error');
+      toast(`Couldn't remove the downloads${errorReason(err)}`, 'error');
       return;
     }
     toast('Playlist downloads removed.', 'success');

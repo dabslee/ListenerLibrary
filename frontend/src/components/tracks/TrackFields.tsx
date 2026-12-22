@@ -16,14 +16,14 @@ export interface TrackFieldValues {
 function Field({
   id,
   label,
-  required,
+  optional,
   errors,
   help,
   children,
 }: {
   id: string;
   label: string;
-  required?: boolean;
+  optional?: boolean;
   errors?: string[];
   help?: string;
   children: ReactNode;
@@ -32,7 +32,7 @@ function Field({
     <div className="mb-3">
       <label htmlFor={id} className="form-label">
         {label}
-        {required && <span className="text-danger"> *</span>}
+        {optional && ' (optional)'}
       </label>
       {children}
       {help && <small className="form-text text-muted">{help}</small>}
@@ -71,7 +71,7 @@ export default function TrackFields({
   const invalid = (field: string) => (errors[field]?.length ? ' is-invalid' : '');
   return (
     <fieldset disabled={disabled}>
-      <Field id="id_name" label="Name" required errors={errors.name}>
+      <Field id="id_name" label="Name" errors={errors.name}>
         <input
           type="text"
           id="id_name"
@@ -84,7 +84,7 @@ export default function TrackFields({
           onChange={(e) => onChange({ ...values, name: e.target.value })}
         />
       </Field>
-      <Field id="id_artist" label="Artist or author" errors={errors.artist}>
+      <Field id="id_artist" label="Artist or author" optional errors={errors.artist}>
         <input
           type="text"
           id="id_artist"
@@ -96,7 +96,7 @@ export default function TrackFields({
           onChange={(e) => onChange({ ...values, artist: e.target.value })}
         />
       </Field>
-      <Field id="id_type" label="Type" required errors={errors.type} help="Podcasts and audiobooks resume where you left off.">
+      <Field id="id_type" label="Type" errors={errors.type} help="Podcasts and audiobooks resume where you left off.">
         <select
           id="id_type"
           name="type"
@@ -117,7 +117,6 @@ export default function TrackFields({
       <Field
         id="id_file"
         label="Audio file"
-        required={!editing}
         errors={errors.file}
         help={editing ? 'Leave blank to keep the current file.' : undefined}
       >
@@ -135,6 +134,7 @@ export default function TrackFields({
       <Field
         id="id_icon"
         label="Cover image"
+        optional
         errors={errors.icon}
         help={editing ? 'Leave blank to keep the current image.' : undefined}
       >

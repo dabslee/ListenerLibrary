@@ -15,9 +15,16 @@ import Brand from './Brand';
 import SleepChip from './SleepChip';
 import { DOWNLOADS, HOME, PLAYLISTS, SEARCH, TRACKS, TRANSCRIPTS, type NavItem } from './nav';
 
+/** Uploading and editing a track belong to Tracks, whatever their addresses. */
+const navClass =
+  (base: string, item: NavItem, pathname: string) =>
+  ({ isActive }: { isActive: boolean }) =>
+    `${base}${isActive || (item === TRACKS && /^\/(upload|track)\//.test(pathname)) ? ' active' : ''}`;
+
 function SideLink({ item }: { item: NavItem }) {
+  const { pathname } = useLocation();
   return (
-    <NavLink to={item.to} end={item.end} className="side-link">
+    <NavLink to={item.to} end={item.end} className={navClass('side-link', item, pathname)}>
       <i className={`fas ${item.icon}`} aria-hidden="true"></i>
       {item.label}
     </NavLink>
@@ -127,10 +134,11 @@ export function TopBar() {
 }
 
 export function TabBar() {
+  const { pathname } = useLocation();
   return (
     <nav className="tabbar" aria-label="Main">
       {[HOME, SEARCH, PLAYLISTS, TRACKS, DOWNLOADS].map((item) => (
-        <NavLink key={item.to} to={item.to} end={item.end} className="tab">
+        <NavLink key={item.to} to={item.to} end={item.end} className={navClass('tab', item, pathname)}>
           <i className={`fas ${item.icon}`} aria-hidden="true"></i>
           {item.label}
         </NavLink>
