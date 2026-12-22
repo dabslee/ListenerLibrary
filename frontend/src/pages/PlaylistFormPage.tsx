@@ -2,7 +2,7 @@
 // name, image and which of the user's tracks it contains.
 
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { Link, useNavigate, useParams } from 'react-router';
+import { Link, useParams } from 'react-router';
 import { ApiError } from '../api/client';
 import { createPlaylist, getPlaylist, getTrackOptions, updatePlaylist } from '../api/endpoints';
 import type { PlaylistDetail, TrackOption } from '../api/types';
@@ -10,6 +10,7 @@ import FieldErrors, { errorProps } from '../components/FieldErrors';
 import { RowsSkeleton } from '../components/PageParts';
 import PickList from '../components/PickList';
 import { useToast } from '../components/Toasts';
+import { useNavigateWhenShown } from '../lib/pageCover';
 import { useGoBack } from '../lib/useGoBack';
 import { useLeaveWarning } from '../lib/useLeaveWarning';
 import { useShowErrors } from '../lib/useShowErrors';
@@ -19,7 +20,7 @@ type Errors = Record<string, string[]>;
 export default function PlaylistFormPage({ mode }: { mode: 'create' | 'edit' }) {
   const params = useParams();
   const id = mode === 'edit' ? Number(params.id) : null;
-  const navigate = useNavigate();
+  const navigate = useNavigateWhenShown();
   const toast = useToast();
   const goBack = useGoBack(id !== null ? `/playlists/${id}/` : '/playlists/');
 

@@ -4,7 +4,7 @@
 // Picking an .m4b fills in the name, artist, images and type from its tags.
 
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { Link, useNavigate } from 'react-router';
+import { Link } from 'react-router';
 import { ApiError } from '../api/client';
 import type { PlaylistSummary, TrackType } from '../api/types';
 import FieldErrors, { errorProps, fieldLabel } from '../components/FieldErrors';
@@ -12,6 +12,7 @@ import { useToast } from '../components/Toasts';
 import { formatBytes } from '../lib/format';
 import { TRACK_TYPES } from '../lib/media';
 import { readMp4Tags } from '../lib/mp4Tags';
+import { useNavigateWhenShown } from '../lib/pageCover';
 import { CANCELS_UPLOAD, useLeaveWarning } from '../lib/useLeaveWarning';
 import { useShowErrors } from '../lib/useShowErrors';
 import { uploadWithProgress } from '../lib/upload';
@@ -80,7 +81,7 @@ async function readAutofill(book: File): Promise<Autofill> {
 }
 
 export default function UploadPlaylistPage() {
-  const navigate = useNavigate();
+  const navigate = useNavigateWhenShown();
   const toast = useToast();
 
   const [name, setName] = useState('');

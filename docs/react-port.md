@@ -47,7 +47,7 @@ working:
 | `/` | Home: continue listening, recent playlists, audiobooks, new episodes, recent songs. An old library link with `?artist=`, `search`, `playlist`, `sort` or `page` redirects to `/tracks/` |
 | `/search/` | Search playlists, tracks and transcripts at once (`?search=`) |
 | `/tracks/` | Tracks, filtered by type, artist or playlist |
-| `/play_focus/` | Full-screen player with transcript |
+| `/play_focus/` | Full-screen player with transcript: a sheet over the page it was opened from, which stays mounted (`lib/pageCover.ts`) |
 | `/upload/` | Upload track (`?playlist=<id>`, from a playlist's "Upload Track" button, preselects that playlist and returns to it after the upload if the track went into it) |
 | `/track/:id/edit/` | Edit track + transcript management |
 | `/transcripts/` | Transcription list |

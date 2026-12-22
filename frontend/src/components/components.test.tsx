@@ -1,6 +1,6 @@
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { useEffect } from 'react';
-import { MemoryRouter, Route, Routes, useNavigate } from 'react-router';
+import { MemoryRouter, Route, Routes, useLocation, useNavigate } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { PageErrorBoundary } from './ErrorBoundary';
 import ScrollToTop from './ScrollToTop';
@@ -64,10 +64,12 @@ describe('ScrollToTop', () => {
     return null;
   }
 
+  const Scroll = () => <ScrollToTop page={useLocation()} />;
+
   function setup(initial = '/') {
     render(
       <MemoryRouter initialEntries={[initial]}>
-        <ScrollToTop />
+        <Scroll />
         <Nav />
         <Routes>
           <Route path="*" element={null} />

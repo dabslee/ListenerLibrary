@@ -4,6 +4,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { useLocation } from 'react-router';
+import { pageUnder } from '../lib/pageCover';
 import { setPageTitle } from '../lib/pageTitle';
 
 /** The page's heading, without small print such as a count. */
@@ -18,7 +19,10 @@ function headingOf(main: Element): string {
 }
 
 export default function PageAnnouncer() {
-  const { pathname } = useLocation();
+  const location = useLocation();
+  const { pathname } = location;
+  // The player's own, not that of the page it covers.
+  const mainOf = pageUnder(location).covered ? 'main.focus' : 'main';
   const [name, setName] = useState('');
   const first = useRef(pathname);
 
@@ -28,7 +32,7 @@ export default function PageAnnouncer() {
     let main: Element | null = null;
     function read() {
       if (!main) {
-        main = document.querySelector('main');
+        main = document.querySelector(mainOf);
         // The full-screen player's comes once the login is checked.
         observer.disconnect();
         if (main) observer.observe(main, { subtree: true, childList: true, characterData: true });
@@ -40,15 +44,15 @@ export default function PageAnnouncer() {
     }
     read();
     return () => observer.disconnect();
-  }, [pathname]);
+  }, [pathname, mainOf]);
 
   useEffect(() => {
     if (first.current === pathname) return;
     first.current = '';
-    const main = document.querySelector<HTMLElement>('main');
+    const main = document.querySelector<HTMLElement>(mainOf);
     // Unless the page has put it somewhere itself (a search box).
     if (main && !main.contains(document.activeElement)) main.focus({ preventScroll: true });
-  }, [pathname]);
+  }, [pathname, mainOf]);
 
   return (
     <div className="visually-hidden" aria-live="polite">

@@ -1349,10 +1349,31 @@ div.playlist-menu {
 
 /* --- Full-screen player -------------------------------------------------- */
 
+/* Over the page it was opened from, which stays loaded (lib/pageCover.ts). */
+.focus-sheet {
+  position: fixed;
+  inset: 0;
+  z-index: 1040;
+  display: flex;
+  flex-direction: column;
+  background: var(--ll-bg);
+}
+.focus-sheet.dragging {
+  overflow: hidden;
+  border-radius: calc(20px * var(--ll-r)) calc(20px * var(--ll-r)) 0 0;
+  box-shadow: 0 0 24px rgba(0, 0, 0, 0.25);
+  will-change: transform;
+}
+html.sheet-open {
+  overflow: hidden;
+}
 .focus {
   --tint: var(--ll-surface-3);
   --ll-muted: var(--ll-muted-strong);
-  min-height: 100dvh;
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
   display: flex;
   flex-direction: column;
   padding: env(safe-area-inset-top, 0px) 1.25rem calc(1rem + var(--ll-safe-b));
@@ -1365,15 +1386,6 @@ div.playlist-menu {
   gap: 0.5rem;
   padding: 0.5rem 0;
   text-align: center;
-  /* Dragged down to close the player (useDragDown.ts). */
-  touch-action: none;
-  -webkit-user-select: none;
-  user-select: none;
-}
-.focus.dragging {
-  border-radius: calc(20px * var(--ll-r)) calc(20px * var(--ll-r)) 0 0;
-  box-shadow: 0 0 24px rgba(0, 0, 0, 0.25);
-  will-change: transform;
 }
 .focus-top .icon-btn {
   color: var(--ll-text);
@@ -1423,6 +1435,8 @@ div.playlist-menu {
   width: 100%;
   height: 100%;
   object-fit: cover;
+  /* A finger on it drags the player down (useDragDown.ts), not the picture. */
+  pointer-events: none;
 }
 .focus-title {
   margin: 0;
@@ -1559,7 +1573,6 @@ div.playlist-menu {
 }
 @media (min-width: 992px) {
   .focus {
-    height: 100dvh;
     padding-inline: 2rem;
   }
   .focus-body.with-panel {

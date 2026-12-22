@@ -1,10 +1,11 @@
 // The persistent player: a full bar on wide screens and, on a phone, a mini
 // player above the tab bar that opens the full-screen player when tapped.
-// Hidden on the full-screen player page, which has its own controls.
+// The full-screen player covers it.
 
 import { Link } from 'react-router';
 import { useAppModals } from '../components/AppModals';
 import CoverArt from '../components/CoverArt';
+import { PLAYER_PATH, usePlayerLinkState } from '../lib/pageCover';
 import { isSpoken } from '../lib/media';
 import ArtistLink from './ArtistLink';
 import { usePlayer, usePlayerTime } from './context';
@@ -24,6 +25,8 @@ function ProgressLine() {
 export default function PlayerBar() {
   const { currentTrack: track, playlist, remoteDevice } = usePlayer();
   const { openBookmarks, openQueue } = useAppModals();
+  // Opening the player doesn't leave the page (data-leave: useLeaveWarning).
+  const toPlayer = { to: PLAYER_PATH, state: usePlayerLinkState(), 'data-leave': '' };
 
   return (
     <section className="player-bar" aria-label="Player">
@@ -51,7 +54,7 @@ export default function PlayerBar() {
               </>
             ))}
         </div>
-        <Link className="player-open" to="/play_focus/" aria-label="Open the full-screen player" />
+        <Link className="player-open" {...toPlayer} aria-label="Open the full-screen player" />
       </div>
 
       <div className="player-center">
@@ -73,7 +76,7 @@ export default function PlayerBar() {
           <i className="fas fa-list-ul" aria-hidden="true"></i>
         </button>
         <VolumeControl />
-        <Link id="expand-player-btn" to="/play_focus/" className="icon-btn" title="Full-screen player" aria-label="Full-screen player">
+        <Link id="expand-player-btn" {...toPlayer} className="icon-btn" title="Full-screen player" aria-label="Full-screen player">
           <i className="fas fa-up-right-and-down-left-from-center" aria-hidden="true"></i>
         </Link>
       </div>

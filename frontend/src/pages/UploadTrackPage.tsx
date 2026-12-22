@@ -5,7 +5,7 @@
 // that playlist starts checked and a successful upload returns to it.
 
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
-import { Link, useNavigate, useSearchParams } from 'react-router';
+import { Link, useSearchParams } from 'react-router';
 import { ApiError } from '../api/client';
 import { getLibrary } from '../api/endpoints';
 import type { PlaylistRef, Track } from '../api/types';
@@ -14,6 +14,7 @@ import PickList from '../components/PickList';
 import FieldErrors, { errorProps } from '../components/FieldErrors';
 import TrackFields, { summaryErrors, type TrackFieldValues } from '../components/tracks/TrackFields';
 import { sortPlaylists } from '../components/tracks/playlistSort';
+import { useNavigateWhenShown } from '../lib/pageCover';
 import { useGoBack } from '../lib/useGoBack';
 import { CANCELS_UPLOAD, useLeaveWarning } from '../lib/useLeaveWarning';
 import { useShowErrors } from '../lib/useShowErrors';
@@ -21,7 +22,7 @@ import { uploadWithProgress } from '../lib/upload';
 import { usePlayerActions } from '../player/context';
 
 export default function UploadTrackPage() {
-  const navigate = useNavigate();
+  const navigate = useNavigateWhenShown();
   const toast = useToast();
   const goBack = useGoBack('/tracks/');
   const { refreshPlaylist } = usePlayerActions();

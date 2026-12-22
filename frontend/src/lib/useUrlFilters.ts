@@ -2,8 +2,9 @@
 // sort, search and page live in the query string, so they survive reloads
 // and work with back/forward.
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router';
+import { PageCoverContext } from './pageCover';
 
 const SEARCH_DEBOUNCE_MS = 300;
 
@@ -42,14 +43,16 @@ export function useUrlFilters() {
       setSearchInput(urlSearch);
     }
   }, [urlSearch]);
+  const covered = useContext(PageCoverContext);
   useEffect(() => {
-    if (searchInput === lastCommitted.current) return;
+    // The URL is the player's while it is open.
+    if (covered || searchInput === lastCommitted.current) return;
     const timer = window.setTimeout(() => {
       lastCommitted.current = searchInput;
       updateParams({ search: searchInput }, { replace: true });
     }, SEARCH_DEBOUNCE_MS);
     return () => window.clearTimeout(timer);
-  }, [searchInput, updateParams]);
+  }, [searchInput, updateParams, covered]);
 
   return { searchParams, urlSearch, page, updateParams, searchInput, setSearchInput };
 }

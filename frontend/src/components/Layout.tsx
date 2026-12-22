@@ -1,6 +1,6 @@
 // Page chrome: navigation, offline/download notices, the routed page and the
-// persistent player bar. The full-screen player page shows none of it (it has
-// its own controls), and neither do the login and register pages.
+// persistent player bar. The login and register pages show none of it. While
+// the full-screen player covers it, all of it is out of reach (inert).
 // A page that crashes is caught here, so the player keeps going.
 
 import { useEffect } from 'react';
@@ -11,36 +11,26 @@ import PlayerBar from '../player/PlayerBar';
 import { usePlayer } from '../player/context';
 import { PageErrorBoundary } from './ErrorBoundary';
 import AppBackground from './AppBackground';
-import PageAnnouncer from './PageAnnouncer';
-import ScrollToTop from './ScrollToTop';
 import { Sidebar, TabBar, TopBar } from './shell/Sidebar';
 
-export default function Layout() {
+export default function Layout({ covered = false }: { covered?: boolean }) {
   const { pathname } = useLocation();
   const { user } = useAuth();
   const hasTrack = usePlayer().currentTrack !== null;
 
-  const focus = pathname.startsWith('/play_focus');
   const bare = /^\/(login|register)\/?$/.test(pathname);
-  const nav = !!user && !focus && !bare;
+  const nav = !!user && !bare;
   const player = nav && hasTrack;
 
   // Toasts live outside the layout; keep them clear of its bars.
   useEffect(() => {
-    document.documentElement.style.setProperty('--ll-toast-bottom', `${16 + (player ? 88 : 0) + (nav ? 40 : 0)}px`);
-  }, [player, nav]);
-
-  const page = (
-    <PageErrorBoundary resetKey={pathname}>
-      <Outlet />
-    </PageErrorBoundary>
-  );
+    const bars = covered ? 0 : (player ? 88 : 0) + (nav ? 40 : 0);
+    document.documentElement.style.setProperty('--ll-toast-bottom', `${16 + bars}px`);
+  }, [player, nav, covered]);
 
   return (
-    <div className={['app', nav && 'has-sidebar', nav && 'has-tabs', player && 'has-player'].filter(Boolean).join(' ')}>
+    <div className={['app', nav && 'has-sidebar', nav && 'has-tabs', player && 'has-player'].filter(Boolean).join(' ')} inert={covered}>
       <AppBackground />
-      <ScrollToTop />
-      <PageAnnouncer />
       {nav && (
         <button type="button" className="skip-link btn btn-primary" onClick={() => document.querySelector('main')?.focus()}>
           Skip to content
@@ -49,7 +39,11 @@ export default function Layout() {
       {nav && <Sidebar />}
       {nav && <TopBar />}
       <OfflineBanner />
-      {focus ? page : <main className="app-main" tabIndex={-1}>{page}</main>}
+      <main className="app-main" tabIndex={-1}>
+        <PageErrorBoundary resetKey={pathname}>
+          <Outlet />
+        </PageErrorBoundary>
+      </main>
       {player && <PlayerBar />}
       {nav && <TabBar />}
     </div>

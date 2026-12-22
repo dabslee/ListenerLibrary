@@ -11,7 +11,7 @@
 //   this waits for it to grow.
 
 import { useEffect, useLayoutEffect, useRef } from 'react';
-import { useLocation, useNavigationType } from 'react-router';
+import { useNavigationType, type Location } from 'react-router';
 
 const STORAGE_KEY = 'll-scroll';
 const REMEMBERED = 50;
@@ -42,8 +42,9 @@ function writePositions(positions: Map<string, number>): void {
   }
 }
 
-export default function ScrollToTop() {
-  const { pathname, search, key } = useLocation();
+/** `page` stays the same while the full-screen player is over it, and so does its position. */
+export default function ScrollToTop({ page }: { page: Location }) {
+  const { pathname, search, key } = page;
   // Every entry the browser loaded itself has the key 'default'.
   const entry = key === 'default' ? pathname + search : key;
   const navigationType = useNavigationType();
@@ -106,8 +107,9 @@ export default function ScrollToTop() {
     const timer = setTimeout(stop, SETTLED_MS);
     for (const type of TAKES_OVER) window.addEventListener(type, stop, { passive: true });
     return stop;
-    // location.key is new on every navigation, and only then.
-  }, [key, pathname, navigationType]);
+    // The key is new on every navigation, and only then. The type changes too
+    // when the player opens over the page: not a reason to scroll.
+  }, [key, pathname]);
 
   return null;
 }
