@@ -54,7 +54,7 @@ class TranscriptTests(ApiTestCase):
         response = self.client.post(url)
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json()['transcript']['status'], 'failed')
-        self.assertEqual(response.json()['transcript']['error_message'], 'Cancelled by user.')
+        self.assertEqual(response.json()['transcript']['error_message'], 'Canceled.')
         # Only pending/processing transcripts can be cancelled.
         self.assertEqual(self.client.post(url).status_code, 400)
 
@@ -90,3 +90,17 @@ class TranscriptTests(ApiTestCase):
         self.assertEqual([r['track']['name'] for r in data['results']], ['Other', 'Test Track'])
         self.assertEqual(data['results'][0]['transcript']['status'], 'pending')
         self.assertEqual(data['results'][0]['track']['transcript_status'], 'pending')
+
+    def test_a_new_transcription_that_ends_early_keeps_the_old_transcript(self):
+        Transcript.objects.create(track=self.track, status='completed', content=SRT.decode())
+        self.client.post(self.url, {'action': 'request'})
+        dto = self.client.post(f'{self.url}cancel/').json()['transcript']
+        self.assertEqual((dto['status'], dto['error_message']), ('completed', None))
+        self.assertEqual(self.client.get(f'{self.url}segments/').json()['status'], 'success')
+
+    def test_a_bad_file_keeps_the_transcript_there_is(self):
+        Transcript.objects.create(track=self.track, status='completed', content=SRT.decode())
+        for content in (b'not a transcript', b''):
+            response = self.client.post(self.url, {'action': 'upload', 'source_file': SimpleUploadedFile('t.srt', content)})
+            self.assertEqual(response.status_code, 400)
+        self.assertEqual(Transcript.objects.get(track=self.track).status, 'completed')

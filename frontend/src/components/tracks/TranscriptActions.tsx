@@ -1,5 +1,4 @@
-// Transcript actions (port of partials/transcript_actions.html and the
-// cancel/retry handlers from transcript_list.html / edit_track.html).
+// Transcript actions: export, cancel, retry.
 //
 // - TranscriptActionsDropdown: the kebab dropdown used in the transcripts
 //   table and on the edit-track page.
@@ -14,6 +13,7 @@ import { ApiError } from '../../api/client';
 import { cancelTranscript, requestTranscript } from '../../api/endpoints';
 import type { Transcript, TranscriptStatus } from '../../api/types';
 import { useToast } from '../Toasts';
+import { MENU_POPPER } from '../../lib/menu';
 
 /**
  * Export URL for a completed transcript. The Track DTO has no export_url
@@ -30,14 +30,14 @@ export function useTranscriptActions(trackId: number, onChange: (transcript: Tra
   const [busy, setBusy] = useState(false);
 
   const cancel = useCallback(async () => {
-    if (!window.confirm('Are you sure you want to cancel the transcription?')) return;
+    if (!window.confirm('Cancel this transcription?')) return;
     setBusy(true);
     try {
       const { transcript } = await cancelTranscript(trackId);
       onChange(transcript);
-      toast('Transcription cancelled.', 'success');
+      toast('Transcription canceled.', 'success');
     } catch (err) {
-      toast(err instanceof ApiError && err.status !== 0 ? err.message : 'Unable to cancel transcription.', 'error');
+      toast(err instanceof ApiError && err.status !== 0 ? err.message : "Couldn't cancel the transcription.", 'error');
     } finally {
       setBusy(false);
     }
@@ -48,9 +48,9 @@ export function useTranscriptActions(trackId: number, onChange: (transcript: Tra
     try {
       const { transcript } = await requestTranscript(trackId);
       onChange(transcript);
-      toast('Transcription retry requested.', 'success');
+      toast('Transcription requested.', 'success');
     } catch {
-      toast('Unable to retry transcription.', 'error');
+      toast("Couldn't start the transcription.", 'error');
     } finally {
       setBusy(false);
     }
@@ -81,17 +81,16 @@ export function TranscriptActionsDropdown({ trackId, status, exportUrl, showEdit
     <Dropdown align="end" className="transcript-actions-dropdown d-inline-block">
       {/* bsPrefix swaps out .dropdown-toggle, which would add a caret. */}
       <Dropdown.Toggle
-        variant="outline-secondary"
-        size="sm"
-        className="btn-circle"
+        as="button"
+        type="button"
+        className="icon-btn"
         bsPrefix="transcript-actions-toggle"
         aria-label="Transcript actions"
         disabled={busy}
       >
         <i className="fas fa-ellipsis-v"></i>
       </Dropdown.Toggle>
-      {/* Fixed positioning so the menu isn't clipped by .table-responsive. */}
-      <Dropdown.Menu popperConfig={{ strategy: 'fixed' }}>
+      <Dropdown.Menu popperConfig={MENU_POPPER}>
         {showEditTrack && (
           <Dropdown.Item as={Link} to={`/track/${trackId}/edit/`}>
             <i className="fas fa-edit me-2"></i>Edit track
@@ -99,7 +98,7 @@ export function TranscriptActionsDropdown({ trackId, status, exportUrl, showEdit
         )}
         {canExport && (
           <Dropdown.Item href={exportUrl || transcriptExportUrl(trackId)}>
-            <i className="fas fa-file-export me-2"></i>Export transcript SRT
+            <i className="fas fa-file-export me-2"></i>Download transcript (.srt)
           </Dropdown.Item>
         )}
         {canCancel && (
@@ -138,7 +137,7 @@ export function TranscriptMenuItems({
   if (status === 'completed') {
     return (
       <a className="list-group-item list-group-item-action" href={transcriptExportUrl(trackId)} onClick={onNavigate}>
-        <i className="fas fa-file-export me-2"></i> Export transcript SRT
+        <i className="fas fa-file-export me-2"></i> Download transcript (.srt)
       </a>
     );
   }

@@ -2,19 +2,32 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
     <title>ListenerLibrary</title>
     <link rel="icon" href="/static/images/logo.png" />
     <link rel="manifest" href="/manifest.webmanifest" />
-    <meta name="theme-color" content="#212529" />
+    <meta name="theme-color" content="#f3f5f8" />
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <meta name="apple-mobile-web-app-title" content="Listener" />
     <link rel="apple-touch-icon" href="/static/images/logo.png" />
     <script>
-      // Apply the saved theme before first paint.
-      document.documentElement.setAttribute('data-theme', localStorage.getItem('theme') || 'light');
+      // Apply the saved theme before first paint (lib/theme.ts takes over from
+      // here). No choice, or "system", follows the device.
+      (function () {
+        var colors = { light: '#f3f5f8', dark: '#121519', 'light-blue': '#dcebf9', sepia: '#f4ead7', 'dark-blue': '#0b1826', black: '#000000' };
+        var dark = ['dark', 'dark-blue', 'black'];
+        var theme = null;
+        // 'theme' is where it was kept before lib/look.ts.
+        try { theme = (JSON.parse(localStorage.getItem('ll-look')) || { theme: localStorage.getItem('theme') }).theme; } catch (e) { /* storage blocked */ }
+        if (!Object.prototype.hasOwnProperty.call(colors, theme)) {
+          theme = window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+        }
+        document.documentElement.setAttribute('data-theme', theme);
+        document.documentElement.setAttribute('data-bs-theme', dark.indexOf(theme) >= 0 ? 'dark' : 'light');
+        document.querySelector('meta[name="theme-color"]').setAttribute('content', colors[theme]);
+      })();
       // iOS Safari ignores user-scalable=no, so block pinch-zoom directly.
       document.addEventListener('gesturestart', function (e) { e.preventDefault(); });
       document.addEventListener('gesturechange', function (e) { e.preventDefault(); });

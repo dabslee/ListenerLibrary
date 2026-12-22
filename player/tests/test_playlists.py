@@ -103,6 +103,34 @@ class PlaylistCrudTests(ApiTestCase):
         self.assertEqual(data['message'], 'Removed B from Mix.')
         self.assertEqual(ordered_ids(playlist), [self.a.id])
 
+    def test_add_and_remove_can_be_asked_for(self):
+        playlist = Playlist.objects.create(name='Mix', owner=self.user)
+        url = f'/api/playlists/{playlist.id}/tracks/'
+        for action, ids in (('add', [self.a.id]), ('add', [self.a.id]), ('remove', []), ('remove', [])):
+            response = self.post_json(url, {'track_id': self.a.id, 'action': action})
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(ordered_ids(playlist), ids)
+        self.assertEqual(self.post_json(url, {'track_id': self.a.id, 'action': 'x'}).status_code, 400)
+
+    def test_detail_reports_playlist_membership(self):
+        playlist = Playlist.objects.create(name='Mix', owner=self.user)
+        other = Playlist.objects.create(name='Other', owner=self.user)
+        for p in (playlist, other):
+            PlaylistItem.objects.create(playlist=p, track=self.a, order=0)
+        items = self.client.get(f'/api/playlists/{playlist.id}/').json()['items']
+        self.assertCountEqual(items[0]['playlist_ids'], [playlist.id, other.id])
+
+    def test_search_finds_names_and_authors_in_any_word_order(self):
+        book = Playlist.objects.create(name='Pride and Prejudice', owner=self.user)
+        Playlist.objects.create(name='Mix', owner=self.user)
+        chapter = self.make_track(self.user, 'Chapter 1', artist='Jane Austen')
+        PlaylistItem.objects.create(playlist=book, track=chapter, order=0)
+        for search in ('prejudice pride', 'austen jane'):
+            results = self.client.get('/api/playlists/', {'paged': 1, 'search': search}).json()['results']
+            self.assertEqual([p['id'] for p in results], [book.id])
+        results = self.client.get('/api/tracks/', {'search': 'austen chapter'}).json()['results']
+        self.assertEqual([t['id'] for t in results], [chapter.id])
+
     def test_toggle_appends_after_default_order_items(self):
         # Items created with the field default order leave no room to append.
         playlist = Playlist.objects.create(name='Mix', owner=self.user)

@@ -1,17 +1,19 @@
-// Transcripts dashboard (port of transcript_list.html): every transcript of
-// the user's tracks, newest first, 20 per page, with status badges, local
-// timestamps and the per-row actions (edit track, export, cancel, retry).
+// Transcripts: every transcript of the user's tracks, newest first, 20 per
+// page, with its status and actions (edit track, export, cancel, retry).
 // While any row on the page is pending or processing, the page is re-fetched
 // every 5 s so statuses and actions update without a reload.
 
 import { useCallback, useEffect, useState } from 'react';
-import { useSearchParams } from 'react-router';
+import { Link, useSearchParams } from 'react-router';
+import { ApiError } from '../api/client';
 import { listTranscripts } from '../api/endpoints';
 import type { Paginated, Transcript, TranscriptListItem } from '../api/types';
+import CoverArt from '../components/CoverArt';
+import { EmptyState, ErrorAlert, RowsSkeleton } from '../components/PageParts';
 import Pagination, { pageHref } from '../components/tracks/Pagination';
 import { isTranscriptActive, TranscriptActionsDropdown } from '../components/tracks/TranscriptActions';
 import TranscriptStatusBadge from '../components/tracks/TranscriptStatusBadge';
-import { formatDateTime } from '../lib/format';
+import { formatAgo, formatDateTime } from '../lib/format';
 import { usePolling } from '../lib/usePolling';
 
 const POLL_INTERVAL_MS = 5000;
@@ -36,7 +38,7 @@ export default function TranscriptsPage() {
       })
       .catch((err: unknown) => {
         if (cancelled) return;
-        setError(err instanceof Error && err.message ? err.message : 'Could not load transcripts.');
+        setError(err instanceof ApiError ? err.message : "Couldn't load transcripts.");
       })
       .finally(() => !cancelled && setLoading(false));
     return () => {
@@ -47,7 +49,7 @@ export default function TranscriptsPage() {
   const anyActive = data?.results.some((item) => isTranscriptActive(item.transcript.status)) ?? false;
 
   // Poll while something on this page is queued or running. A poll that was
-  // already out when the user cancelled/retried is dropped (invalidatePolls),
+  // already out when the user canceled/retried is dropped (invalidatePolls),
   // so it can't flip the row back to its old status.
   const fetchPage = useCallback(() => listTranscripts(page), [page]);
   const invalidatePolls = usePolling(anyActive, POLL_INTERVAL_MS, fetchPage, setData);
@@ -70,78 +72,64 @@ export default function TranscriptsPage() {
 
   return (
     <>
-      <h2>Transcripts Dashboard</h2>
+      <div className="page-head">
+        <h1>Transcripts</h1>
+      </div>
 
-      {error && (
-        <div className="alert alert-danger d-flex justify-content-between align-items-center" role="alert">
-          <span>{error}</span>
-          <button type="button" className="btn btn-sm btn-outline-danger" onClick={() => setReloadKey((k) => k + 1)}>
-            Retry
-          </button>
-        </div>
-      )}
+      {error && <ErrorAlert message={error} onRetry={() => setReloadKey((k) => k + 1)} />}
 
-      {!data && loading ? (
-        <div className="text-center my-5">
-          <div className="spinner-border text-secondary" role="status">
-            <span className="visually-hidden">Loading...</span>
-          </div>
-        </div>
+      {!data ? (
+        loading && <RowsSkeleton />
+      ) : data.results.length === 0 ? (
+        <EmptyState icon="fa-align-left" title="No transcripts yet">
+          Add one when you upload or edit a track.
+        </EmptyState>
       ) : (
-        data && (
-          <div className="table-responsive" style={{ opacity: loading ? 0.6 : 1 }}>
-            <table className="table table-striped">
-              <thead>
-                <tr>
-                  <th>Track</th>
-                  <th>Status</th>
-                  <th>Created</th>
-                  <th>Processing Started</th>
-                  <th>Updated</th>
-                  <th className="text-end">Actions</th>
-                </tr>
-              </thead>
-              <tbody>
-                {data.results.length === 0 ? (
-                  <tr>
-                    <td colSpan={6} className="text-center">
-                      No transcripts found.
-                    </td>
-                  </tr>
-                ) : (
-                  data.results.map(({ track, transcript }) => (
-                    <tr key={track.id} data-track-id={track.id}>
-                      <td>{track.name}</td>
-                      <td className="status-cell">
+        <>
+          <ul className={`track-list${loading ? ' is-refreshing' : ''}`}>
+            {data.results.map(({ track, transcript }) => (
+              <li key={track.id} className="track-row" data-track-id={track.id}>
+                <Link to={`/track/${track.id}/edit/`} className="track-body pe-2 plain-link">
+                  <CoverArt src={track.icon_url} kind={track.type} size={48} />
+                  <div className="flex-grow-1 min-w-0">
+                    <div className="track-name">{track.name}</div>
+                    <div
+                      className="track-sub"
+                      title={[
+                        `Created ${formatDateTime(transcript.created_at)}`,
+                        transcript.processing_started_at && `Started ${formatDateTime(transcript.processing_started_at)}`,
+                      ]
+                        .filter(Boolean)
+                        .join('\n')}
+                    >
+                      <span className="status-cell grow">
                         <TranscriptStatusBadge status={transcript.status} errorMessage={transcript.error_message} />
-                      </td>
-                      <td>{formatDateTime(transcript.created_at)}</td>
-                      <td>{formatDateTime(transcript.processing_started_at)}</td>
-                      <td>{formatDateTime(transcript.updated_at)}</td>
-                      <td className="text-end actions-cell">
-                        <TranscriptActionsDropdown
-                          trackId={track.id}
-                          status={transcript.status}
-                          exportUrl={transcript.export_url}
-                          showEditTrack
-                          onChange={onTranscriptChange}
-                        />
-                      </td>
-                    </tr>
-                  ))
-                )}
-              </tbody>
-            </table>
-            <Pagination
-              page={data.page}
-              numPages={data.num_pages}
-              hasPrevious={data.has_previous}
-              hasNext={data.has_next}
-              hrefFor={(p) => pageHref(searchParams, p)}
-              ariaLabel="Transcript pagination"
-            />
-          </div>
-        )
+                      </span>
+                      <span>{formatAgo(transcript.updated_at)}</span>
+                    </div>
+                  </div>
+                </Link>
+                <div className="actions-cell">
+                  <TranscriptActionsDropdown
+                    trackId={track.id}
+                    status={transcript.status}
+                    exportUrl={transcript.export_url}
+                    showEditTrack
+                    onChange={onTranscriptChange}
+                  />
+                </div>
+              </li>
+            ))}
+          </ul>
+          <Pagination
+            page={data.page}
+            numPages={data.num_pages}
+            hasPrevious={data.has_previous}
+            hasNext={data.has_next}
+            hrefFor={(p) => pageHref(searchParams, p)}
+            ariaLabel="Transcript pagination"
+          />
+        </>
       )}
     </>
   );

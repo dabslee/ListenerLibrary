@@ -85,16 +85,14 @@ class Command(BaseCommand):
                     # Subprocess failed
                     transcript.refresh_from_db()
                     if transcript.status == 'processing':
-                        transcript.status = 'failed'
-                        transcript.error_message = f"Transcription subprocess failed with return code {return_code}."
+                        transcript.give_up(f"Transcription subprocess failed with return code {return_code}.")
                         transcript.save()
                     self.stdout.write(self.style.ERROR(f"Error processing {transcript.track.name}: return code {return_code}"))
 
         except Exception as e:
             transcript.refresh_from_db()
             if transcript.status == 'processing':
-                transcript.status = 'failed'
-                transcript.error_message = f"Worker error: {str(e)}"
+                transcript.give_up(f"Worker error: {str(e)}")
                 transcript.save()
             self.stdout.write(self.style.ERROR(f"Worker exception processing {transcript.track.name}: {e}"))
 

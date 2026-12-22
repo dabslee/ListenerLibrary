@@ -6,6 +6,7 @@
 
 import { createContext, useContext } from 'react';
 import type { PlaybackState, PlaylistRef, Track } from '../api/types';
+import type { RepeatMode } from './logic';
 
 /**
  * What the player needs to play something. A full Track from the API fits;
@@ -19,6 +20,8 @@ export type PlayableTrack = Pick<Track, 'id' | 'name' | 'artist' | 'type' | 'dur
    * progress; without it the player falls back to heuristics.
    */
   position_recorded_at_ms?: number | null;
+  /** False for a track someone shared. */
+  is_owner?: boolean;
 };
 
 export interface PlayOptions {
@@ -30,6 +33,8 @@ export interface PlayOptions {
   exactPosition?: boolean;
   /** Override the start position (seconds). */
   position?: number;
+  /** playPlaylist: turn shuffle on and start with a random track. */
+  shuffle?: boolean;
 }
 
 export interface RemoteDevice {
@@ -57,6 +62,9 @@ export interface SleepTimerApi {
   start(minutes: number): void;
   cancel(): void;
   togglePause(): void;
+  /** Stop when the current track ends (instead of after some minutes). */
+  stopAtEnd: boolean;
+  setStopAtEnd(on: boolean): void;
 }
 
 export interface PlayerApi {
@@ -66,10 +74,23 @@ export interface PlayerApi {
   /** Current play order (shuffled when shuffle is on); [] outside a playlist. */
   queue: PlayableTrack[];
   queueIndex: number;
+  /** Tracks queued by hand on this device: they play next, before `queue` goes on. */
+  upNext: PlayableTrack[];
   isPlaying: boolean;
   shuffle: boolean;
+  repeat: RepeatMode;
+  /** Remembered separately for music and for podcasts/audiobooks. */
   playbackRate: number;
+  /** 0 to 1. */
+  volume: number;
+  muted: boolean;
   hasPrev: boolean;
+  /** False for podcasts and books, which play in order. */
+  canShuffle: boolean;
+  /** The current track was queued by hand; `queue` goes on after `queueIndex`. */
+  playingQueued: boolean;
+  /** Everything was played, up to the end of the last track: starting again starts over. */
+  ended: boolean;
   hasNext: boolean;
   /** Set while the state shown came from another device and this one hasn't taken over. */
   remoteDevice: RemoteDevice | null;
@@ -78,7 +99,11 @@ export interface PlayerApi {
   deviceName: string;
 
   // --- playback actions ---
+  /** Call before fetching something to play; the check it returns is false once something else was started. */
+  claimStart(): () => boolean;
   playTrack(track: PlayableTrack, opts?: PlayOptions): void;
+  /** If the track is the one in the player, play/pause it; false when it isn't. */
+  toggleIfCurrent(trackId: number): boolean;
   playPlaylist(playlist: PlaylistRef, tracks: PlayableTrack[], startIndex?: number, opts?: PlayOptions): void;
   /** Load a server state (e.g. a bookmark). Autoplays by default. */
   loadPlaybackState(state: PlaybackState, opts?: { autoplay?: boolean }): void;
@@ -91,18 +116,33 @@ export interface PlayerApi {
   next(): void;
   prev(): void;
   toggleShuffle(): void;
+  /** off -> all -> one -> off (music only). */
+  cycleRepeat(): void;
   setPlaybackRate(rate: number): void;
+  setVolume(volume: number): void;
+  toggleMute(): void;
+
+  // --- queue ---
+  /** Play this entry of `queue` (or, with 'upNext', of the hand-queued tracks) now. */
+  jumpTo(index: number, list?: 'queue' | 'upNext'): void;
+  /** Queue a track right after the current one, or after the others queued by hand. */
+  enqueue(track: PlayableTrack, where: 'next' | 'last'): void;
+  /** Tell the player what is in a playlist now, in case it is playing it. */
+  syncPlaylist(playlist: PlaylistRef, items: readonly PlayableTrack[]): void;
+  /** Tell the player a track was edited. */
+  syncTrack(track: PlayableTrack): void;
+  /** Tell the player a track was deleted. */
+  forgetTrack(trackId: number): void;
+  removeFromUpNext(index: number): void;
+  clearUpNext(): void;
+  /** Mark a podcast episode or chapter as played (or not started). */
+  markPlayed(track: PlayableTrack, played: boolean): void;
 
   /**
    * Best-known progress for a podcast: live/local position, else `fallback`
    * (the server value). Pass the server value's recorded_at when known.
    */
   getPodcastPosition(trackId: number, fallback: number, fallbackRecordedAtMs?: number | null): number;
-
-  // --- sleep timer (stable; the countdown itself is in useSleepTimerControls()) ---
-  startSleepTimer(minutes: number): void;
-  cancelSleepTimer(): void;
-  toggleSleepTimerPause(): void;
 
   // --- misc ---
   setDeviceName(name: string): void;
@@ -112,7 +152,9 @@ export interface PlayerApi {
 /** The playback actions alone. All stable: the value never changes. */
 export type PlayerActions = Pick<
   PlayerApi,
+  | 'claimStart'
   | 'playTrack'
+  | 'toggleIfCurrent'
   | 'playPlaylist'
   | 'loadPlaybackState'
   | 'play'
@@ -123,7 +165,18 @@ export type PlayerActions = Pick<
   | 'next'
   | 'prev'
   | 'toggleShuffle'
+  | 'cycleRepeat'
   | 'setPlaybackRate'
+  | 'setVolume'
+  | 'toggleMute'
+  | 'jumpTo'
+  | 'enqueue'
+  | 'removeFromUpNext'
+  | 'syncPlaylist'
+  | 'syncTrack'
+  | 'forgetTrack'
+  | 'clearUpNext'
+  | 'markPlayed'
 >;
 
 /** Fast-changing time info, split out so lists don't re-render 4x a second. */

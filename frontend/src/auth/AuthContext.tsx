@@ -1,10 +1,11 @@
 // Session state for the SPA. On load it asks /api/session/ (which also sets
 // the CSRF cookie); any 401 from the API flips the app back to logged-out.
 
-import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { onUnauthorized } from '../api/client';
 import * as endpoints from '../api/endpoints';
 import type { User } from '../api/types';
+import { flushLook, forgetLook, lookVersion, syncLook } from '../lib/look';
 import { useOnlineStatus } from '../offline';
 
 interface AuthState {
@@ -12,15 +13,20 @@ interface AuthState {
   user: User | null | undefined;
   /** true when the session probe failed for network reasons (offline) */
   offline: boolean;
+  /** Why nobody is signed in anymore; null before anyone was. */
+  ended: 'logout' | 'expired' | null;
   login(username: string, password: string): Promise<void>;
   register(username: string, password1: string, password2: string): Promise<void>;
   logout(): Promise<void>;
   refresh(): Promise<void>;
+  /** After the user changed something about themselves (their picture). */
+  updateUser(user: User): void;
 }
 
 const AuthContext = createContext<AuthState | null>(null);
 
 const CACHED_USER_KEY = 'll-user';
+const LOOK_REFRESH_MS = 60_000;
 
 /**
  * How long the session probe may take before the app starts without it. A
@@ -51,19 +57,33 @@ function writeCachedUser(user: User | null) {
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<User | null | undefined>(undefined);
   const [offline, setOffline] = useState(false);
+  const [ended, setEnded] = useState<AuthState['ended']>(null);
+  const signedIn = useRef(false);
+  useEffect(() => {
+    signedIn.current = !!user;
+  }, [user]);
 
   const applyUser = useCallback((u: User | null) => {
     setUser(u);
     writeCachedUser(u);
   }, []);
+  /** Who the server says is signed in; `since` as for syncLook. */
+  const applySession = useCallback(
+    (u: User | null, since: number) => {
+      syncLook(u, since);
+      applyUser(u);
+    },
+    [applyUser],
+  );
 
   const refresh = useCallback(async () => {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), SESSION_PROBE_TIMEOUT_MS);
+    const since = lookVersion();
     try {
       const s = await endpoints.getSession({ signal: controller.signal });
       setOffline(false);
-      applyUser(s.authenticated ? s.user : null);
+      applySession(s.authenticated ? s.user : null, since);
     } catch {
       // Network failure or no answer in time (offline PWA launch): keep the
       // last known user so downloads and locally-saved playback still work.
@@ -72,7 +92,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     } finally {
       clearTimeout(timer);
     }
-  }, [applyUser]);
+  }, [applySession]);
 
   useEffect(() => {
     void refresh();
@@ -87,34 +107,67 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return () => window.removeEventListener('online', retry);
   }, [offline, refresh]);
 
-  useEffect(() => onUnauthorized(() => applyUser(null)), [applyUser]);
+  useEffect(
+    () =>
+      onUnauthorized(() => {
+        if (signedIn.current) setEnded('expired');
+        applySession(null, lookVersion());
+      }),
+    [applySession],
+  );
+
+  // An app left open picks up a look changed on another device when the user
+  // comes back to it.
+  const userId = user?.id;
+  useEffect(() => {
+    if (userId === undefined) return;
+    let last = Date.now();
+    const onVisible = () => {
+      if (document.visibilityState !== 'visible' || Date.now() - last < LOOK_REFRESH_MS) return;
+      last = Date.now();
+      const since = lookVersion();
+      endpoints
+        .getSession()
+        .then((s) => {
+          if (s.user?.id === userId) syncLook(s.user, since);
+        })
+        .catch(() => {});
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => document.removeEventListener('visibilitychange', onVisible);
+  }, [userId]);
 
   const value = useMemo<AuthState>(
     () => ({
       user,
       offline,
+      ended,
       refresh,
+      updateUser: applyUser,
       async login(username, password) {
         const r = await endpoints.login(username, password);
         setOffline(false);
-        applyUser(r.user);
+        applySession(r.user, lookVersion());
       },
       async register(username, p1, p2) {
         const r = await endpoints.register(username, p1, p2);
         setOffline(false);
-        applyUser(r.user);
+        applySession(r.user, lookVersion());
       },
       async logout() {
+        await flushLook();
         try {
           await endpoints.logout();
         } finally {
+          forgetLook();
+          setEnded('logout');
           applyUser(null);
           // Re-fetch a fresh CSRF cookie for the next login.
           void endpoints.getSession().catch(() => {});
         }
       },
     }),
-    [user, offline, refresh, applyUser],
+    [user, offline, ended, refresh, applyUser, applySession],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

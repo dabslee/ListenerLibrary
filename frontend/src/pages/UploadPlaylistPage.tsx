@@ -7,10 +7,13 @@ import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Link, useNavigate } from 'react-router';
 import { ApiError } from '../api/client';
 import type { PlaylistSummary, TrackType } from '../api/types';
-import FieldErrors, { fieldLabel } from '../components/FieldErrors';
+import FieldErrors, { errorProps, fieldLabel } from '../components/FieldErrors';
 import { useToast } from '../components/Toasts';
 import { formatBytes } from '../lib/format';
+import { TRACK_TYPES } from '../lib/media';
 import { readMp4Tags } from '../lib/mp4Tags';
+import { CANCELS_UPLOAD, useLeaveWarning } from '../lib/useLeaveWarning';
+import { useShowErrors } from '../lib/useShowErrors';
 import { uploadWithProgress } from '../lib/upload';
 
 const AUDIO_EXT = /\.(mp3|m4a|m4b|aac|wav|flac|ogg|oga|opus|wma|aif|aiff|webm|mp4)$/i;
@@ -119,9 +122,8 @@ export default function UploadPlaylistPage() {
       setDefaultIcon(cover);
       showInInput(iconInputRef.current, cover);
     }
-    // Audiobooks are podcasts (so each chapter remembers its position).
-    if (next && !prev && v.defaultType === 'song') setDefaultType('podcast');
-    if (!next && prev && v.defaultType === 'podcast') setDefaultType('song');
+    if (next && !prev && v.defaultType === 'song') setDefaultType('audiobook');
+    if (!next && prev && v.defaultType === 'audiobook') setDefaultType('song');
     autofillRef.current = next;
     setAutofill(next);
   };
@@ -139,15 +141,10 @@ export default function UploadPlaylistPage() {
     });
   };
 
-  // Leaving the page cancels the upload (as it did with the old full-page
-  // form); warn before a reload/close while it runs.
   useEffect(() => () => abortRef.current?.abort(), []);
-  useEffect(() => {
-    if (!uploading) return;
-    const onBeforeUnload = (e: BeforeUnloadEvent) => e.preventDefault();
-    window.addEventListener('beforeunload', onBeforeUnload);
-    return () => window.removeEventListener('beforeunload', onBeforeUnload);
-  }, [uploading]);
+  useLeaveWarning(uploading ? CANCELS_UPLOAD : files.length ? 'Leave without uploading these files?' : null);
+  const formRef = useRef<HTMLFormElement>(null);
+  useShowErrors(formRef, errors);
 
   const pickFiles = (list: FileList | null) => {
     const picked = sortFiles(Array.from(list ?? []));
@@ -165,8 +162,9 @@ export default function UploadPlaylistPage() {
     if (filesInputRef.current) filesInputRef.current.value = '';
     // Default the playlist name to the folder's name.
     const folder = all[0]?.webkitRelativePath.split('/')[0];
-    if (folder && !name.trim()) setName(folder);
     autofillFrom(audio);
+    // After the autofill, which clears a name nobody typed.
+    if (folder && !name.trim()) setName(folder);
   };
 
   const onSubmit = async (e: FormEvent) => {
@@ -189,7 +187,7 @@ export default function UploadPlaylistPage() {
     setPercent(0);
     setErrors(null);
     try {
-      await uploadWithProgress<{ playlist: PlaylistSummary }>(
+      const res = await uploadWithProgress<{ playlist: PlaylistSummary }>(
         '/api/playlists/upload/',
         form,
         (p) => {
@@ -198,13 +196,13 @@ export default function UploadPlaylistPage() {
         controller.signal,
       );
       setComplete(true);
-      toast('Playlist uploaded successfully!', 'success');
-      navigate('/playlists/');
+      toast('Playlist uploaded.', 'success');
+      navigate(res?.playlist ? `/playlists/${res.playlist.id}/` : '/playlists/', { replace: true });
     } catch (err) {
       if (controller.signal.aborted) return; // page left mid-upload
       if (err instanceof ApiError && err.status === 0) {
         setErrors({
-          __all__: ['An error occurred during the upload. Please check your network connection and try again.'],
+          __all__: ['Upload failed. Check your connection and try again.'],
         });
       } else if (err instanceof ApiError) {
         setErrors(Object.keys(err.errors).length ? err.errors : { __all__: [err.message] });
@@ -221,194 +219,194 @@ export default function UploadPlaylistPage() {
   // Once every byte is sent the server still has to save the files (and split
   // any audiobooks, which can take a while), so say so instead of sitting at 100%.
   const processing = uploading && !complete && percent >= 100;
-  const errorEntries = errors ? Object.entries(errors) : [];
+  // Name and artist errors show under their fields.
+  const otherErrors = Object.entries(errors ?? {}).filter(([field]) => field !== 'name' && field !== 'artist');
 
   return (
-    <div className="container mt-4">
-      <div className="card">
-        <div className="card-header">
-          <h2>Upload New Playlist</h2>
-        </div>
-        <div className="card-body">
-          <form id="upload-form" onSubmit={onSubmit}>
-            <fieldset disabled={uploading}>
-              <div className="mb-3">
-                <label htmlFor="id_name" className="form-label">
-                  Playlist Name
-                </label>
-                <input
-                  type="text"
-                  id="id_name"
-                  className={`form-control${errors?.name ? ' is-invalid' : ''}`}
-                  maxLength={255}
-                  required
-                  value={name}
-                  onChange={(e) => setName(e.target.value)}
-                />
-                <FieldErrors messages={errors?.name} />
-              </div>
-              <div className="mb-3">
-                <label htmlFor="id_artist" className="form-label">
-                  Artist (Optional)
-                </label>
-                <input
-                  type="text"
-                  id="id_artist"
-                  className={`form-control${errors?.artist ? ' is-invalid' : ''}`}
-                  maxLength={255}
-                  aria-describedby="artist-help"
-                  value={artist}
-                  onChange={(e) => setArtist(e.target.value)}
-                />
-                <small id="artist-help" className="form-text text-muted">
-                  Set on every track. Leave blank to keep each file's own artist.
-                </small>
-                <FieldErrors messages={errors?.artist} />
-              </div>
-              <div className="mb-3">
-                <label htmlFor="id_image" className="form-label">
-                  Playlist Image
-                </label>
-                <input
-                  ref={imageInputRef}
-                  type="file"
-                  id="id_image"
-                  accept="image/*"
-                  className="form-control"
-                  onChange={(e) => setImage(e.target.files?.[0] ?? null)}
-                />
-              </div>
-              <div className="mb-3">
-                <label htmlFor="id_tracks" className="form-label">
-                  Track Files
-                </label>
-                <input
-                  ref={filesInputRef}
-                  type="file"
-                  id="id_tracks"
-                  multiple
-                  className="form-control"
-                  aria-describedby="tracks-help"
-                  onChange={(e) => pickFiles(e.target.files)}
-                />
-                <small id="tracks-help" className="form-text text-muted">
-                  Pick one or more audio files, or an <strong>.m4b</strong> audiobook to split it into one track per
-                  chapter.
-                </small>
-                {autofill && (
-                  <div className="small text-success mt-1" id="autofill-note">
-                    <i className="fas fa-wand-magic-sparkles me-1"></i>
-                    Filled in the playlist details from {autofill.source}
-                    {autofill.cover ? ', including its cover art' : ''}. Change anything you like.
-                  </div>
-                )}
-                <div className="mt-2">
-                  <button
-                    type="button"
-                    className="btn btn-outline-secondary btn-sm"
-                    onClick={() => folderInputRef.current?.click()}
-                  >
-                    <i className="fas fa-folder-open me-1"></i>Choose a folder instead
-                  </button>
-                  {/* webkitdirectory isn't in React's input props, so set it on the element. */}
-                  <input
-                    ref={(el) => {
-                      folderInputRef.current = el;
-                      el?.setAttribute('webkitdirectory', '');
-                    }}
-                    type="file"
-                    multiple
-                    className="d-none"
-                    onChange={(e) => pickFolder(e.target.files)}
-                  />
-                </div>
-                {files.length > 0 && (
-                  <div className="mt-2 small">
-                    <div className="text-muted">
-                      {files.length} file{files.length === 1 ? '' : 's'} ({formatBytes(totalSize)}), added in this
-                      order
-                      {skipped > 0 && `; skipped ${skipped} non-audio file${skipped === 1 ? '' : 's'}`}:
-                    </div>
-                    <ol className="mb-0 ps-4 overflow-auto" style={{ maxHeight: 160 }}>
-                      {files.map((f) => (
-                        <li key={pathOf(f)} className="text-truncate">
-                          {f.name}
-                          {isAudiobook(f) && <span className="text-muted"> (split into chapters)</span>}
-                        </li>
-                      ))}
-                    </ol>
-                  </div>
-                )}
-              </div>
-              <div className="mb-3">
-                <label htmlFor="id_default_track_icon" className="form-label">
-                  Default Track Icon (Optional)
-                </label>
-                <input
-                  ref={iconInputRef}
-                  type="file"
-                  id="id_default_track_icon"
-                  accept="image/*"
-                  className="form-control"
-                  onChange={(e) => setDefaultIcon(e.target.files?.[0] ?? null)}
-                />
-              </div>
-              <div className="mb-3">
-                <label htmlFor="id_default_track_type" className="form-label">
-                  Default Track Type
-                </label>
-                <select
-                  id="id_default_track_type"
-                  className="form-select"
-                  value={defaultType}
-                  onChange={(e) => setDefaultType(e.target.value as TrackType)}
-                >
-                  <option value="song">Song</option>
-                  <option value="podcast">Podcast</option>
-                </select>
-              </div>
-            </fieldset>
-
-            {errorEntries.length > 0 && (
-              <div className="alert alert-danger" role="alert">
-                {errorEntries.flatMap(([field, msgs]) =>
-                  // Name and artist errors already show under their fields.
-                  field === 'name' || field === 'artist'
-                    ? []
-                    : msgs.map((m) => (
-                        <p key={`${field}:${m}`} className="mb-0">
-                          {field === '__all__' ? '' : `${fieldLabel(field)}: `}
-                          {m}
-                        </p>
-                      )),
-                )}
-              </div>
-            )}
-
-            {uploading && (
-              <div className="progress mt-3">
-                <div
-                  className={`progress-bar${complete ? ' bg-success' : ''}${processing ? ' progress-bar-striped progress-bar-animated' : ''}`}
-                  role="progressbar"
-                  style={{ width: `${complete ? 100 : percent}%` }}
-                  aria-valuenow={complete ? 100 : percent}
-                  aria-valuemin={0}
-                  aria-valuemax={100}
-                >
-                  {complete ? 'Upload Complete!' : processing ? 'Processing...' : `${percent}%`}
-                </div>
-              </div>
-            )}
-
-            <button type="submit" id="upload-button" className="btn btn-primary mt-3 me-1" disabled={uploading}>
-              {uploading ? 'Uploading...' : 'Upload Playlist'}
-            </button>
-            <Link to="/playlists/" className="btn btn-secondary mt-3">
-              Cancel
-            </Link>
-          </form>
-        </div>
+    <div className="page-narrow">
+      <div className="page-head">
+        <h1>Upload a playlist</h1>
+        <Link to="/upload/">Upload a track</Link>
       </div>
+      <form id="upload-form" ref={formRef} onSubmit={onSubmit}>
+        <fieldset className="panel" disabled={uploading}>
+          <div className="mb-3">
+            <label htmlFor="id_name" className="form-label">
+              Name
+            </label>
+            <input
+              type="text"
+              id="id_name"
+              className={`form-control${errors?.name ? ' is-invalid' : ''}`}
+              {...errorProps('id_name', errors?.name)}
+              maxLength={255}
+              required
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+            />
+            <FieldErrors id="id_name" messages={errors?.name} />
+          </div>
+          <div className="mb-3">
+            <label htmlFor="id_artist" className="form-label">
+              Artist or author (optional)
+            </label>
+            <input
+              type="text"
+              id="id_artist"
+              className={`form-control${errors?.artist ? ' is-invalid' : ''}`}
+              maxLength={255}
+              aria-invalid={errors?.artist ? true : undefined}
+              aria-describedby={errors?.artist ? 'id_artist-errors artist-help' : 'artist-help'}
+              value={artist}
+              onChange={(e) => setArtist(e.target.value)}
+            />
+            <small id="artist-help" className="form-text text-muted">
+              Applies to every track. Leave blank to use each file's tags.
+            </small>
+            <FieldErrors id="id_artist" messages={errors?.artist} />
+          </div>
+          <div className="mb-3">
+            <label htmlFor="id_image" className="form-label">
+              Cover image (optional)
+            </label>
+            <input
+              ref={imageInputRef}
+              type="file"
+              id="id_image"
+              accept="image/*"
+              className="form-control"
+              onChange={(e) => setImage(e.target.files?.[0] ?? null)}
+            />
+          </div>
+          <div className="mb-3">
+            <label htmlFor="id_tracks" className="form-label">
+              Audio files
+            </label>
+            <input
+              ref={filesInputRef}
+              type="file"
+              id="id_tracks"
+              multiple
+              className="form-control"
+              aria-describedby="tracks-help"
+              onChange={(e) => pickFiles(e.target.files)}
+            />
+            <small id="tracks-help" className="form-text text-muted">
+              Audio files, or an .m4b audiobook (split into chapters).
+            </small>
+            {autofill && (
+              <div className="small text-success mt-1" id="autofill-note">
+                <i className="fas fa-wand-magic-sparkles me-1"></i>
+                Details{autofill.cover ? ' and cover' : ''} filled in from {autofill.source}
+              </div>
+            )}
+            <div className="mt-2">
+              <button
+                type="button"
+                className="btn btn-outline-secondary btn-sm"
+                onClick={() => folderInputRef.current?.click()}
+              >
+                <i className="fas fa-folder-open me-1"></i>Choose a folder instead
+              </button>
+              {/* webkitdirectory isn't in React's input props, so set it on the element. */}
+              <input
+                ref={(el) => {
+                  folderInputRef.current = el;
+                  el?.setAttribute('webkitdirectory', '');
+                }}
+                type="file"
+                multiple
+                className="d-none"
+                onChange={(e) => pickFolder(e.target.files)}
+              />
+            </div>
+            {files.length > 0 && (
+              <div className="mt-2 small">
+                <div className="text-muted">
+                  {files.length} file{files.length === 1 ? '' : 's'} ({formatBytes(totalSize)}), added in this
+                  order
+                  {skipped > 0 && `; skipped ${skipped} non-audio file${skipped === 1 ? '' : 's'}`}:
+                </div>
+                <ol className="mb-0 ps-4 overflow-auto" style={{ maxHeight: 160 }}>
+                  {files.map((f) => (
+                    <li key={pathOf(f)} className="text-truncate">
+                      {f.name}
+                      {isAudiobook(f) && <span className="text-muted"> (split into chapters)</span>}
+                    </li>
+                  ))}
+                </ol>
+              </div>
+            )}
+          </div>
+          <div className="mb-3">
+            <label htmlFor="id_default_track_icon" className="form-label">
+              Cover for each track (optional)
+            </label>
+            <input
+              ref={iconInputRef}
+              type="file"
+              id="id_default_track_icon"
+              accept="image/*"
+              className="form-control"
+              onChange={(e) => setDefaultIcon(e.target.files?.[0] ?? null)}
+            />
+          </div>
+          <div className="mb-3">
+            <label htmlFor="id_default_track_type" className="form-label">
+              Type
+            </label>
+            <select
+              id="id_default_track_type"
+              className="form-select"
+              value={defaultType}
+              onChange={(e) => setDefaultType(e.target.value as TrackType)}
+            >
+              {TRACK_TYPES.map((t) => (
+                <option key={t.value} value={t.value}>
+                  {t.value === 'song' ? 'Music' : t.label}
+                </option>
+              ))}
+            </select>
+          </div>
+        </fieldset>
+
+        {otherErrors.length > 0 && (
+          <div className="alert alert-danger" role="alert">
+            {otherErrors.flatMap(([field, msgs]) =>
+              msgs.map((m) => (
+                <p key={`${field}:${m}`} className="mb-0">
+                  {field === '__all__' ? '' : `${fieldLabel(field)}: `}
+                  {m}
+                </p>
+              )),
+            )}
+          </div>
+        )}
+
+        {uploading && (
+          <div className="progress mb-3">
+            <div
+              className={`progress-bar${complete ? ' bg-success' : ''}${processing ? ' progress-bar-striped progress-bar-animated' : ''}`}
+              role="progressbar"
+              style={{ width: `${complete ? 100 : percent}%` }}
+              aria-valuenow={complete ? 100 : percent}
+              aria-valuemin={0}
+              aria-valuemax={100}
+            >
+              {complete ? 'Done' : processing ? 'Processing…' : `${percent}%`}
+            </div>
+          </div>
+        )}
+
+        <div className="d-flex flex-wrap gap-2">
+          <button type="submit" id="upload-button" className="btn btn-primary btn-lg fs-6" disabled={uploading}>
+            {uploading ? 'Uploading…' : 'Upload playlist'}
+          </button>
+          <Link to="/playlists/" className="btn btn-secondary btn-lg fs-6" data-leave={uploading ? undefined : ''}>
+            Cancel
+          </Link>
+        </div>
+      </form>
     </div>
   );
 }

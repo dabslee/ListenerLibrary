@@ -17,7 +17,7 @@ vi.mock('../api/endpoints', () => ({
   getPlaylist: vi.fn(),
 }));
 
-import { getPlayback, postPlayback } from '../api/endpoints';
+import { getPlayback, getPlaylist, postPlayback } from '../api/endpoints';
 
 const song = (id: number): PlayableTrack => ({
   id,
@@ -132,6 +132,8 @@ function ageActions() {
 
 async function waitForPost(match: Partial<PlaybackUpdate>) {
   await vi.waitFor(() => expect(posts).toContainEqual(expect.objectContaining(match)), { timeout: POST_DEBOUNCE_MS * 6 });
+  // Its answer too: a read is ignored while a report is in flight.
+  await settle();
 }
 
 beforeEach(() => {
@@ -154,6 +156,84 @@ afterEach(() => {
 });
 
 describe('quiet pauses whose event never fires', () => {
+  it('says nothing about a broken track until the user wants to hear it', async () => {
+    await setup();
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    engine.loadPlaybackState(remoteState(song(1)), { autoplay: false });
+    audio.el.dispatchEvent(new Event('error'));
+    expect(snap.audioError).toBeNull();
+    engine.play();
+    audio.el.dispatchEvent(new Event('error'));
+    expect(snap.audioError).not.toBeNull();
+  });
+
+  it('knows when a playlist has been played to its end', async () => {
+    await setup();
+    engine.playPlaylist({ id: 5, name: 'Book' }, [song(1), song(2)], 1);
+    audio.flush();
+    expect(snap.ended).toBe(false);
+    audio.el.dispatchEvent(new Event('ended'));
+    expect(snap.ended).toBe(true);
+    engine.seek(3);
+    expect(snap.ended).toBe(false);
+  });
+
+  it('takes on changes to the playlist it is playing', async () => {
+    await setup();
+    const book = { id: 5, name: 'Mix' };
+    engine.playPlaylist(book, [song(1), song(2), song(3)], 1);
+    engine.syncPlaylist(book, [song(3), song(2), { ...song(4), name: 'New' }]);
+    expect(snap.queue.map((t) => t.id)).toEqual([3, 2, 4]);
+    expect(snap.index).toBe(1);
+    // The one playing is taken out: go on after the one before it.
+    engine.syncPlaylist({ ...book, name: 'Renamed' }, [song(3), song(4)]);
+    expect([snap.index, snap.playingQueued, snap.playlist?.name]).toEqual([0, true, 'Renamed']);
+    engine.next();
+    expect(snap.track?.id).toBe(4);
+    engine.syncPlaylist(book, [song(3), { ...song(4), type: 'podcast' }]);
+    expect(snap.track?.type).toBe('podcast');
+  });
+
+  it('goes on without a deleted track', async () => {
+    await setup();
+    const list = { id: 5, name: 'Mix' };
+    engine.playPlaylist(list, [song(1), song(2), song(3)], 1);
+    audio.flush();
+    engine.enqueue(song(3), 'next');
+    engine.forgetTrack(3);
+    expect([snap.track?.id, snap.upNext.length, snap.queue.map((t) => t.id)]).toEqual([2, 0, [1, 2]]);
+    engine.syncPlaylist(list, [song(1), song(2), song(4)]);
+    posts.length = 0;
+    engine.forgetTrack(2);
+    expect([snap.track?.id, snap.index, snap.queue.map((t) => t.id)]).toEqual([4, 1, [1, 4]]);
+    await waitForPost({ track_id: 4 });
+    expect(posts.some((p) => p.track_id === 2)).toBe(false);
+    // The last one: nothing is left to play.
+    engine.forgetTrack(4);
+    expect([snap.track, snap.playlist, snap.isPlaying, audio.el.getAttribute('src')]).toEqual([null, null, false, null]);
+  });
+
+  it('shows the new name of an edited track', async () => {
+    await setup();
+    engine.playPlaylist({ id: 5, name: 'Mix' }, [song(1), song(2)]);
+    engine.syncTrack({ ...song(2), name: 'B' });
+    engine.syncTrack({ ...song(1), name: 'A' });
+    expect([snap.track?.name, ...snap.queue.map((t) => t.name)]).toEqual(['A', 'A', 'B']);
+  });
+
+  it('pauses when another tab starts', async () => {
+    await setup();
+    engine.playTrack(song(1));
+    audio.flush();
+    const tab = new BroadcastChannel('ll-player');
+    tab.postMessage({ playing: 'someone else' });
+    await settle();
+    expect(snap.isPlaying).toBe(true);
+    tab.postMessage({ playing: `engine-test-${nextUser - 1}` });
+    await vi.waitFor(() => expect(snap.isPlaying).toBe(false));
+    tab.close();
+  });
+
   it('reports a user pause after switching tracks while playing', async () => {
     await setup();
     engine.playTrack(song(1));
@@ -386,5 +466,170 @@ describe('snapshots', () => {
     serverState = { ...serverState, recorded_at_ms: serverState.recorded_at_ms + 1 };
     await (engine as unknown as Internals).poll(false);
     expect(snap).toBe(before);
+  });
+});
+
+describe('queue, repeat and sleep at the end', () => {
+  const mix = { id: 5, name: 'Mix' };
+  const end = async () => {
+    // Let the start position be applied first.
+    await settle();
+    audio.setTime(200);
+    // A real element pauses itself at the end.
+    (audio.el as HTMLAudioElement).pause();
+    audio.flush();
+    audio.el.dispatchEvent(new Event('ended'));
+    audio.flush();
+  };
+
+  it('plays hand-queued tracks before going on with the playlist', async () => {
+    await setup();
+    engine.playPlaylist(mix, [song(1), song(2)]);
+    engine.enqueue(song(8), 'last');
+    engine.enqueue(song(9), 'next');
+    expect(snap.upNext.map((t) => t.id)).toEqual([9, 8]);
+    engine.next();
+    expect(snap.track?.id).toBe(9);
+    engine.next();
+    expect(snap.track?.id).toBe(8);
+    expect(snap.upNext).toEqual([]);
+    expect(snap.playlist?.id).toBe(5);
+    engine.next();
+    expect(snap.track?.id).toBe(2);
+  });
+
+  it('jumps within both lists, dropping the queued tracks skipped over', async () => {
+    await setup();
+    engine.playPlaylist(mix, [song(1), song(2), song(3)]);
+    [7, 8, 9].forEach((id) => engine.enqueue(song(id), 'last'));
+    engine.removeFromUpNext(0);
+    engine.jumpTo(1, 'upNext');
+    expect(snap.track?.id).toBe(9);
+    expect(snap.upNext).toEqual([]);
+    engine.jumpTo(2);
+    expect(snap.track?.id).toBe(3);
+  });
+
+  it('repeats a song, or the whole playlist', async () => {
+    await setup();
+    engine.playPlaylist(mix, [song(1), song(2)], 1);
+    audio.flush();
+    engine.cycleRepeat();
+    expect(snap.repeat).toBe('all');
+    await end();
+    expect(snap.track?.id).toBe(1);
+    engine.cycleRepeat();
+    expect(snap.repeat).toBe('one');
+    await end();
+    expect(snap.track?.id).toBe(1);
+    expect(audio.el.currentTime).toBe(0);
+    expect(audio.el.paused).toBe(false);
+  });
+
+  it('stops at the end of the track when asked, with the next one ready', async () => {
+    await setup();
+    engine.playPlaylist(mix, [song(1), song(2)]);
+    audio.flush();
+    engine.setStopAtEnd(true);
+    await end();
+    expect(snap.track?.id).toBe(2);
+    expect(audio.el.paused).toBe(true);
+    expect(snap.stopAtEnd).toBe(false);
+  });
+
+  it('goes back to the start of a song a few seconds in, then to the previous one', async () => {
+    await setup();
+    engine.playPlaylist(mix, [song(1), song(2)], 1);
+    audio.flush();
+    await settle();
+    audio.setTime(60);
+    audio.el.dispatchEvent(new Event('timeupdate'));
+    engine.prev();
+    expect(snap.track?.id).toBe(2);
+    expect(audio.el.currentTime).toBe(0);
+    engine.prev();
+    expect(snap.track?.id).toBe(1);
+  });
+});
+
+describe('spoken audio', () => {
+  it('remembers one speed for music and one for spoken audio', async () => {
+    await setup();
+    engine.playTrack(podcast(7));
+    engine.setPlaybackRate(1.5);
+    engine.playTrack(song(1));
+    expect(snap.playbackRate).toBe(1);
+    engine.playTrack({ ...podcast(8), type: 'audiobook' });
+    expect(snap.playbackRate).toBe(1.5);
+    expect(audio.el.playbackRate).toBe(1.5);
+  });
+
+  it('saves a finished episode at its end', async () => {
+    await setup();
+    engine.playTrack(podcast(7));
+    audio.flush();
+    await settle();
+    audio.setTime(3599);
+    audio.el.dispatchEvent(new Event('ended'));
+    await waitForPost({ track_id: 7, position: 3600 });
+    expect(engine.getPodcastPosition(7, 0)).toBe(3600);
+  });
+
+  it('marks an episode as played, and as not played, without touching playback', async () => {
+    await setup();
+    engine.playTrack(song(1));
+    engine.markPlayed(podcast(7), true);
+    expect(engine.getPodcastPosition(7, 100)).toBe(3600);
+    await waitForPost({ track_id: 7, position: 3600, podcast_only: true, mark_only: true });
+    engine.markPlayed(podcast(7), false);
+    expect(engine.getPodcastPosition(7, 100)).toBe(0);
+    expect(snap.track?.id).toBe(1);
+  });
+});
+
+describe('podcasts and books', () => {
+  const show = { id: 6, name: 'Show' };
+  const ids = () => snap.queue.map((t) => t.id);
+  const episodes = [1, 2, 3, 4, 5, 6, 7, 8].map((id) => podcast(id));
+
+  it('play in order whatever shuffle was set to', async () => {
+    await setup();
+    engine.playPlaylist({ id: 5, name: 'Mix' }, [song(11), song(12)]);
+    engine.toggleShuffle();
+    engine.playPlaylist(show, episodes);
+    expect([snap.shuffle, ids()]).toEqual([false, episodes.map((t) => t.id)]);
+    // Also while a song queued by hand, whose controls have shuffle, plays.
+    engine.enqueue(song(11), 'next');
+    engine.next();
+    engine.toggleShuffle();
+    expect([snap.track?.id, snap.shuffle]).toEqual([11, false]);
+    engine.next();
+    expect(snap.track?.id).toBe(2);
+  });
+
+  it('go on where they were after a reload during a track queued by hand', async () => {
+    const played = episodes.map((t, i) => ({ ...t, last_played: i === 3 ? '2026-01-02T00:00:00Z' : i === 0 ? '2026-01-01T00:00:00Z' : null }));
+    vi.mocked(getPlaylist).mockResolvedValue({ ...show, items: played } as never);
+    serverState = remoteState(song(11), { playlist: show, device_id: null as never, is_playing: false });
+    await setup();
+    await vi.waitFor(() => expect(snap.queue).toHaveLength(8));
+    expect([snap.track?.id, snap.index, snap.playingQueued]).toEqual([11, 3, true]);
+    // The same state again (a poll) changes nothing.
+    engine.loadPlaybackState(serverState!, { autoplay: false });
+    expect([snap.index, snap.playingQueued]).toEqual([3, true]);
+    engine.next();
+    expect(snap.track?.id).toBe(5);
+  });
+});
+
+describe('claimStart', () => {
+  it('is over once something else was started or asked for', async () => {
+    await setup();
+    const first = engine.claimStart();
+    expect(first()).toBe(true);
+    const second = engine.claimStart();
+    expect([first(), second()]).toEqual([false, true]);
+    engine.playTrack(song(1));
+    expect(second()).toBe(false);
   });
 });

@@ -29,7 +29,7 @@ const ICONS: Record<PlaylistSortKey, Record<SortDir, string>> = {
 };
 const TITLES: Record<PlaylistSortKey, Record<SortDir, string>> = {
   name: { asc: 'Name, A to Z', desc: 'Name, Z to A' },
-  updated: { asc: 'Modified, oldest first', desc: 'Modified, newest first' },
+  updated: { asc: 'Date modified, oldest first', desc: 'Date modified, newest first' },
 };
 
 function load(): PlaylistSortState {
@@ -106,7 +106,7 @@ export function PlaylistSortControls({
   return (
     <div className="btn-group btn-group-sm playlist-sort-controls" role="group" aria-label="Sort playlists">
       {button('name', 'Name')}
-      {button('updated', 'Modified')}
+      {button('updated', 'Date modified')}
     </div>
   );
 }

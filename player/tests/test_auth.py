@@ -1,8 +1,5 @@
-import re
-
 from django.conf import settings
 from django.contrib.auth.models import User
-from django.core import mail
 from django.test import Client, override_settings
 
 from player.models import UserProfile
@@ -69,9 +66,9 @@ class AuthTests(ApiTestCase):
     def test_login_and_session(self):
         response = self.post_json('/api/auth/login/', {'username': 'listener', 'password': 'secret-pass-123'})
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.json(), {'user': {'id': self.user.id, 'username': 'listener'}})
+        self.assertEqual(response.json(), {'user': {'id': self.user.id, 'username': 'listener', 'avatar_url': None, 'appearance': None, 'background_url': None}})
         session = self.client.get('/api/session/').json()
-        self.assertEqual(session, {'authenticated': True, 'user': {'id': self.user.id, 'username': 'listener'}})
+        self.assertEqual(session, {'authenticated': True, 'user': {'id': self.user.id, 'username': 'listener', 'avatar_url': None, 'appearance': None, 'background_url': None}})
 
     def test_bad_credentials(self):
         response = self.post_json('/api/auth/login/', {'username': 'listener', 'password': 'wrong'})
@@ -103,7 +100,7 @@ class RegisterTests(ApiTestCase):
         response = self.register()
         self.assertEqual(response.status_code, 200)
         user = User.objects.get(username='newbie')
-        self.assertEqual(response.json(), {'user': {'id': user.id, 'username': 'newbie'}})
+        self.assertEqual(response.json(), {'user': {'id': user.id, 'username': 'newbie', 'avatar_url': None, 'appearance': None, 'background_url': None}})
         self.assertTrue(UserProfile.objects.filter(user=user).exists())
         self.assertTrue(self.client.get('/api/session/').json()['authenticated'])
 
@@ -121,7 +118,7 @@ class RegisterTests(ApiTestCase):
         self.assertEqual(response.status_code, 400)
         self.assertEqual(
             response.json()['errors']['__all__'],
-            ['Registration is currently disabled due to storage limitations.'],
+            ['Sign-ups are closed because the server is out of space.'],
         )
         self.assertFalse(User.objects.filter(username='newbie').exists())
 
@@ -185,26 +182,20 @@ class AccountsRedirectTests(ApiTestCase):
         self.assertRedirects(response, '/login/', fetch_redirect_response=False)
         self.assertFalse(self.client.get('/api/session/').json()['authenticated'])
 
-    def test_password_reset_pages_stay_django(self):
-        response = self.client.get('/accounts/password_reset/')
+    def test_password_change_page_stays_django(self):
+        self.client.force_login(self.make_user())
+        response = self.client.get('/accounts/password_change/')
         self.assertEqual(response.status_code, 200)
         self.assertIn(b'<form', response.content)
+        response = self.client.post('/accounts/password_change/', {
+            'old_password': 'pw', 'new_password1': 'new-secret-456', 'new_password2': 'new-secret-456',
+        })
+        self.assertRedirects(response, '/accounts/password_change/done/')
 
-    def test_password_reset_flow_renders_admin_templates(self):
-        # The app ships no registration/ templates: every reset page and the
-        # email come from django.contrib.admin's defaults.
-        user = self.make_user()
-        user.email = 'reset@example.com'
-        user.save()
-        response = self.client.post('/accounts/password_reset/', {'email': user.email}, follow=True)
-        self.assertEqual(response.status_code, 200)
-        self.assertTemplateUsed(response, 'registration/password_reset_done.html')
-        self.assertEqual(len(mail.outbox), 1)
-        link = re.search(r'https?://[^/]+(/accounts/reset/\S+/)', mail.outbox[0].body).group(1)
-        response = self.client.get(link, follow=True)
-        self.assertEqual(response.status_code, 200)
-        self.assertTemplateUsed(response, 'registration/password_reset_confirm.html')
-        self.assertTrue(response.context['validlink'])
+    def test_there_is_no_password_reset(self):
+        for url in ('/accounts/password_reset/', '/accounts/password_reset/done/', '/accounts/reset/MQ/abc-123/', '/accounts/reset/done/'):
+            with self.subTest(url=url):
+                self.assertEqual(self.client.get(url).status_code, 404)
 
     def test_csrf_failure_outside_api_is_django_page(self):
         client = Client(enforce_csrf_checks=True)

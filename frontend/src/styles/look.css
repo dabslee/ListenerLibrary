@@ -1,0 +1,459 @@
+/* Looks: what the Appearance page changes besides the color theme. Like the
+   themes, every option only sets tokens, which style.css and themes.css use.
+   lib/look.ts puts the data attributes on <html>. The option tiles carry the
+   same attributes, so each one previews itself; that is why the selectors
+   also match below <html> and every option sets all of its group's tokens. */
+
+:root {
+  /* What "no shadow" is in a list of shadows ("none" isn't allowed there). */
+  --none: 0 0 #0000;
+  /* An outline that shows on any background. */
+  --ll-edge: var(--ll-surface-3);
+  --ll-edge: color-mix(in srgb, var(--ll-text) 24%, transparent);
+  /* White laid over a surface to make it shine. */
+  --ll-shine: rgba(255, 255, 255, 0.7);
+  --ll-font: var(--bs-font-sans-serif);
+}
+[data-bs-theme='dark'] {
+  --ll-shine: rgba(255, 255, 255, 0.13);
+}
+body {
+  font-family: var(--ll-font);
+}
+
+/* --- Surfaces: bars, cards, menus and dialogs ---------------------------- */
+
+:root,
+[data-theme],
+[data-surface] {
+  --ll-panel: var(--ll-surface);
+  --ll-card: var(--ll-surface);
+  --ll-panel-edge: var(--ll-border);
+  --ll-panel-filter: none;
+  --ll-panel-shadow: var(--none);
+  --ll-menu: var(--ll-surface);
+  --ll-sheet: var(--ll-surface);
+  --ll-fill: var(--ll-surface-2);
+  --ll-fill-2: var(--ll-surface-3);
+  --ll-topbar: var(--ll-bg);
+  --ll-topbar-filter: none;
+}
+/* A browser that can't do these keeps the solid surfaces above. */
+@supports (color: color-mix(in srgb, red, blue)) and ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  [data-surface='glass'] {
+    --ll-panel: color-mix(in srgb, var(--ll-surface) 64%, transparent);
+    /* Cards lie on the page itself; the bars also pass over covers. */
+    --ll-card: color-mix(in srgb, var(--ll-surface) 36%, transparent);
+    --ll-panel-edge: color-mix(in srgb, var(--ll-text) 14%, transparent);
+    --ll-panel-filter: blur(22px) saturate(1.5);
+    --ll-panel-shadow: inset 0 0 0 1px var(--ll-panel-edge);
+    /* Dialogs lie over a dimmed page and would turn gray if they let more
+       through; menus lie over text, so they stay solid. */
+    --ll-sheet: color-mix(in srgb, var(--ll-surface) 92%, transparent);
+  }
+  /* Fills that show on any color: the theme's grays can match a background. */
+  [data-surface='glass'],
+  html[data-background]:not([data-background='plain']) {
+    --ll-fill: color-mix(in srgb, var(--ll-text) 9%, transparent);
+    --ll-fill-2: color-mix(in srgb, var(--ll-text) 17%, transparent);
+  }
+  /* The top bar is page-colored; over a background or glass it lets it through. */
+  [data-surface='glass'],
+  html[data-background]:not([data-background='plain']) {
+    --ll-topbar: color-mix(in srgb, var(--ll-bg) 62%, transparent);
+    --ll-topbar-filter: blur(18px) saturate(1.4);
+  }
+}
+
+/* --- Buttons ------------------------------------------------------------- */
+
+:root,
+[data-button] {
+  --btn-bg: var(--ll-accent);
+  --btn-fg: var(--ll-on-accent);
+  --btn-hover: var(--ll-accent-strong);
+  --btn-hover-fg: var(--ll-on-accent);
+  --btn-edge: transparent;
+  --btn-image: none;
+  --btn-shadow: var(--none);
+  --btn-press-shadow: var(--none);
+  --btn-press: none;
+  --btn2-bg: var(--ll-fill);
+  --btn2-hover: var(--ll-fill-2);
+  --btn2-edge: transparent;
+  --btn2-image: none;
+  --btn2-shadow: var(--none);
+}
+[data-button='glossy'] {
+  --btn-image: linear-gradient(rgba(255, 255, 255, 0.18), rgba(255, 255, 255, 0.05) 50%, transparent 50%, rgba(255, 255, 255, 0.07));
+  --btn-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.45), inset 0 -1px 2px rgba(0, 0, 0, 0.25), 0 2px 6px rgba(0, 0, 0, 0.22);
+  --btn-press-shadow: inset 0 2px 5px rgba(0, 0, 0, 0.35);
+  --btn2-image: linear-gradient(var(--ll-shine), color-mix(in srgb, var(--ll-shine) 30%, transparent) 50%, transparent 50%);
+  --btn2-shadow: inset 0 1px 0 var(--ll-shine), inset 0 0 0 1px color-mix(in srgb, var(--ll-text) 10%, transparent), 0 1px 3px rgba(0, 0, 0, 0.14);
+}
+[data-button='raised'] {
+  --btn-shadow: 0 3px 0 color-mix(in srgb, var(--ll-accent) 58%, #000);
+  --btn-press-shadow: 0 1px 0 color-mix(in srgb, var(--ll-accent) 58%, #000);
+  --btn-press: translateY(2px);
+  --btn2-shadow: 0 3px 0 color-mix(in srgb, var(--ll-text) 26%, transparent);
+}
+[data-button='soft'] {
+  --btn-bg: var(--ll-accent-soft);
+  --btn-bg: color-mix(in srgb, var(--ll-accent) 20%, var(--ll-surface));
+  --btn-fg: var(--ll-accent-strong);
+  --btn-hover: var(--ll-accent);
+}
+[data-button='outline'] {
+  --btn-bg: var(--ll-surface);
+  --btn-fg: var(--ll-accent);
+  --btn-hover: var(--ll-accent);
+  --btn-edge: var(--ll-accent);
+  --btn2-bg: transparent;
+  --btn2-hover: var(--ll-fill);
+  --btn2-edge: color-mix(in srgb, var(--ll-text) 32%, transparent);
+}
+
+.btn-primary {
+  background-image: var(--btn-image);
+  box-shadow: var(--btn-shadow);
+}
+.btn-secondary {
+  background-image: var(--btn2-image);
+  box-shadow: var(--btn2-shadow);
+}
+.btn-primary:active,
+.play-btn:active,
+.play-fab:active {
+  box-shadow: var(--btn-press-shadow);
+}
+.btn-primary:active,
+.btn-secondary:active {
+  transform: var(--btn-press);
+}
+/* Text buttons take the page's color for their ring, on top of the shadow. */
+.btn-primary:focus-visible {
+  box-shadow: var(--btn-shadow);
+}
+
+:root,
+[data-shape] {
+  --ll-btn-radius: 999px;
+  --ll-play-radius: 50%;
+}
+[data-shape='rounded'] {
+  --ll-btn-radius: 10px;
+  --ll-play-radius: 30%;
+}
+[data-shape='square'] {
+  --ll-btn-radius: 2px;
+  --ll-play-radius: 2px;
+}
+
+/* --- Corners: multiplies every corner that isn't a button's -------------- */
+
+:root,
+[data-corners] {
+  --ll-r: 1;
+}
+[data-corners='sharp'] {
+  --ll-r: 0.2;
+}
+[data-corners='round'] {
+  --ll-r: 1.75;
+}
+
+/* --- Background ---------------------------------------------------------- */
+
+/* Text sits right on the background, so gray text is stronger. */
+html[data-background]:not([data-background='plain']) {
+  --ll-muted: var(--ll-muted-strong);
+}
+/* A picture shows through more unevenly than the drawn backgrounds. */
+html:is([data-background='cover'], [data-background='photo']) {
+  --ll-muted: color-mix(in srgb, var(--ll-muted-strong) 55%, var(--ll-text));
+}
+html[data-background]:not([data-background='plain']) .status-cell > .text-danger:not(.badge) {
+  color: color-mix(in srgb, var(--ll-danger) 35%, var(--ll-text)) !important;
+}
+.app-bg {
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  overflow: hidden;
+  background-color: var(--ll-bg);
+  pointer-events: none;
+}
+.backdrop-gradient {
+  background-image: linear-gradient(
+    160deg,
+    color-mix(in srgb, var(--ll-accent) 26%, var(--ll-bg)),
+    var(--ll-bg) 48%,
+    color-mix(in srgb, var(--ll-accent-2, var(--ll-accent)) 20%, var(--ll-bg))
+  );
+}
+.backdrop-glow {
+  background-image:
+    radial-gradient(60% 55% at 12% 8%, color-mix(in srgb, var(--ll-accent) 32%, transparent), transparent),
+    radial-gradient(55% 60% at 92% 38%, color-mix(in srgb, var(--ll-accent-2, var(--ll-accent)) 28%, transparent), transparent),
+    radial-gradient(70% 45% at 38% 104%, color-mix(in srgb, var(--ll-accent) 24%, transparent), transparent);
+}
+.backdrop-dots {
+  background-image: radial-gradient(color-mix(in srgb, var(--ll-text) 13%, transparent) 1.2px, transparent 1.7px);
+  background-size: 22px 22px;
+}
+.app-bg img {
+  position: absolute;
+  /* Past the edges, where the blur would let the page color in. */
+  inset: calc(var(--blur, 0px) * -2);
+  width: calc(100% + var(--blur, 0px) * 4);
+  height: calc(100% + var(--blur, 0px) * 4);
+  object-fit: cover;
+  filter: blur(var(--blur, 0px));
+}
+.app-bg .fade-layer {
+  position: absolute;
+  inset: 0;
+  background: var(--ll-bg);
+}
+
+/* Turned off: playlist and player pages without the cover's color. */
+html[data-tint='off'] :is(.hero, .focus) {
+  background: none;
+}
+
+/* --- The Appearance page ------------------------------------------------- */
+
+.option-group {
+  min-width: 0;
+  margin: 0 0 1.5rem;
+  padding: 0;
+  border: 0;
+}
+.option-group:last-child {
+  margin-bottom: 0;
+}
+.option-group > legend {
+  float: none;
+  margin-bottom: 0.6rem;
+  font-size: 0.9rem;
+  font-weight: 600;
+}
+.option-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(5.4rem, 1fr));
+  gap: 0.6rem;
+}
+.option-grid.is-wide {
+  grid-template-columns: repeat(auto-fill, minmax(7.6rem, 1fr));
+}
+.option {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0.45rem;
+  padding: 0.4rem 0.4rem 0.55rem;
+  border: 2px solid var(--ll-panel-edge);
+  border-radius: calc(12px * var(--ll-r));
+  font-size: 0.85rem;
+  font-weight: 600;
+  text-align: center;
+  cursor: pointer;
+}
+.option:hover {
+  border-color: var(--ll-muted);
+}
+.option:has(input:checked) {
+  border-color: var(--ll-accent);
+}
+.option:has(input:checked)::after {
+  content: '\f00c';
+  position: absolute;
+  top: -8px;
+  right: -8px;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: var(--ll-accent);
+  color: var(--ll-on-accent);
+  font: 900 11px/20px 'Font Awesome 6 Free';
+}
+.option:has(input:focus-visible) {
+  outline: 2px solid var(--ll-accent);
+  outline-offset: 2px;
+}
+.option-art {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: 58px;
+  overflow: hidden;
+  border-radius: calc(8px * var(--ll-r));
+  background-color: var(--ll-bg);
+  color: var(--ll-text);
+}
+.option-art .app-bg {
+  position: absolute;
+  z-index: 0;
+}
+.option-art .backdrop-dots {
+  background-size: 11px 11px;
+}
+/* A small page: a panel and an accent dot, in the option's own colors. */
+.mini-page {
+  position: relative;
+  flex: 1;
+  align-self: stretch;
+  display: flex;
+  align-items: flex-end;
+  gap: 5px;
+  padding: 8px;
+  background: var(--ll-bg);
+}
+.mini-page > .app-bg ~ * {
+  position: relative;
+}
+.mini-panel {
+  flex: 1;
+  align-self: stretch;
+  border-radius: calc(5px * var(--ll-r));
+  background: var(--ll-panel);
+  box-shadow: var(--ll-panel-shadow);
+  -webkit-backdrop-filter: blur(4px);
+  backdrop-filter: blur(4px);
+}
+.mini-dot {
+  width: 16px;
+  height: 16px;
+  border-radius: var(--ll-play-radius);
+  background: var(--btn-bg) var(--btn-image);
+  border: 1px solid var(--btn-edge);
+  box-shadow: var(--btn-shadow);
+}
+.mini-btn {
+  padding: 0.25rem 0.85rem;
+  border: 1px solid var(--btn-edge);
+  border-radius: var(--ll-btn-radius);
+  background: var(--btn-bg) var(--btn-image);
+  box-shadow: var(--btn-shadow);
+  color: var(--btn-fg);
+  font-size: 0.8rem;
+  font-weight: 600;
+}
+.mini-corner {
+  width: 52px;
+  height: 34px;
+  border: 2px solid var(--ll-muted);
+  border-radius: calc(12px * var(--ll-r));
+}
+.mini-text {
+  font-size: 1.5rem;
+  font-weight: 600;
+  line-height: 1;
+}
+
+.swatches {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+}
+.swatch {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  background: var(--swatch);
+  box-shadow: inset 0 0 0 1px rgba(128, 128, 128, 0.35);
+  color: #fff;
+  cursor: pointer;
+}
+.swatch:has(input:checked),
+.swatch-custom.set {
+  outline: 2px solid var(--ll-text);
+  outline-offset: 2px;
+}
+.swatch:has(input:focus-visible) {
+  outline: 2px solid var(--ll-accent);
+  outline-offset: 4px;
+}
+.swatch-auto {
+  background: var(--ll-fill);
+  color: var(--ll-text);
+}
+.swatch-custom:not(.set) {
+  background: conic-gradient(#e5484d, #f5a623, #46a758, #12a5c9, #6e56cf, #d6409f, #e5484d);
+}
+.swatch-custom input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  cursor: pointer;
+}
+.setting-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+}
+.setting-row + .setting-row,
+.setting-row + .form-text {
+  margin-top: 0.75rem;
+}
+.setting-row .slider {
+  max-width: 260px;
+}
+.setting-row .form-switch {
+  margin: 0;
+  padding: 0;
+}
+.setting-row .form-check-input {
+  float: none;
+  width: 2.6em;
+  height: 1.4em;
+  margin: 0;
+  cursor: pointer;
+}
+.photo-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.6rem;
+}
+.profile-row {
+  display: flex;
+  align-items: center;
+  gap: 1.1rem;
+}
+.panel-link {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  color: inherit;
+  text-decoration: none;
+}
+.panel-link:hover {
+  color: inherit;
+  text-decoration: none;
+}
+.panel-link h2 {
+  margin: 0;
+}
+
+/* A solid look where the browser can't blur, or the user asked for less. */
+@media (prefers-reduced-transparency: reduce) {
+  [data-surface='glass'] {
+    --ll-panel: var(--ll-surface);
+    --ll-card: var(--ll-surface);
+    --ll-sheet: var(--ll-surface);
+    --ll-topbar: var(--ll-bg);
+    --ll-panel-filter: none;
+  }
+}

@@ -8,11 +8,16 @@ from django.dispatch import receiver
 from django.conf import settings
 from django.core.validators import MinValueValidator
 
-from .storage import deduped_storage
+from .storage import background_storage, deduped_storage
 
 class UserProfile(models.Model):
     user = models.OneToOneField(User, on_delete=models.CASCADE)
     storage_limit_gb = models.FloatField(default=settings.DEFAULT_USER_STORAGE_LIMIT_GB, validators=[MinValueValidator(0.0)])
+    avatar = models.ImageField(upload_to='avatars/', storage=deduped_storage, null=True, blank=True)
+    # How the app looks for this user; the keys are the frontend's
+    # (src/lib/look.ts). Null until they first change something.
+    appearance = models.JSONField(null=True, blank=True)
+    background = models.ImageField(upload_to='backgrounds/', storage=background_storage, null=True, blank=True)
 
     def __str__(self):
         return self.user.username
@@ -21,10 +26,6 @@ class UserProfile(models.Model):
 def create_user_profile(sender, instance, created, **kwargs):
     if created:
         UserProfile.objects.create(user=instance)
-
-@receiver(post_save, sender=User)
-def save_user_profile(sender, instance, **kwargs):
-    instance.userprofile.save()
 
 
 class TrackQuerySet(models.QuerySet):
@@ -40,7 +41,10 @@ class Track(models.Model):
     TYPE_CHOICES = (
         ('song', 'Song'),
         ('podcast', 'Podcast'),
+        ('audiobook', 'Audiobook'),
     )
+    # Types that resume where the listener left off (PodcastProgress rows).
+    RESUMABLE_TYPES = ('podcast', 'audiobook')
     name = models.CharField(max_length=255)
     artist = models.CharField(max_length=255, blank=True, null=True)
     type = models.CharField(max_length=10, choices=TYPE_CHOICES)
@@ -56,6 +60,10 @@ class Track(models.Model):
     updated_at = models.DateTimeField(auto_now=True)
 
     objects = TrackQuerySet.as_manager()
+
+    @property
+    def is_resumable(self):
+        return self.type in self.RESUMABLE_TYPES
 
     def __str__(self):
         return self.name
@@ -75,6 +83,12 @@ class Transcript(models.Model):
     updated_at = models.DateTimeField(auto_now=True)
     processing_started_at = models.DateTimeField(null=True, blank=True)
     error_message = models.TextField(blank=True, null=True)
+
+    def give_up(self, message):
+        """A transcription that won't finish: back to the transcript there was
+        before it, or failed when there was none."""
+        self.status = 'completed' if self.content else 'failed'
+        self.error_message = None if self.content else message
 
     def __str__(self):
         return f"Transcript for {self.track.name}"
@@ -107,6 +121,8 @@ class UserPlaybackState(models.Model):
 
 
 class PodcastProgress(models.Model):
+    """Where a user is in a podcast episode or audiobook chapter. A finished
+    one is stored at (or within seconds of) its full duration."""
     user = models.ForeignKey(User, on_delete=models.CASCADE)
     track = models.ForeignKey(Track, on_delete=models.CASCADE)
     position = models.FloatField()
@@ -220,6 +236,7 @@ FILE_FIELDS = {
     Track: ('file', 'icon'),
     Transcript: ('source_file',),
     Playlist: ('image',),
+    UserProfile: ('avatar', 'background'),
 }
 
 

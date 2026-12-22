@@ -100,6 +100,36 @@ describe('ScrollToTop', () => {
     expect(scrollTo).not.toHaveBeenCalled();
   });
 
+  it('goes back to where the user left a page, once it is long enough', () => {
+    let grow = () => {};
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        constructor(cb: () => void) {
+          grow = cb;
+        }
+        observe() {}
+        disconnect() {}
+      },
+    );
+    let height = 2000;
+    const at = (y: number) => vi.stubGlobal('scrollY', Math.min(y, height));
+    scrollTo.mockImplementation((_x: number, y: number) => at(y));
+    setup();
+    at(900);
+    window.dispatchEvent(new Event('scroll'));
+    act(() => void go('/playlists/'));
+    expect(window.scrollY).toBe(0);
+    height = 100; // the list is loading again
+    act(() => void go(-1));
+    expect(window.scrollY).toBe(100);
+    window.dispatchEvent(new Event('scroll'));
+    height = 2000;
+    grow();
+    expect(window.scrollY).toBe(900);
+    vi.unstubAllGlobals();
+  });
+
   it('scrolls on a redirect to another page', () => {
     setup();
     act(() => void go('/downloads/', { replace: true }));
@@ -120,17 +150,14 @@ describe('Toasts', () => {
     );
   }
 
-  it('shows below the navbar with a closable header, for 5 s', () => {
+  it('shows a closable message for 5 s', () => {
     render(
       <ToastProvider>
         <Trigger />
       </ToastProvider>,
     );
     fireEvent.click(screen.getByText('show'));
-    const container = document.querySelector('.toast-container') as HTMLElement;
-    expect(container.className).not.toContain('top-0');
-    expect(container.style.top).toBe('3rem');
-    expect(document.querySelector('.toast-header.bg-danger')).toBeTruthy();
+    expect(document.querySelector('.toast.toast-error')).toBeTruthy();
     expect(screen.getByText('Error: could not remove')).toBeTruthy();
 
     act(() => void vi.advanceTimersByTime(4000));

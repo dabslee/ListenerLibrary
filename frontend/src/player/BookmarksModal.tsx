@@ -1,17 +1,18 @@
-// Bookmarks modal (port of raw_base.html's #bookmarks-modal): save the
-// current position under a name, play a saved bookmark, delete one.
+// Bookmarks dialog: save the current position under a name, play a saved
+// bookmark, delete one.
 
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Modal } from 'react-bootstrap';
 import { ApiError } from '../api/client';
 import { createBookmark, deleteBookmark, listBookmarks, playBookmark } from '../api/endpoints';
 import type { Bookmark } from '../api/types';
+import { ErrorAlert } from '../components/PageParts';
 import { useToast } from '../components/Toasts';
-import { formatDuration } from '../lib/format';
+import { formatTime } from '../lib/format';
 import { usePlayer, usePlayerTime } from './context';
 
 function errorMessage(err: unknown): string {
-  return err instanceof ApiError ? err.allMessages.join(' ') : 'An error occurred.';
+  return err instanceof ApiError ? err.allMessages.join(' ') : 'Something went wrong. Try again.';
 }
 
 /** "Add new bookmark at current position" (its own component: it re-renders with playback time). */
@@ -35,8 +36,8 @@ function CreateBookmarkForm({ onCreated }: { onCreated: (b: Bookmark) => void })
       // to the stored playback state.
       const { bookmark } = await createBookmark(
         currentTrack
-          ? { name, track_id: currentTrack.id, position, playlist_id: playlist ? playlist.id : null, shuffle }
-          : { name },
+          ? { name: name.trim() || currentTrack.name, track_id: currentTrack.id, position, playlist_id: playlist ? playlist.id : null, shuffle }
+          : { name: name.trim() || 'Bookmark' },
       );
       toast('Bookmark created.', 'success');
       onCreated(bookmark);
@@ -51,29 +52,30 @@ function CreateBookmarkForm({ onCreated }: { onCreated: (b: Bookmark) => void })
   };
 
   return (
-    <form id="create-bookmark-form" onSubmit={submit} aria-busy={busy}>
-      <div className="input-group mb-3">
-        <div className="d-flex flex-column">
-          <div className="col-auto">
-            <label htmlFor="bookmark-name" className="col-form-label">
-              Add new bookmark at current position:
-            </label>
-          </div>
-          <div className="d-flex flex-row align-items-center gap-2">
-            <input
-              id="bookmark-name"
-              name="name"
-              type="text"
-              className="form-control"
-              maxLength={255}
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-            />
-            <button className="btn btn-primary" type="submit" disabled={busy}>
-              Save
-            </button>
-          </div>
-        </div>
+    <form id="create-bookmark-form" className="mb-4" onSubmit={submit} aria-busy={busy}>
+      <label htmlFor="bookmark-name" className="form-label text-muted">
+        {currentTrack ? (
+          <>
+            Bookmark <strong>{currentTrack.name}</strong> at <span className="tabular">{formatTime(position)}</span>
+          </>
+        ) : (
+          'Bookmark the current position'
+        )}
+      </label>
+      <div className="d-flex gap-2">
+        <input
+          id="bookmark-name"
+          name="name"
+          type="text"
+          className="form-control"
+          placeholder="Name (optional)"
+          maxLength={255}
+          value={name}
+          onChange={(e) => setName(e.target.value)}
+        />
+        <button className="btn btn-primary flex-shrink-0" type="submit" disabled={busy}>
+          Save
+        </button>
       </div>
     </form>
   );
@@ -83,6 +85,8 @@ export default function BookmarksModal({ show, onHide }: { show: boolean; onHide
   const player = usePlayer();
   const toast = useToast();
   const [bookmarks, setBookmarks] = useState<Bookmark[] | null>(null);
+  const [failed, setFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
   // The bookmark being started: further play clicks are ignored until it has loaded.
   const playingRef = useRef<number | null>(null);
   const [playingId, setPlayingId] = useState<number | null>(null);
@@ -91,6 +95,7 @@ export default function BookmarksModal({ show, onHide }: { show: boolean; onHide
   useEffect(() => {
     if (!show) return;
     let cancelled = false;
+    setFailed(false);
     listBookmarks()
       .then((list) => {
         if (!cancelled) setBookmarks(list);
@@ -98,13 +103,12 @@ export default function BookmarksModal({ show, onHide }: { show: boolean; onHide
       .catch((err) => {
         if (cancelled) return;
         console.error('Error:', err);
-        toast(errorMessage(err), 'error');
-        setBookmarks([]);
+        setFailed(true);
       });
     return () => {
       cancelled = true;
     };
-  }, [show, toast]);
+  }, [show, attempt]);
 
   const play = async (bookmark: Bookmark) => {
     if (playingRef.current !== null) return;
@@ -112,7 +116,6 @@ export default function BookmarksModal({ show, onHide }: { show: boolean; onHide
     setPlayingId(bookmark.id);
     try {
       const { state } = await playBookmark(bookmark.id, { device_id: player.deviceId, device_name: player.deviceName });
-      toast('Playback state updated.', 'success');
       player.loadPlaybackState(state);
       onHide();
     } catch (err) {
@@ -125,11 +128,12 @@ export default function BookmarksModal({ show, onHide }: { show: boolean; onHide
   };
 
   const remove = async (bookmark: Bookmark) => {
-    if (!window.confirm('Are you sure you want to delete this bookmark?')) return;
+    if (!window.confirm('Delete this bookmark?')) return;
     try {
       const res = await deleteBookmark(bookmark.id);
       toast(res.message, 'success');
       setBookmarks((list) => (list ? list.filter((b) => b.id !== bookmark.id) : list));
+      document.getElementById('bookmark-name')?.focus();
     } catch (err) {
       console.error('Error:', err);
       toast(errorMessage(err), 'error');
@@ -137,7 +141,7 @@ export default function BookmarksModal({ show, onHide }: { show: boolean; onHide
   };
 
   return (
-    <Modal show={show} onHide={onHide} centered aria-labelledby="bookmarks-modal-label">
+    <Modal show={show} onHide={onHide} centered scrollable aria-labelledby="bookmarks-modal-label">
       <Modal.Header closeButton>
         <Modal.Title as="h5" id="bookmarks-modal-label">
           Bookmarks
@@ -145,42 +149,37 @@ export default function BookmarksModal({ show, onHide }: { show: boolean; onHide
       </Modal.Header>
       <Modal.Body>
         <CreateBookmarkForm onCreated={(b) => setBookmarks((list) => [...(list ?? []), b])} />
-        <div id="bookmark-list" className="list-group mt-1" style={{ maxHeight: 300, overflowY: 'auto' }}>
-          <p>Saved bookmarks:</p>
-          {bookmarks === null ? (
+        <div id="bookmark-list">
+          {failed ? (
+            <ErrorAlert message="Couldn't load your bookmarks." onRetry={() => setAttempt((n) => n + 1)} />
+          ) : bookmarks === null ? (
             <p className="text-muted">Loading…</p>
           ) : bookmarks.length === 0 ? (
-            <p className="text-muted">No bookmarks saved yet.</p>
+            <p className="text-muted mb-0">No bookmarks yet</p>
           ) : (
-            bookmarks.map((b) => (
-              <div key={b.id} className="list-group-item d-flex justify-content-between align-items-center">
-                <div>
-                  <h6 className="mb-1">{b.name}</h6>
-                  <small className="text-muted">
-                    "{b.track ? b.track.name : ''}" at {formatDuration(b.position)}
-                  </small>
-                </div>
-                <div>
+            <ul className="queue-list mb-0 mx-n2">
+              {bookmarks.map((b) => (
+                <li key={b.id} className="queue-row">
+                  <button type="button" className="play-bookmark-btn" title="Play from here" disabled={playingId !== null} onClick={() => void play(b)}>
+                    <i className="fas fa-play text-primary ps-2" aria-hidden="true"></i>
+                    <span className="flex-grow-1 min-w-0">
+                      <span className="track-name d-block">{b.name}</span>
+                      <span className="track-sub d-block text-truncate">{b.track ? b.track.name : ''}</span>
+                    </span>
+                    <span className="track-time tabular">{formatTime(b.position)}</span>
+                  </button>
                   <button
                     type="button"
-                    className="btn btn-sm btn-outline-primary play-bookmark-btn"
-                    title="Play bookmark"
-                    disabled={playingId !== null}
-                    onClick={() => void play(b)}
-                  >
-                    <i className="fas fa-play"></i>
-                  </button>{' '}
-                  <button
-                    type="button"
-                    className="btn btn-sm btn-outline-danger delete-bookmark-btn"
+                    className="icon-btn delete-bookmark-btn"
                     title="Delete bookmark"
+                    aria-label={`Delete ${b.name}`}
                     onClick={() => void remove(b)}
                   >
-                    <i className="fas fa-trash"></i>
+                    <i className="fas fa-trash" aria-hidden="true"></i>
                   </button>
-                </div>
-              </div>
-            ))
+                </li>
+              ))}
+            </ul>
           )}
         </div>
       </Modal.Body>

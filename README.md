@@ -2,7 +2,7 @@
 
 <img src="https://img.shields.io/badge/Django-5.2.7-darkgreen?style=flat-square&logo=django&logoColor=white"> <img src="https://img.shields.io/badge/Python-3.12-blue?style=flat-square&logo=python&logoColor=white"> <img src="https://img.shields.io/badge/React-19-61DAFB?style=flat-square&logo=react&logoColor=black"> <img src="https://img.shields.io/badge/Vite-8-646CFF?style=flat-square&logo=vite&logoColor=white"> <img src="https://img.shields.io/badge/TypeScript-7-3178C6?style=flat-square&logo=typescript&logoColor=white"> <img src="https://img.shields.io/badge/Bootstrap-5.3-purple?style=flat-square&logo=bootstrap&logoColor=white">
 
-ListenerLibrary is a mobile-friendly, web-based music and podcast player. Users upload their audio, organise it into playlists and listen in the browser. The backend is a Django JSON API; the interface is a React single-page app, so the audio player keeps playing while you move between pages.
+ListenerLibrary is a mobile-friendly, web-based player for music, podcasts and audiobooks. Users upload their audio, organize it into playlists and listen in the browser. The backend is a Django JSON API; the interface is a React single-page app, so the audio player keeps playing while you move between pages.
 
 ## Demo
 You can find a demo instance of the website at [https://listen.brandonssandbox.com/](https://listen.brandonssandbox.com/), where you can log in with the test credentials:
@@ -11,13 +11,18 @@ You can find a demo instance of the website at [https://listen.brandonssandbox.c
 
 ## Key Features
 
-*   **Music Upload:** Upload audio files (eg. MP3, WAV) one at a time or a whole folder as a playlist, optionally adding a single upload straight into any of your playlists. The duration is read from the file automatically. Every upload is converted in the background to 48 kbps mono MP3, the library's standard format (the original plays until the conversion finishes; files already at or under 48 kbps MP3 are kept as they are).
+*   **Home:** Continue listening picks up podcast episodes and audiobooks where you left off, with the time left (for a book, the chapter and what is left of the whole book). Below it are your recent playlists, audiobooks, new episodes and songs.
+*   **Made for each kind of audio:** Tracks are songs, podcasts or audiobooks. Music gets shuffle and repeat; podcasts and audiobooks get 15-second skips, a Resume button, progress on every episode or chapter, "Mark as played", a chapter list and their own playback speed. A playlist's menu can switch all its tracks to another type.
+*   **Search:** One search over playlists, tracks and what is said in transcripts.
+*   **Audio Upload:** Upload audio files (eg. MP3, WAV) one at a time or a whole folder as a playlist, optionally adding a single upload straight into any of your playlists. The duration is read from the file automatically. Every upload is converted in the background to 48 kbps mono MP3, the library's standard format (the original plays until the conversion finishes; files already at or under 48 kbps MP3 are kept as they are).
 *   **Playlist Management:** Create, rename and delete playlists. Upload a batch of files as a new playlist, optionally with one artist for every track, or an `.m4b` audiobook to get one track per chapter (named after the chapter and tagged with the book's artist). Attaching an `.m4b` fills in the playlist name, artist, playlist image and default track icon from the book's tags and cover art. Add or remove tracks and reorder them with drag and drop. Playlists can be shared with other users (granted in the Django admin); shared playlists show a "Shared" badge.
-*   **Sorting:** The library sorts tracks by name, last played or last modified (most recently uploaded or edited first); playlists sort by name or last modified.
-*   **Audio Playback:** A persistent audio player that keeps playing while you navigate the site, with a full-screen view, sleep timer, bookmarks, playback speed and media-key / lock-screen controls. Tracks are either "Song" or "Podcast"; for podcasts the player remembers where you left off.
+*   **Filtering and sorting:** Tracks and playlists filter by music, podcasts or audiobooks. Tracks sort by name, last played or last modified (most recently uploaded or edited first); playlists sort by last played, name or last modified, as covers or as a list.
+*   **Audio Playback:** A persistent audio player that keeps playing while you navigate the site, with a full-screen view, a queue ("Play next", "Add to queue"), a sleep timer (minutes, or the end of the track or chapter), bookmarks, playback speed, volume and media-key / lock-screen controls.
 *   **Transcripts:** Upload an `.srt` file or request automatic transcription (Whisper, run by a background worker). The full-screen player shows the transcript in sync with the audio, and transcript text is searchable from the library and playlist pages: picking a result plays the track from that moment.
-*   **Cross-device sync:** Each browser is a named device (set the name on the Profile page). The current track, position, playlist queue and shuffle are synced through the server every few seconds. Open the app on another device and it picks up where you were; while another device is playing, the player bar shows "Playing on &lt;device&gt;", and pressing play takes over. The device that was playing pauses and shows "Playback moved to &lt;device&gt;". Conflicts resolve newest-wins, and a paused device can never overwrite the one that is playing.
-*   **Offline Listening (PWA):** Save individual tracks (track menu → "Save for offline") or a whole playlist (playlist page → "Save for offline") to your device, with live download progress shown on track icons and on the Downloads page. ListenerLibrary is a Progressive Web App with a service worker, so saved tracks — and the app itself — remain playable with no internet connection. Manage or remove saved tracks on the **Downloads** page (under your account menu). Listening progress made while offline is stored on-device and synced back automatically when connectivity returns, with conflicts resolved newest-wins against progress from other devices. Works on mobile Safari (iOS) and other modern browsers; add the site to your home screen for a full-screen, app-like experience.
+*   **Cross-device sync:** Each browser is a named device (set the name in Settings). The current track, position, playlist queue and shuffle are synced through the server every few seconds. Open the app on another device and it picks up where you were; while another device is playing, the player bar shows "Playing on &lt;device&gt;", and pressing play takes over. The device that was playing pauses and shows "Playback moved to &lt;device&gt;". Conflicts resolve newest-wins, and a paused device can never overwrite the one that is playing.
+*   **Offline Listening (PWA):** Save individual tracks (track menu → "Save for offline") or a whole playlist (playlist page → "Save for offline") to your device, with live download progress shown on track icons and on the Downloads page. ListenerLibrary is a Progressive Web App with a service worker, so saved tracks — and the app itself — remain playable with no internet connection. Manage or remove saved tracks on the **Downloads** page. Listening progress made while offline is stored on-device and synced back automatically when connectivity returns, with conflicts resolved newest-wins against progress from other devices. Works on mobile Safari (iOS) and other modern browsers; add the site to your home screen for a full-screen, app-like experience.
+*   **Appearance:** Six color themes (or follow the system) with any accent color, backgrounds from plain to your own picture or the cover that is playing, transparent panels, five button styles, corner shapes, seven fonts and four text sizes. The choice is saved to the account, so it is the same on every device; a new account starts light or dark like the device it was made on.
+*   **Profile pictures:** Shown in the menu, and to people you share a playlist with.
 
 ## Architecture
 
@@ -35,7 +40,7 @@ player/views.py           audio streaming/download and transcript export
 player/management/        fix_track_durations, run_transcode_worker, run_transcription_worker
 ```
 
-Django keeps the models, session login, file streaming, the admin, the background workers and the password-reset pages. Every other page is a React route: Django returns the built `index.html` for any path it does not own. The full API contract (endpoints, response shapes, sync rules) is in [docs/react-port.md](docs/react-port.md).
+Django keeps the models, session login, file streaming, the admin, the background workers and the password-change page. Every other page is a React route: Django returns the built `index.html` for any path it does not own. The full API contract (endpoints, response shapes, sync rules) is in [docs/react-port.md](docs/react-port.md).
 
 ## Development
 
@@ -97,11 +102,15 @@ npm run build
 ```
 
 ## Screenshots
-Tracks List:
-![tracks_list](screenshots/tracks_list.png)
+Home:
+![home](screenshots/home.png)
 
-Playlist view:
+A playlist:
 ![playlist_detail](screenshots/playlist_detail.png)
 
-Focused view:
+Full-screen player with an audiobook:
 ![focused](screenshots/focused.png)
+
+On a phone:
+
+<img src="screenshots/phone_home.png" width="260" alt="Home on a phone"> <img src="screenshots/phone_player.png" width="260" alt="The player on a phone">

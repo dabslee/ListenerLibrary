@@ -1,32 +1,31 @@
+import { useState } from 'react';
+import type { PlaylistKind } from '../api/types';
+import { kindIcon } from '../lib/media';
+
 interface Props {
-  src: string | null;
-  alt: string;
-  /** Square size in px. */
-  size: number;
-  radius?: number;
+  src: string | null | undefined;
+  /** Leave empty when the name is right next to it (most places). */
+  alt?: string;
+  /** Square size in px; without it, CSS sizes the cover. */
+  size?: number;
   className?: string;
-  /** Extra classes for the placeholder's music icon (e.g. "small"). */
-  iconClassName?: string;
+  /** Picks the placeholder's icon. */
+  kind?: PlaylistKind;
 }
 
-/** A playlist/track image, or the grey music-note placeholder when there is none. */
-export default function CoverArt({ src, alt, size, radius = 5, className = '', iconClassName = '' }: Props) {
-  if (src) {
-    return (
-      <img
-        src={src}
-        alt={alt}
-        className={className}
-        style={{ width: size, height: size, borderRadius: radius, objectFit: 'cover' }}
-      />
-    );
-  }
+/** A playlist or track image; an icon for its type when there is none, or it can't be loaded (offline). */
+export default function CoverArt({ src, alt = '', size, className = '', kind }: Props) {
+  const [broken, setBroken] = useState<string | null>(null);
+  const style = size ? { width: size, height: size } : undefined;
   return (
-    <div
-      className={`bg-secondary d-flex align-items-center justify-content-center ${className}`}
-      style={{ width: size, height: size, borderRadius: radius }}
-    >
-      <i className={`fas fa-music text-white ${iconClassName}`}></i>
+    <div className={`cover ${className}`} style={style}>
+      {src && broken !== src ? (
+        <img src={src} alt={alt} loading="lazy" decoding="async" draggable={false} onError={() => setBroken(src)} />
+      ) : (
+        <div className="cover-placeholder" style={size ? { fontSize: size * 0.4 } : { fontSize: '2.25rem' }}>
+          <i className={`fas ${kindIcon(kind)}`} aria-hidden="true"></i>
+        </div>
+      )}
     </div>
   );
 }

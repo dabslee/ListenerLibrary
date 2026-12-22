@@ -1,7 +1,9 @@
 // DTOs returned by the Django JSON API. Keep in sync with docs/react-port.md
 // and player/serializers.py.
 
-export type TrackType = 'song' | 'podcast';
+export type TrackType = 'song' | 'podcast' | 'audiobook';
+/** The type all of a playlist's tracks share; null when it has none. */
+export type PlaylistKind = TrackType | 'mixed' | null;
 export type TranscriptStatus = 'none' | 'pending' | 'processing' | 'completed' | 'failed';
 
 export interface Track {
@@ -44,8 +46,12 @@ export interface PlaylistSummary extends PlaylistRef {
   image_url: string | null;
   is_owner: boolean;
   owner_username: string;
+  owner_avatar_url?: string | null;
   track_count: number;
   total_duration: number;
+  kind: PlaylistKind;
+  /** The artist, author or show all its tracks share, if they do. */
+  artist: string | null;
   updated_at: string;
   /** When the user last played any of its tracks; only on the paged list. */
   last_played?: string | null;
@@ -94,6 +100,11 @@ export interface StorageInfo {
 export interface User {
   id: number;
   username: string;
+  /** Profile picture; missing from a user cached before there were any. */
+  avatar_url?: string | null;
+  /** How the app looks for them (lib/look.ts); null until it was first saved. */
+  appearance?: Record<string, unknown> | null;
+  background_url?: string | null;
 }
 
 export interface SessionInfo {
@@ -135,6 +146,25 @@ export interface TranscriptSearchHit {
   playlist?: PlaylistRef;
 }
 
+/** Something the user is part-way through, on the home page. */
+export interface ContinueItem {
+  track: Track;
+  /** The playlist to play it in (for an audiobook, the book). */
+  playlist: PlaylistRef | null;
+  image_url: string | null;
+  /** Audiobooks: where `track` is in the book. */
+  book: { chapter: number; chapter_count: number; elapsed: number; duration: number } | null;
+}
+
+export interface HomeFeed {
+  continue_listening: ContinueItem[];
+  recent_playlists: PlaylistSummary[];
+  new_playlists: PlaylistSummary[];
+  audiobooks: PlaylistSummary[];
+  new_episodes: Track[];
+  recent_songs: Track[];
+}
+
 export interface TranscriptListItem {
   track: Track;
   transcript: Transcript;
@@ -154,7 +184,10 @@ export interface PlaybackUpdate {
   device_id?: string;
   device_name?: string;
   recorded_at?: number;
+  /** Only the track's own progress (podcasts and audiobooks), not the shared playback state. */
   podcast_only?: boolean;
+  /** With podcast_only: "mark as played/unplayed", which doesn't count as listening to it. */
+  mark_only?: boolean;
   /**
    * Heartbeats only: the recorded_at_ms of the stored state the heartbeat
    * read just before reporting (0 when there was none). The server rejects

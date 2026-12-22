@@ -1,6 +1,7 @@
 from django.conf import settings
 from django.conf.urls.static import static
 from django.contrib import admin
+from django.contrib.auth import views as auth_views
 from django.urls import include, path, re_path
 from django.views.generic import RedirectView
 
@@ -8,11 +9,12 @@ from player import spa
 
 urlpatterns = [
     path("admin/", admin.site.urls),
-    # Login lives in the SPA; Django's password-reset pages link here.
+    # Login lives in the SPA.
     path("accounts/login/", RedirectView.as_view(url="/login/", query_string=True), name="login"),
     path("accounts/logout/", spa.logout_redirect, name="logout"),
-    # Password change/reset pages stay Django's built-in views.
-    path("accounts/", include("django.contrib.auth.urls")),
+    # Django's built-in pages. There is no password reset: accounts have no email.
+    path("accounts/password_change/", auth_views.PasswordChangeView.as_view(), name="password_change"),
+    path("accounts/password_change/done/", auth_views.PasswordChangeDoneView.as_view(), name="password_change_done"),
     path("", include("player.urls")),
 ]
 

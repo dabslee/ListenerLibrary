@@ -1,5 +1,7 @@
-// One playlist: play all / play from a track, title filter, transcript search
-// with play-at-time, offline save, and (owners) drag-to-reorder and remove.
+// One playlist: an album, a podcast, an audiobook or a mix. The main button
+// plays it (podcasts and audiobooks resume where the listener stopped); the
+// list can be filtered by title, its transcripts searched, the whole thing
+// saved for offline and, by its owner, reordered and edited.
 // Shared-with-me playlists (is_owner false) are read-only.
 
 import {
@@ -9,22 +11,41 @@ import {
   PointerSensor,
   useSensor,
   useSensors,
+  type Announcements,
   type DragEndEvent,
+  type UniqueIdentifier,
 } from '@dnd-kit/core';
 import { arrayMove, SortableContext, sortableKeyboardCoordinates, verticalListSortingStrategy } from '@dnd-kit/sortable';
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Dropdown } from 'react-bootstrap';
+import { Link, useNavigate, useParams } from 'react-router';
 import { ApiError } from '../api/client';
-import { getPlaylist, removePlaylistTrack, reorderPlaylist } from '../api/endpoints';
-import type { PlaylistDetail, PlaylistRef, Track, TranscriptSearchHit } from '../api/types';
+import { getPlaylist, removePlaylistTrack, reorderPlaylist, updatePlaylist } from '../api/endpoints';
+import type { PlaylistDetail, PlaylistRef, Track, TrackType, TranscriptSearchHit } from '../api/types';
+import { focusIfLost } from '../lib/focus';
 import ConfirmModal from '../components/ConfirmModal';
+import Avatar from '../components/Avatar';
+import { updateSavedTracks } from '../offline';
+import CoverArt from '../components/CoverArt';
+import { EmptyState, ErrorAlert, Meter, RowsSkeleton, SearchBox } from '../components/PageParts';
 import DeletePlaylistModal from '../components/playlists/DeletePlaylistModal';
 import PlaylistOfflineButton from '../components/playlists/PlaylistOfflineButton';
 import PlaylistTrackRow from '../components/playlists/PlaylistTrackRow';
 import TranscriptSearch from '../components/TranscriptSearch';
+import { MENU_POPPER } from '../lib/menu';
 import { useToast } from '../components/Toasts';
-import { formatDuration } from '../lib/format';
-import { usePlayer } from '../player/context';
+import { useCoverTint } from '../lib/coverColor';
+import { formatLong } from '../lib/format';
+import { countLabel, kindLabel, TRACK_TYPES } from '../lib/media';
+import { useOwnPlaylists } from '../lib/useOwnPlaylists';
+import { useUrlFilters } from '../lib/useUrlFilters';
+import { artistTracksHref } from '../player/ArtistLink';
+import { usePlayer, usePlayerTime } from '../player/context';
+import { isFinished } from '../player/logic';
+import { resumes, usePlaylistPlayback } from '../player/usePlaylistPlayback';
+
+/** A short list needs no title filter. */
+const FILTER_FROM = 8;
 
 export default function PlaylistDetailPage() {
   const { id } = useParams();
@@ -36,113 +57,154 @@ function PlaylistDetailView({ id }: { id: number }) {
   const navigate = useNavigate();
   const toast = useToast();
   const player = usePlayer();
-
+  const playback = usePlaylistPlayback();
+  const ownPlaylists = useOwnPlaylists();
   // The title filter lives in ?search= so it survives reloads and back/forward.
-  const [searchParams, setSearchParams] = useSearchParams();
-  const search = searchParams.get('search') || searchParams.get('search_title') || '';
-  const [titleInput, setTitleInput] = useState(search);
+  const { searchInput, setSearchInput } = useUrlFilters();
 
   const [playlist, setPlaylist] = useState<PlaylistDetail | null>(null);
-  // The title filter `playlist.items` was fetched with (lags `search` while loading).
-  const [loadedSearch, setLoadedSearch] = useState(search);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [notFound, setNotFound] = useState(false);
+  const [reloadKey, setReloadKey] = useState(0);
+  const [reordering, setReordering] = useState(false);
   const [toRemove, setToRemove] = useState<Track | null>(null);
+  const removedFrom = useRef(0);
   const [removing, setRemoving] = useState(false);
   const [toDelete, setToDelete] = useState<PlaylistRef | null>(null);
-
-  // Stable row callbacks (the rows are memoized). Rows play the list shown,
-  // which is filtered when a title search is active, as the old page did.
-  const { playPlaylist } = player;
-  const playRow = useCallback(
-    (track: Track) => {
-      if (!playlist) return;
-      const index = playlist.items.findIndex((t) => t.id === track.id);
-      if (index >= 0) playPlaylist({ id: playlist.id, name: playlist.name }, playlist.items, index);
-    },
-    [playlist, playPlaylist],
-  );
+  const tint = useCoverTint(playlist?.image_url);
 
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 4 } }),
     useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
   );
 
-  // Debounce typing into the URL; the fetch below follows the URL. `pushed`
-  // tells our own URL updates apart from outside ones (e.g. a link with
-  // ?search=), which should overwrite the input instead.
-  const pushed = useRef(search);
-  useEffect(() => {
-    if (search !== pushed.current) {
-      pushed.current = search;
-      setTitleInput(search);
-    }
-  }, [search]);
-  useEffect(() => {
-    if (titleInput === pushed.current) return;
-    const timer = setTimeout(() => {
-      pushed.current = titleInput;
-      setSearchParams(titleInput ? { search: titleInput } : {}, { replace: true });
-    }, 250);
-    return () => clearTimeout(timer);
-  }, [titleInput, setSearchParams]);
-
   useEffect(() => {
     const controller = new AbortController();
-    getPlaylist(id, search || undefined, { signal: controller.signal })
+    getPlaylist(id, undefined, { signal: controller.signal })
       .then((p) => {
         setPlaylist(p);
-        setLoadedSearch(search);
         setLoadError(null);
+        void updateSavedTracks(p.items).catch(() => {});
       })
       .catch((err: unknown) => {
         if (controller.signal.aborted) return;
-        if (err instanceof ApiError && err.status === 404) setLoadError('Playlist not found.');
-        else setLoadError(err instanceof ApiError ? err.message : 'Could not load this playlist.');
+        setNotFound(err instanceof ApiError && err.status === 404);
+        setLoadError(err instanceof ApiError ? err.message : "Couldn't load this playlist.");
       });
     return () => controller.abort();
-  }, [id, search]);
+  }, [id, reloadKey]);
 
-  if (loadError && !playlist) {
-    return (
-      <div className="alert alert-danger">
-        {loadError}{' '}
-        <Link to="/playlists/" className="alert-link">
-          Back to playlists
-        </Link>
-      </div>
-    );
-  }
+  // Stable row callbacks (the rows are memoized). A row always plays the
+  // whole playlist from that track on, also while a filter hides the others.
+  const { playPlaylist, playTrack, syncPlaylist } = player;
+  useEffect(() => {
+    if (playlist) syncPlaylist(playlist, playlist.items);
+  }, [playlist, syncPlaylist]);
+  const playRow = useCallback(
+    (track: Track, at?: { position: number; exactPosition: boolean }) => {
+      if (!playlist) return;
+      const index = playlist.items.findIndex((t) => t.id === track.id);
+      if (index >= 0) playPlaylist({ id: playlist.id, name: playlist.name }, playlist.items, index, at);
+      else playTrack(track, at);
+    },
+    [playlist, playPlaylist, playTrack],
+  );
+  const onRowPlay = useCallback((track: Track) => playRow(track), [playRow]);
+  const playHit = (hit: TranscriptSearchHit) => playRow(hit.track, { position: hit.start_time, exactPosition: true });
+
+  const dropTrack = useCallback((track: Track) => {
+    setPlaylist((p) => {
+      if (!p) return p;
+      const items = p.items.filter((t) => t.id !== track.id);
+      const track_ids = p.track_ids.filter((t) => t !== track.id);
+      const next = {
+        ...p,
+        items,
+        track_ids,
+        track_count: Math.max(0, p.track_count - 1),
+        total_duration: Math.max(0, p.total_duration - (track.duration || 0)),
+      };
+      // What is left may have one artist, or be all of one type (not known
+      // while a search shows only some of it).
+      if (items.length === track_ids.length) {
+        const only = <T,>(values: T[]): T | null => (new Set(values).size === 1 ? values[0] : null);
+        next.artist = only(items.map((t) => t.artist || null));
+        next.kind = items.length ? (only(items.map((t) => t.type)) ?? 'mixed') : null;
+      }
+      return next;
+    });
+  }, []);
+
+  const isOwner = playlist?.is_owner ?? false;
+  const menu = useMemo(
+    () => ({
+      playlists: ownPlaylists.filter((p) => p.id !== id),
+      onTrackChange: (t: Track) => setPlaylist((p) => p && { ...p, items: p.items.map((x) => (x.id === t.id ? t : x)) }),
+      onDeleted: dropTrack,
+      extras: isOwner
+        ? (track: Track, close: () => void) => (
+            <button
+              type="button"
+              className="list-group-item list-group-item-action"
+              onClick={() => {
+                close();
+                removedFrom.current = track.id;
+                setToRemove(track);
+              }}
+            >
+              <i className="fas fa-circle-minus me-2"></i> Remove from this playlist
+            </button>
+          )
+        : undefined,
+    }),
+    [ownPlaylists, id, isOwner, dropTrack],
+  );
+
   if (!playlist) {
+    if (notFound) {
+      return (
+        <EmptyState
+          isPage
+          icon="fa-layer-group"
+          title="Playlist not found"
+          actions={
+            <Link to="/playlists/" className="btn btn-primary">
+              All playlists
+            </Link>
+          }
+        >
+          It may have been deleted or is no longer shared with you.
+        </EmptyState>
+      );
+    }
+    if (loadError) return <ErrorAlert message={loadError} onRetry={() => setReloadKey((k) => k + 1)} />;
     return (
-      <div className="text-center text-muted my-5">
-        <i className="fas fa-spinner fa-spin me-2"></i>Loading playlist...
-      </div>
+      <>
+        <div className="hero mb-4">
+          <div className="hero-inner">
+            <div className="skeleton cover"></div>
+          </div>
+        </div>
+        <RowsSkeleton />
+      </>
     );
   }
 
+  const { items, kind } = playlist;
   const ref: PlaylistRef = { id: playlist.id, name: playlist.name };
-  // The items shown: filtered when a title search is active. Playback uses
-  // this same list, as the old page did.
-  const items = playlist.items;
-  const isOwner = playlist.is_owner;
+  const term = searchInput.trim().toLowerCase();
+  const shown = term ? items.filter((t) => t.name.toLowerCase().includes(term)) : items;
   // Reordering a filtered subset would be ambiguous, so it needs the full list.
-  const sortable = isOwner && !loadedSearch;
+  const sorting = reordering && isOwner && !term;
+  const isBook = kind === 'audiobook';
 
-  const playFrom = (index: number) => player.playPlaylist(ref, items, index);
-
-  const playAll = () => {
-    if (items.length > 0) playFrom(0);
-    else toast('This playlist is empty!', 'warning');
-  };
-
-  const playHit = (hit: TranscriptSearchHit) => {
-    // Play from the playlist context when the track is in the shown list,
-    // starting exactly at the hit (not at any saved resume position).
-    const at = { position: hit.start_time, exactPosition: true };
-    const index = items.findIndex((t) => t.id === hit.track.id);
-    if (index >= 0) player.playPlaylist(ref, items, index, at);
-    else player.playTrack(hit.track, at);
-  };
+  // The main button: pause, carry on, or start.
+  const current = playback.isCurrent(playlist.id);
+  const playing = playback.isPlaying(playlist.id);
+  const resumeAt = playback.resumePoint(kind, items);
+  const positionOf = (t: Track) => player.getPodcastPosition(t.id, t.position, t.position_recorded_at_ms);
+  const resuming = current || (resumeAt !== null && (resumeAt > 0 || positionOf(items[resumeAt]) >= 5));
+  const onMain = () => (current ? player.togglePlay() : playback.start(playlist));
 
   const onDragEnd = ({ active, over }: DragEndEvent) => {
     if (!over || active.id === over.id) return;
@@ -154,8 +216,17 @@ function PlaylistDetailView({ id }: { id: number }) {
     setPlaylist({ ...playlist, items: reordered, track_ids: reordered.map((t) => t.id) });
     reorderPlaylist(playlist.id, reordered.map((t) => t.id)).catch((err: unknown) => {
       setPlaylist(previous);
-      toast(`Failed to reorder playlist${err instanceof ApiError ? `: ${err.message}` : '.'}`, 'error');
+      toast(`Couldn't save the new order${err instanceof ApiError ? `: ${err.message}` : '.'}`, 'error');
     });
+  };
+
+  const titleOf = (dragged: UniqueIdentifier) => items.find((t) => t.id === dragged)?.name ?? 'Track';
+  const placeOf = (over: UniqueIdentifier) => `position ${items.findIndex((t) => t.id === over) + 1} of ${items.length}`;
+  const announcements: Announcements = {
+    onDragStart: ({ active }) => `Picked up ${titleOf(active.id)}, ${placeOf(active.id)}.`,
+    onDragOver: ({ active, over }) => (over ? `${titleOf(active.id)}, ${placeOf(over.id)}.` : undefined),
+    onDragEnd: ({ active, over }) => `${titleOf(active.id)} dropped${over ? `, ${placeOf(over.id)}` : ''}.`,
+    onDragCancel: ({ active }) => `${titleOf(active.id)} is back where it was.`,
   };
 
   const confirmRemove = async () => {
@@ -164,158 +235,258 @@ function PlaylistDetailView({ id }: { id: number }) {
     setRemoving(true);
     try {
       const res = await removePlaylistTrack(playlist.id, track.id);
-      setPlaylist((p) =>
-        p && {
-          ...p,
-          items: p.items.filter((t) => t.id !== track.id),
-          track_ids: p.track_ids.filter((t) => t !== track.id),
-          track_count: Math.max(0, p.track_count - 1),
-          total_duration: Math.max(0, p.total_duration - (track.duration || 0)),
-        },
-      );
+      dropTrack(track);
       toast(res.message, 'success');
       setToRemove(null);
     } catch (err) {
-      toast(err instanceof ApiError ? `Error: ${err.message}` : 'An error occurred while removing the track.', 'error');
+      toast(err instanceof ApiError ? err.message : "Couldn't remove the track.", 'error');
     } finally {
       setRemoving(false);
     }
   };
 
-  const inThisPlaylist = player.playlist?.id === playlist.id;
+  const setType = async (type: TrackType) => {
+    const form = new FormData();
+    form.set('track_type', type);
+    try {
+      await updatePlaylist(playlist.id, form);
+      toast(type === 'song' ? 'This is now music.' : `This is now ${type === 'podcast' ? 'a podcast' : 'an audiobook'}.`, 'success');
+      setReloadKey((k) => k + 1);
+    } catch (err) {
+      toast(err instanceof ApiError ? err.message : "Couldn't change the type.", 'error');
+    }
+  };
+
+  const hasTranscripts = items.some((t) => t.transcript_status === 'completed');
 
   return (
     <>
-      <div className="d-flex justify-content-between align-items-center mb-4">
-        <div>
-          <h2 className="mb-0">
-            {playlist.name}
-            {!isOwner && (
-              <span className="badge bg-secondary ms-2 fs-6 align-middle" title={`Shared with you by ${playlist.owner_username}`}>
-                <i className="fas fa-users me-1"></i>Shared
-              </span>
-            )}
-          </h2>
-          <small className="text-muted">
-            <i className="far fa-clock me-1"></i>Total length: {formatDuration(playlist.total_duration)}
-          </small>
+      <header className="hero" style={tint}>
+        <div className="hero-inner">
+          <CoverArt src={playlist.image_url} kind={kind} />
+          <div className="min-w-0 flex-grow-1">
+            <div className="small fw-semibold mb-1">
+              {kindLabel(kind)}
+              {!isOwner && (
+                <span className="text-muted fw-normal">
+                  {' shared by '}
+                  <Avatar name={playlist.owner_username} url={playlist.owner_avatar_url} size={20} /> {playlist.owner_username}
+                </span>
+              )}
+            </div>
+            <h1>{playlist.name}</h1>
+            <div className="hero-meta">
+              {playlist.artist && playlist.artist !== playlist.name && (
+                <>
+                  {isOwner ? (
+                    <Link className="artist plain-link" to={artistTracksHref(playlist.artist)}>
+                      {playlist.artist}
+                    </Link>
+                  ) : (
+                    <span className="artist">{playlist.artist}</span>
+                  )}
+                  {' · '}
+                </>
+              )}
+              {countLabel(playlist.track_count, kind)}
+              {playlist.total_duration > 0 && ` · ${formatLong(playlist.total_duration)}`}
+            </div>
+            {isBook && <BookProgress items={items} name={playlist.name} resumeAt={resumeAt} positionOf={positionOf} />}
+          </div>
         </div>
-        <div className="d-flex flex-wrap justify-content-end gap-1">
-          <button type="button" className="btn btn-success" onClick={playAll}>
-            <i className="fas fa-play me-2"></i>Play All
+      </header>
+
+      <div className="action-bar">
+        <button type="button" id="play-playlist-btn" className="btn btn-primary btn-lg" disabled={!items.length} onClick={onMain}>
+          <i className={`fas ${playing ? 'fa-pause' : 'fa-play'} me-2`} aria-hidden="true"></i>
+          {playing ? 'Pause' : resuming ? 'Resume' : 'Play'}
+        </button>
+        {!resumes(kind) && items.length > 1 && (
+          <button
+            type="button"
+            className="icon-btn"
+            title="Shuffle play"
+            aria-label="Shuffle play"
+            onClick={() => playback.start(playlist, { shuffle: true })}
+          >
+            <i className="fas fa-shuffle" aria-hidden="true"></i>
           </button>
-          <PlaylistOfflineButton tracks={items} />
-          {isOwner && (
-            <>
+        )}
+        <PlaylistOfflineButton tracks={items} />
+        {isOwner && (
+          <Dropdown>
+            <Dropdown.Toggle as="button" type="button" id="playlist-menu-btn" className="icon-btn" bsPrefix="playlist-menu" aria-label="Playlist options" title="Options">
+              <i className="fas fa-ellipsis" aria-hidden="true"></i>
+            </Dropdown.Toggle>
+            <Dropdown.Menu className="playlist-menu" popperConfig={MENU_POPPER}>
               {/* Opens the upload form with this playlist preselected; it comes back here after. */}
-              <Link to={`/upload/?playlist=${playlist.id}`} className="btn btn-outline-primary">
-                <i className="fas fa-upload me-2"></i>Upload Track
-              </Link>
-              <Link to={`/playlists/${playlist.id}/edit/`} className="btn btn-primary">
-                <i className="fas fa-pen me-2"></i>Edit Playlist Details
-              </Link>
-              <button
-                type="button"
-                className="btn btn-outline-danger"
-                title="Delete playlist"
-                aria-label="Delete playlist"
-                onClick={() => setToDelete(ref)}
-              >
-                <i className="fas fa-trash"></i>
-              </button>
-            </>
-          )}
-        </div>
+              <Dropdown.Item as={Link} to={`/upload/?playlist=${playlist.id}`}>
+                <i className="fas fa-arrow-up-from-bracket" aria-hidden="true"></i>Upload a track
+              </Dropdown.Item>
+              <Dropdown.Item as={Link} to={`/playlists/${playlist.id}/edit/`}>
+                <i className="fas fa-pen" aria-hidden="true"></i>Edit playlist
+              </Dropdown.Item>
+              {items.length > 1 && (
+                <Dropdown.Item
+                  as="button"
+                  type="button"
+                  onClick={() => {
+                    setSearchInput('');
+                    setReordering(true);
+                  }}
+                >
+                  <i className="fas fa-arrow-down-up-across-line" aria-hidden="true"></i>Reorder tracks
+                </Dropdown.Item>
+              )}
+              {items.length > 0 && (
+                <>
+                  <Dropdown.Divider />
+                  <Dropdown.Header as="div">Type</Dropdown.Header>
+                  {TRACK_TYPES.map((t) => (
+                    <Dropdown.Item key={t.value} as="button" type="button" aria-current={kind === t.value ? 'true' : undefined} onClick={() => kind !== t.value && void setType(t.value)}>
+                      <i className={`fas ${kind === t.value ? 'fa-check' : t.icon}`} aria-hidden="true"></i>
+                      {t.value === 'song' ? 'Music' : t.label}
+                    </Dropdown.Item>
+                  ))}
+                </>
+              )}
+              <Dropdown.Divider />
+              <Dropdown.Item as="button" type="button" className="text-danger" onClick={() => setToDelete(ref)}>
+                <i className="fas fa-trash" aria-hidden="true"></i>Delete playlist
+              </Dropdown.Item>
+            </Dropdown.Menu>
+          </Dropdown>
+        )}
       </div>
 
-      {loadError && <div className="alert alert-warning">{loadError}</div>}
+      {loadError && <ErrorAlert message={loadError} onRetry={() => setReloadKey((k) => k + 1)} />}
 
-      <div className="card bg-light mb-4">
-        <div className="card-body">
-          <form onSubmit={(e) => e.preventDefault()}>
-            <div className="row g-3 align-items-end">
-              <div className="col-md-6">
-                <label htmlFor="title-search-input" className="form-label">
-                  Title Search
-                </label>
-                <input
-                  type="text"
-                  id="title-search-input"
-                  className="form-control"
-                  placeholder="Keyword..."
-                  value={titleInput}
-                  onChange={(e) => setTitleInput(e.target.value)}
+      {(items.length >= FILTER_FROM || searchInput || hasTranscripts) && (
+
+        <form role="search" className="playlist-tools" onSubmit={(e) => e.preventDefault()}>
+          {(items.length >= FILTER_FROM || searchInput) && (
+            <SearchBox id="title-search-input" label="Search playlist" value={searchInput} onChange={setSearchInput} />
+          )}
+          {hasTranscripts && <TranscriptSearch pill playlistId={playlist.id} onPick={playHit} />}
+        </form>
+      )}
+
+      {sorting && (
+        <div className="d-flex align-items-center justify-content-between gap-3 mb-2">
+          <span className="text-muted">Drag to reorder</span>
+          <button type="button" className="btn btn-primary" onClick={() => {
+              setReordering(false);
+              document.getElementById('playlist-menu-btn')?.focus();
+            }}>
+            Done
+          </button>
+        </div>
+      )}
+
+      {shown.length > 0 ? (
+        <DndContext sensors={sensors} collisionDetection={closestCenter} accessibility={{ announcements }} onDragEnd={onDragEnd}>
+          <SortableContext items={shown.map((t) => t.id)} strategy={verticalListSortingStrategy}>
+            <ul id="playlist-tracks" className="track-list">
+              {shown.map((track) => (
+                <PlaylistTrackRow
+                  key={track.id}
+                  track={track}
+                  sorting={sorting}
+                  number={isBook ? items.indexOf(track) + 1 : undefined}
+                  hideArtist={!!playlist.artist && track.artist === playlist.artist}
+                  menu={menu}
+                  onPlay={onRowPlay}
                 />
-              </div>
-              <div className="col-md-6">
-                <TranscriptSearch playlistId={playlist.id} onPick={playHit} />
-              </div>
-            </div>
-          </form>
-        </div>
-      </div>
-
-      <div className="row">
-        <div className="col-md-4">
-          {playlist.image_url ? (
-            <img src={playlist.image_url} alt={playlist.name} className="img-fluid rounded mb-3" />
-          ) : (
-            <div
-              className="bg-secondary d-flex align-items-center justify-content-center rounded mb-3"
-              style={{ width: '100%', height: 300 }}
-            >
-              <i className="fas fa-music fa-3x text-white"></i>
-            </div>
-          )}
-        </div>
-        <div className="col-md-8">
-          <h3>Tracks</h3>
-          <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={onDragEnd}>
-            <SortableContext items={items.map((t) => t.id)} strategy={verticalListSortingStrategy}>
-              <ul id="playlist-tracks" className="list-group">
-                {items.map((track) => {
-                  const isCurrent = player.currentTrack?.id === track.id;
-                  return (
-                    <PlaylistTrackRow
-                      key={track.id}
-                      track={track}
-                      isOwner={isOwner}
-                      sortable={sortable}
-                      isCurrent={isCurrent}
-                      highlighted={isCurrent && inThisPlaylist}
-                      isPlaying={isCurrent && player.isPlaying}
-                      onPlay={playRow}
-                      onRemove={setToRemove}
-                    />
-                  );
-                })}
-                {items.length === 0 && (
-                  <li className="list-group-item">
-                    {loadedSearch ? 'No tracks in this playlist match your search.' : 'This playlist is empty.'}
-                  </li>
-                )}
-              </ul>
-            </SortableContext>
-          </DndContext>
-        </div>
-      </div>
+              ))}
+            </ul>
+          </SortableContext>
+        </DndContext>
+      ) : term ? (
+        <EmptyState icon="fa-filter" title="No titles match" />
+      ) : (
+        <EmptyState
+          icon="fa-music"
+          title="No tracks yet"
+          actions={
+            isOwner && (
+              <>
+                <Link to={`/playlists/${playlist.id}/edit/`} className="btn btn-primary">
+                  Add tracks
+                </Link>
+                <Link to={`/upload/?playlist=${playlist.id}`} className="btn btn-secondary">
+                  Upload a track
+                </Link>
+              </>
+            )
+          }
+        />
+      )}
 
       <ConfirmModal
         show={toRemove !== null}
-        title="Confirm Removal"
+        title="Remove track"
         confirmLabel="Remove"
         busy={removing}
         onConfirm={confirmRemove}
         onHide={() => setToRemove(null)}
+        onExited={() => {
+          // Its row, or the playlist's own menu when that is gone.
+          focusIfLost(`[data-testid="kebab-menu-${removedFrom.current}"]`);
+          focusIfLost('#playlist-menu-btn');
+        }}
       >
-        Are you sure you want to remove the track "<strong>{toRemove?.name}</strong>" from this playlist?
+        Remove "<strong>{toRemove?.name}</strong>" from this playlist? It stays in your library.
       </ConfirmModal>
 
-      <DeletePlaylistModal
-        playlist={toDelete}
-        onHide={() => setToDelete(null)}
-        onDeleted={() => navigate('/playlists/')}
-      />
+      <DeletePlaylistModal playlist={toDelete} onHide={() => setToDelete(null)} onDeleted={() => navigate('/playlists/')} />
     </>
+  );
+}
+
+interface BookProgressProps {
+  items: Track[];
+  name: string;
+  resumeAt: number | null;
+  positionOf: (track: Track) => number;
+}
+
+/** How far into the whole book the listener is. */
+function BookProgress(props: BookProgressProps) {
+  const { currentTrack, ended } = usePlayer();
+  const { items, resumeAt, positionOf } = props;
+  const live = currentTrack && !ended ? items.findIndex((t) => t.id === currentTrack.id) : -1;
+  if (live >= 0) return <LiveBookProgress {...props} index={live} />;
+  if (resumeAt !== null) return <BookProgressView {...props} index={resumeAt} position={positionOf(items[resumeAt])} />;
+  const last = items.at(-1);
+  if (last && (last.last_played || last.id === currentTrack?.id) && isFinished(positionOf(last), last.duration)) {
+    return (
+      <div className="book-progress">
+        <i className="fas fa-check me-1" aria-hidden="true"></i>Finished
+      </div>
+    );
+  }
+  return null;
+}
+
+/** Follows playback, so only this re-renders as it goes. */
+function LiveBookProgress(props: BookProgressProps & { index: number }) {
+  return <BookProgressView {...props} position={usePlayerTime().position} />;
+}
+
+function BookProgressView({ items, name, index, position }: BookProgressProps & { index: number; position: number }) {
+  const sum = (list: Track[]) => list.reduce((total, t) => total + (t.duration || 0), 0);
+  const total = sum(items);
+  const done = sum(items.slice(0, index)) + position;
+  if (total <= 0 || done < 5) return null;
+  return (
+    <div className="book-progress">
+      <div className="d-flex justify-content-between gap-3 mb-1">
+        <span>
+          Chapter {index + 1} of {items.length}
+        </span>
+        <span>{formatLong(total - done)} left</span>
+      </div>
+      <Meter fraction={done / total} label={`Progress in ${name}`} />
+    </div>
   );
 }

@@ -1,14 +1,18 @@
 // Create (/playlists/create/) and edit (/playlists/:id/edit/) a playlist:
 // name, image and which of the user's tracks it contains.
 
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
 import { ApiError } from '../api/client';
 import { createPlaylist, getPlaylist, getTrackOptions, updatePlaylist } from '../api/endpoints';
 import type { PlaylistDetail, TrackOption } from '../api/types';
-import FieldErrors from '../components/FieldErrors';
-import TrackPicker from '../components/playlists/TrackPicker';
+import FieldErrors, { errorProps } from '../components/FieldErrors';
+import { RowsSkeleton } from '../components/PageParts';
+import PickList from '../components/PickList';
 import { useToast } from '../components/Toasts';
+import { useGoBack } from '../lib/useGoBack';
+import { useLeaveWarning } from '../lib/useLeaveWarning';
+import { useShowErrors } from '../lib/useShowErrors';
 
 type Errors = Record<string, string[]>;
 
@@ -17,6 +21,7 @@ export default function PlaylistFormPage({ mode }: { mode: 'create' | 'edit' }) 
   const id = mode === 'edit' ? Number(params.id) : null;
   const navigate = useNavigate();
   const toast = useToast();
+  const goBack = useGoBack(id !== null ? `/playlists/${id}/` : '/playlists/');
 
   const [options, setOptions] = useState<TrackOption[] | null>(null);
   const [existing, setExisting] = useState<PlaylistDetail | null>(null);
@@ -48,7 +53,7 @@ export default function PlaylistFormPage({ mode }: { mode: 'create' | 'edit' }) 
       .catch((err: unknown) => {
         if (cancelled) return;
         if (err instanceof ApiError && err.status === 404) setLoadError('Playlist not found.');
-        else setLoadError(err instanceof ApiError ? err.message : 'Could not load the form.');
+        else setLoadError(err instanceof ApiError ? err.message : "Couldn't load the form.");
       });
     return () => {
       cancelled = true;
@@ -74,11 +79,12 @@ export default function PlaylistFormPage({ mode }: { mode: 'create' | 'edit' }) 
       if (id !== null) {
         await updatePlaylist(id, form);
         toast('Playlist updated.', 'success');
+        goBack();
       } else {
-        await createPlaylist(form);
+        const { playlist } = await createPlaylist(form);
         toast('Playlist created.', 'success');
+        navigate(`/playlists/${playlist.id}/`, { replace: true });
       }
-      navigate('/playlists/');
     } catch (err) {
       if (err instanceof ApiError) {
         setErrors(Object.keys(err.errors).length ? err.errors : { __all__: [err.message] });
@@ -89,7 +95,13 @@ export default function PlaylistFormPage({ mode }: { mode: 'create' | 'edit' }) 
     }
   };
 
-  const title = id !== null ? `Edit Playlist: ${existing?.name ?? ''}` : 'Create New Playlist';
+  const formRef = useRef<HTMLFormElement>(null);
+  useShowErrors(formRef, errors);
+  const changed =
+    !!image || name !== (existing?.name ?? '') || selected.join() !== (existing?.track_ids ?? []).join();
+  useLeaveWarning(options !== null && changed ? 'Leave without saving this playlist?' : null);
+
+  const title = id !== null ? 'Edit playlist' : 'New playlist';
 
   let body;
   if (loadError) {
@@ -100,9 +112,7 @@ export default function PlaylistFormPage({ mode }: { mode: 'create' | 'edit' }) 
     );
   } else if (options === null) {
     body = (
-      <div className="text-center text-muted my-4">
-        <i className="fas fa-spinner fa-spin me-2"></i>Loading...
-      </div>
+      <RowsSkeleton rows={5} />
     );
   } else if (existing && !existing.is_owner) {
     body = (
@@ -117,7 +127,7 @@ export default function PlaylistFormPage({ mode }: { mode: 'create' | 'edit' }) 
       .filter(([field]) => !['name', 'image', 'tracks'].includes(field))
       .flatMap(([, msgs]) => msgs);
     body = (
-      <form onSubmit={onSubmit}>
+      <form ref={formRef} onSubmit={onSubmit}>
         {otherErrors.length > 0 && (
           <div className="alert alert-danger" role="alert">
             {otherErrors.map((m) => (
@@ -133,20 +143,21 @@ export default function PlaylistFormPage({ mode }: { mode: 'create' | 'edit' }) 
             type="text"
             id="id_name"
             className={`form-control${errors.name ? ' is-invalid' : ''}`}
+            {...errorProps('id_name', errors.name)}
             maxLength={255}
             required
             value={name}
             onChange={(e) => setName(e.target.value)}
           />
-          <FieldErrors messages={errors.name} />
+          <FieldErrors id="id_name" messages={errors.name} />
         </div>
         <div className="mb-3">
           <label htmlFor="id_image" className="form-label">
-            Image
+            Cover image (optional)
           </label>
           {existing?.image_url && (
             <div className="mb-2">
-              <img src={existing.image_url} alt={existing.name} className="img-thumbnail" style={{ maxWidth: 200 }} />
+              <img src={existing.image_url} alt={existing.name} className="img-thumbnail" style={{ maxWidth: 160 }} />
             </div>
           )}
           <input
@@ -154,44 +165,52 @@ export default function PlaylistFormPage({ mode }: { mode: 'create' | 'edit' }) 
             id="id_image"
             accept="image/*"
             className={`form-control${errors.image ? ' is-invalid' : ''}`}
+            {...errorProps('id_image', errors.image)}
             onChange={(e) => setImage(e.target.files?.[0] ?? null)}
           />
-          <FieldErrors messages={errors.image} />
+          <FieldErrors id="id_image" messages={errors.image} />
         </div>
         <div className="mb-3">
-          <label htmlFor="id_tracks" className="form-label">
-            Tracks
-          </label>
-          <TrackPicker
-            options={options}
-            selected={selected}
-            onChange={(next) => {
-              setSelected(next);
-              if (errors.tracks) setErrors(({ tracks: _dropped, ...rest }) => rest);
-            }}
-            invalid={!!errors.tracks}
-          />
-          <FieldErrors messages={errors.tracks} />
+          <div className="form-label">Tracks</div>
+          {options.length === 0 ? (
+            <div className={`alert alert-info mb-0${errors.tracks ? ' border-danger' : ''}`}>
+              No tracks yet. <Link to="/upload/" className="alert-link">Upload a track</Link>
+            </div>
+          ) : (
+            <PickList
+              id="id_tracks"
+              what="tracks"
+              options={options}
+              selected={selected}
+              onChange={(next) => {
+                setSelected(next);
+                if (errors.tracks) setErrors(({ tracks: _dropped, ...rest }) => rest);
+              }}
+              bulk
+              errors={errors.tracks}
+            />
+          )}
+          <FieldErrors id="id_tracks" messages={errors.tracks} />
         </div>
-        <button type="submit" className="btn btn-primary me-1" disabled={submitting}>
-          {submitting && <i className="fas fa-spinner fa-spin me-2"></i>}
-          {id !== null ? 'Save Changes' : 'Create Playlist'}
-        </button>
-        <Link to="/playlists/" className="btn btn-secondary">
-          Cancel
-        </Link>
+        <div className="d-flex flex-wrap gap-2">
+          <button type="submit" className="btn btn-primary" disabled={submitting}>
+            {submitting && <i className="fas fa-spinner fa-spin me-2"></i>}
+            {id !== null ? 'Save changes' : 'Create playlist'}
+          </button>
+          <button type="button" className="btn btn-secondary" onClick={goBack}>
+            Cancel
+          </button>
+        </div>
       </form>
     );
   }
 
   return (
-    <div className="container mt-4">
-      <div className="card">
-        <div className="card-header">
-          <h2>{title}</h2>
-        </div>
-        <div className="card-body">{body}</div>
+    <div className="page-narrow">
+      <div className="page-head">
+        <h1>{title}</h1>
       </div>
+      <div className="panel">{body}</div>
     </div>
   );
 }

@@ -386,3 +386,17 @@ describe('helpers', () => {
     ).toEqual({ id: 4, name: 'x', artist: null, icon_url: null, stream_url: '/s', type: 'podcast', duration: 12.5 });
   });
 });
+
+describe('updateSaved', () => {
+  it('brings saved tracks up to date, and only those', async () => {
+    const s = setup(vi.fn(async () => new Response(new Uint8Array(10), { headers: { 'Content-Type': 'audio/mpeg' } })));
+    await s.store.saveTrack(track(1, { type: 'song' }));
+    const before = s.tracks.get(1)!;
+    await s.store.updateSaved([track(1, { type: 'song' })]);
+    expect(s.tracks.get(1)).toBe(before);
+    await s.store.updateSaved([track(1, { type: 'audiobook', name: 'Chapter 1' }), track(2)]);
+    expect(s.tracks.get(1)).toEqual({ ...before, type: 'audiobook', name: 'Chapter 1' });
+    expect(s.tracks.has(2)).toBe(false);
+    expect(s.store.getSnapshot().tracks[0].type).toBe('audiobook');
+  });
+});

@@ -14,12 +14,9 @@ export class ApiError extends Error {
     this.data = data;
   }
 
-  /** Every message in `errors`, flattened, with field names for non-global ones. */
+  /** Every message in `errors`, for where there are no fields to show them under. */
   get allMessages(): string[] {
-    const out: string[] = [];
-    for (const [field, msgs] of Object.entries(this.errors)) {
-      for (const m of msgs) out.push(field === '__all__' ? m : `${field}: ${m}`);
-    }
+    const out = Object.values(this.errors).flat();
     return out.length ? out : [this.message];
   }
 }
@@ -45,6 +42,10 @@ const unauthorizedListeners = new Set<() => void>();
 export function onUnauthorized(fn: () => void): () => void {
   unauthorizedListeners.add(fn);
   return () => unauthorizedListeners.delete(fn);
+}
+
+export function notifyUnauthorized(): void {
+  unauthorizedListeners.forEach((fn) => fn());
 }
 
 export interface RequestOptions {
@@ -89,7 +90,7 @@ export async function request<T>(method: string, url: string, body?: Body, opts:
   }
 
   if (!res.ok) {
-    if (res.status === 401 && !opts.quiet401) unauthorizedListeners.forEach((fn) => fn());
+    if (res.status === 401 && !opts.quiet401) notifyUnauthorized();
     const obj = (data && typeof data === 'object' ? data : {}) as { error?: string; message?: string; errors?: Record<string, string[]> };
     const message = obj.error || obj.message || `Request failed (${res.status})`;
     throw new ApiError(res.status, message, obj.errors || {}, data);
@@ -100,6 +101,7 @@ export async function request<T>(method: string, url: string, body?: Body, opts:
 export const api = {
   get: <T>(url: string, opts?: RequestOptions) => request<T>('GET', url, undefined, opts),
   post: <T>(url: string, body?: Body, opts?: RequestOptions) => request<T>('POST', url, body, opts),
+  put: <T>(url: string, body: Body, opts?: RequestOptions) => request<T>('PUT', url, body, opts),
   del: <T>(url: string, opts?: RequestOptions) => request<T>('DELETE', url, undefined, opts),
 };
 

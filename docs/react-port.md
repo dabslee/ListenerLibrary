@@ -2,7 +2,7 @@
 
 The Django app is now a JSON API plus a React single-page app (SPA) in
 `frontend/`. Django keeps the models, auth (session cookies), file
-streaming, admin, the transcription/duration workers and password reset.
+streaming, admin, the transcription/duration workers and password change.
 React owns every user-facing page.
 
 Why: the audio element lives at the root of the SPA, so moving between
@@ -18,8 +18,8 @@ frontend/                 Vite + React + TypeScript SPA
   src/player/             PlayerProvider (audio, queue, sync), player UI
   src/offline/            IndexedDB, downloads, offline hooks, SW registration
   src/pages/              one component per route
-  src/components/         shared UI (layout, navbar, toasts, modals)
-  src/styles/             style.css + themes.css (from the old static/css)
+  src/components/         shared UI (shell/ = sidebar and tab bar, rows, cards, toasts, modals)
+  src/styles/             themes.css (color tokens per theme), look.css (tokens for panels, buttons, corners, backgrounds), style.css
 player/api.py             JSON API views
 player/serializers.py     model -> dict helpers shared by the API views
 player/spa.py             serves the SPA index.html, sw.js and manifest
@@ -44,7 +44,9 @@ working:
 
 | Path | Page |
 |---|---|
-| `/` | Tracks (library) |
+| `/` | Home: continue listening, recent playlists, audiobooks, new episodes, recent songs. An old library link with `?artist=`, `search`, `playlist`, `sort` or `page` redirects to `/tracks/` |
+| `/search/` | Search playlists, tracks and transcripts at once (`?search=`) |
+| `/tracks/` | Tracks, filtered by type, artist or playlist |
 | `/play_focus/` | Full-screen player with transcript |
 | `/upload/` | Upload track (`?playlist=<id>`, from a playlist's "Upload Track" button, preselects that playlist and returns to it after the upload if the track went into it) |
 | `/track/:id/edit/` | Edit track + transcript management |
@@ -55,12 +57,13 @@ working:
 | `/playlists/:id/` | Playlist detail |
 | `/playlists/:id/edit/` | Edit playlist |
 | `/downloads/` | Offline downloads |
-| `/profile/` | Profile: theme, this device's name, storage |
+| `/appearance/` | Theme, accent color, background, corners, buttons and font |
+| `/profile/` | Settings: profile picture, this device's name, storage |
 | `/login/` | Login (`/accounts/login/` redirects here) |
 | `/register/` | Register |
 
-Django still owns: `/admin/`, `/accounts/password_reset/...` (Django's
-built-in pages), `/track/<id>/stream/`, `/track/<id>/download/`,
+Django still owns: `/admin/`, `/accounts/password_change/` (Django's
+built-in page), `/track/<id>/stream/`, `/track/<id>/download/`,
 `/track/<id>/transcript/export/`, `/sw.js`, `/manifest.webmanifest`,
 `/api/...`. Everything else falls through to the SPA.
 
@@ -93,8 +96,16 @@ built-in pages), `/track/<id>/stream/`, `/track/<id>/download/`,
 ### DTOs
 
 ```ts
-type TrackType = 'song' | 'podcast';
+type TrackType = 'song' | 'podcast' | 'audiobook';
 type TranscriptStatus = 'none' | 'pending' | 'processing' | 'completed' | 'failed';
+
+interface User {
+  id: number;
+  username: string;
+  avatar_url: string | null;
+  background_url: string | null; // the picture behind the pages
+  appearance: object | null;     // the look, as lib/look.ts saves it
+}
 
 interface Track {
   id: number;
@@ -106,7 +117,7 @@ interface Track {
   icon_url: string | null;   // e.g. /media/track_icons/x.png
   stream_url: string;        // /track/<id>/stream/
   download_url: string | null; // /track/<id>/download/ (owner only, else null)
-  position: number;          // this user's podcast progress (0 for songs)
+  position: number;          // this user's podcast or audiobook progress (0 for songs)
   position_recorded_at_ms: number; // when `position` was recorded (server clock); 0 if none
   last_played: string | null;
   updated_at: string;        // last upload or edit (the "Last Modified" sort)
@@ -131,9 +142,13 @@ interface PlaylistSummary {
   image_url: string | null;
   is_owner: boolean;
   owner_username: string;
+  owner_avatar_url: string | null;
   track_count: number;
   total_duration: number;
+  kind: TrackType | 'mixed' | null; // the type its tracks share; null when empty
+  artist: string | null;     // the artist (author, show) its tracks share
   updated_at: string;
+  last_played?: string | null; // paged list and home only
 }
 
 interface PlaylistDetail extends PlaylistSummary {
@@ -170,6 +185,21 @@ interface Paginated<T> {
   has_previous: boolean;
 }
 
+interface HomeFeed {         // at most 12 per shelf
+  continue_listening: Array<{
+    track: Track;            // the episode or chapter to resume
+    playlist: { id: number; name: string } | null;
+    image_url: string | null;
+    // For an audiobook in a playlist; seconds, across the whole book.
+    book: { chapter: number; chapter_count: number; elapsed: number; duration: number } | null;
+  }>;
+  recent_playlists: PlaylistSummary[];
+  audiobooks: PlaylistSummary[]; // playlists with audiobook tracks
+  new_episodes: Track[];     // podcasts never played
+  recent_songs: Track[];
+  new_playlists: PlaylistSummary[];
+}
+
 interface StorageInfo { usage: number; limit: number; percentage: number; }
 ```
 
@@ -177,17 +207,22 @@ interface StorageInfo { usage: number; limit: number; percentage: number; }
 
 | Method + path | Body | Response |
 |---|---|---|
-| `GET /api/session/` | | `{authenticated: bool, user: {id, username} \| null}`; sets the CSRF cookie |
+| `GET /api/session/` | | `{authenticated: bool, user: User \| null}`; sets the CSRF cookie |
 | `POST /api/auth/login/` | `{username, password}` | `{user}`; `400` on bad credentials |
 | `POST /api/auth/logout/` | | `{status: 'success'}` |
 | `POST /api/auth/register/` | `{username, password1, password2}` | `{user}` (logged in); `400` with field errors, or `__all__` when registration is closed by the storage cap |
-| `GET /api/profile/` | | `{user: {id, username}, storage: StorageInfo, track_count, playlist_count}` |
+| `POST /api/profile/avatar/` | multipart `picture` (an image under 10 MB; stored like covers, at most 512 px) | `{user: User}` |
+| `DELETE /api/profile/avatar/` | | `{user: User}` |
+| `POST`, `DELETE /api/profile/background/` | as for the avatar, but kept larger | `{user: User}` |
+| `PUT /api/profile/appearance/` | `{appearance}` | `{success: true}` |
+| `GET /api/profile/` | | `{user: User, storage: StorageInfo, track_count, playlist_count}` |
 
 ### Tracks
 
 | Method + path | Body / query | Response |
 |---|---|---|
-| `GET /api/tracks/` | `?search=&artist=&playlist=<id>&sort=name\|last_played\|last_modified&page=N` (10 per page) | `Paginated<Track>` (with `playlist_ids`) |
+| `GET /api/tracks/` | `?search=&artist=&type=song\|podcast\|audiobook&playlist=<id>&sort=name\|last_played\|last_modified&page=N&per_page=` (10 per page, at most 60) | `Paginated<Track>` (with `playlist_ids`) |
+| `GET /api/home/` | | `HomeFeed` |
 | `GET /api/library/` | | `{artists: string[], playlists: [{id, name}] (owned), storage: StorageInfo}` |
 | `GET /api/tracks/options/` | | `[{id, name, artist}]` all owned tracks by name (playlist editor) |
 | `POST /api/tracks/` | multipart: `name, artist, type, file, icon?, source_file? (.srt), request_transcript? ('on'\|'true'), playlists? (repeated ids of owned playlists)` | `201 {track}` (with `playlist_ids`) |
@@ -214,6 +249,12 @@ the old views, plus:
   then name) or `last_modified` (`updated_at` newest first, then id
   descending). `updated_at` moves on upload and on any edit through
   `POST /api/tracks/<id>/`; `fix_track_durations` leaves it alone.
+- `GET /api/home/`: `continue_listening` holds unfinished podcast episodes and
+  audiobooks, most recently played first. A book (the playlist its chapters
+  are in) appears once, at the chapter played last, or at the next one when
+  that is finished; a finished book is left out. A track within 10 s of its
+  end counts as finished (`FINISHED_MARGIN_SECONDS`, the same as the
+  player's `NEAR_END_SECONDS`).
 - `playlists` on `POST /api/tracks/` (optional, repeated): the new track is
   appended to the end of each listed playlist (after its highest `order`)
   and each one's `updated_at` is bumped. Only playlists the user owns
@@ -231,13 +272,14 @@ the old views, plus:
 | Method + path | Body / query | Response |
 |---|---|---|
 | `GET /api/playlists/` | | `PlaylistSummary[]` (owned or shared with me) |
+| `GET /api/playlists/?page=N` | `&search=&owner=mine\|shared&artist=&kind=song\|podcast\|audiobook&sort=last_played\|name\|last_modified&per_page=` (10 per page, at most 60) | `Paginated<PlaylistSummary>` |
 | `POST /api/playlists/` | multipart `name, image?, tracks` (repeated track ids) | `201 {playlist: PlaylistSummary}` |
 | `POST /api/playlists/upload/` | multipart `name, artist?, image?, default_track_type, default_track_icon?, tracks` (repeated audio files; an `.m4b` becomes one track per chapter) | `201 {playlist: PlaylistSummary}` |
 | `GET /api/playlists/<id>/` | `?search=` | `PlaylistDetail` |
-| `POST /api/playlists/<id>/` | multipart `name?, image?, tracks?` (when `tracks` present it replaces the set, keeping order of tracks that stay) | `{playlist: PlaylistSummary}` (owner only) |
+| `POST /api/playlists/<id>/` | multipart `name?, image?, tracks?` (when `tracks` present it replaces the set, keeping order of tracks that stay), `track_type?` (sets the type of every track of mine in it) | `{playlist: PlaylistSummary}` (owner only) |
 | `DELETE /api/playlists/<id>/` | | `{status: 'success'}` |
 | `POST /api/playlists/<id>/reorder/` | `{track_ids: number[]}` | `{status: 'success'}` |
-| `POST /api/playlists/<id>/tracks/` | `{track_id}` toggles membership | `{status, action: 'added'\|'removed', message}` |
+| `POST /api/playlists/<id>/tracks/` | `{track_id, action?: 'add'\|'remove'}`; without `action` it toggles | `{status, action: 'added'\|'removed', message}` |
 | `DELETE /api/playlists/<id>/tracks/<track_id>/` | | `{status, message}` |
 
 `tracks` and `track_ids` take at most 5000 ids (`400` above that).
@@ -265,14 +307,14 @@ as is, and a file that fails to convert keeps playing in its original
 format. Auto-transcription waits until a track is converted.
 
 `GET /api/playlists/<id>/` without `search` is also what the player uses to
-build its queue (`items` in order, with each podcast's `position`).
+build its queue (`items` in order, with each podcast's or chapter's `position`).
 
 ### Playback and cross-device sync
 
 | Method + path | Body | Response |
 |---|---|---|
 | `GET /api/playback/` | | `{state: PlaybackState \| null, server_time_ms}` |
-| `POST /api/playback/` | `{track_id, position, playlist_id?, shuffle?, is_playing?, device_id?, device_name?, recorded_at? (ms), podcast_only?, seen_recorded_at_ms?}` | `{status, applied_state, applied_podcast, state, server_time_ms}` |
+| `POST /api/playback/` | `{track_id, position, playlist_id?, shuffle?, is_playing?, device_id?, device_name?, recorded_at? (ms), podcast_only?, mark_only?, seen_recorded_at_ms?}` | `{status, applied_state, applied_podcast, state, server_time_ms}` |
 | `POST /api/update_playback_state/` | same, `application/json` only (`415` otherwise); `is_playing`, `device_id`, `device_name` and `seen_recorded_at_ms` are ignored | same (legacy alias for clients cached before the port) |
 
 The legacy alias stays CSRF-exempt for pages cached by the old service
@@ -288,7 +330,9 @@ Server rules (extending the old `update_playback_state`):
 1. Newest-wins on `recorded_at` for `UserPlaybackState` and
    `PodcastProgress`; a `recorded_at` in the future is clamped to now;
    `UserTrackLastPlayed` only moves forward. `podcast_only` skips
-   `UserPlaybackState`.
+   `UserPlaybackState`. `mark_only` (with `podcast_only`; "Mark as played")
+   also leaves `UserTrackLastPlayed` alone. `PodcastProgress` covers
+   podcasts and audiobooks; a finished track is stored at its duration.
 2. Active-device guard: when the stored state says another device
    (`device_id` differs, both non-empty) `is_playing`, and its
    `recorded_at` is under 30 s old, an update with `is_playing: false` from
@@ -364,6 +408,15 @@ Client rules (PlayerProvider):
     "Playing on <device_name>" while the other device is playing, and
     pressing play takes over.
 
+Player rules on this device (not synced):
+
+- Speed (one for music, one for podcasts and audiobooks), volume and repeat
+  are kept in `localStorage` (`ll-playback-prefs`).
+- "Next in queue" is a list of its own, played before the playlist goes on.
+  It lasts until the page is closed.
+- Repeat applies to songs only. "End of track" in the sleep timer pauses
+  with the next track loaded.
+
 ### Bookmarks
 
 | Method + path | Body | Response |
@@ -379,9 +432,31 @@ playing up front would make the device that is really playing hand off even
 if the caller's `play()` is then refused (autoplay policy), leaving nothing
 playing anywhere.
 
+## Themes and looks
+
+The look (theme, accent, background, transparent panels, buttons, corners, font,
+text size) belongs to the account:
+
+- `lib/look.ts` holds it, saves changes with `PUT /api/profile/appearance/`
+  and takes over what the server has when the session loads. `localStorage`
+  (`ll-look`) keeps a copy, for the first paint and for changes made offline,
+  which are sent when the connection returns.
+- A new account is set to Light or Dark, whichever the device used at the
+  time. Signed-out pages always follow the device.
+- `theme` (`lib/theme.ts`) is a color theme from `themes.css`, or `system`.
+  `index.html` sets it before the first paint, so it has its own copy of the
+  background colors and the list of dark themes: keep them in step.
+- Each other option is a data attribute on `<html>` whose tokens are in
+  `look.css`, so components use tokens such as `--ll-panel`, `--ll-fill` and
+  `--btn-bg` instead of looking at the options. An accent color is adjusted
+  until text in it is readable on what is behind it (`lib/accent.ts`).
+- The optional fonts (`lib/fonts.ts`) are declared from JavaScript. In a
+  stylesheet, the service worker would download all of them on every
+  install.
+
 ## Offline (PWA)
 
-Unchanged in behaviour from the template version:
+Unchanged in behavior from the template version:
 
 - `OfflineDB` (IndexedDB `listenerlibrary-offline`, version 2: `tracks`,
   `audio`, `sync` stores) is ported as-is to `src/offline/db.ts`, so

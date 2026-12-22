@@ -17,6 +17,8 @@ const { stub } = vi.hoisted(() => ({
   stub: (name: string) => ({ default: () => <p>{name} page</p> }),
 }));
 vi.mock('./pages/DownloadsPage', () => stub('Downloads'));
+vi.mock('./pages/HomePage', () => stub('Home'));
+vi.mock('./pages/SearchPage', () => stub('Search'));
 vi.mock('./pages/TracksPage', () => stub('Tracks'));
 vi.mock('./pages/PlaylistsPage', () => stub('Playlists'));
 vi.mock('./pages/EditTrackPage', () => stub('EditTrack'));
@@ -73,7 +75,7 @@ describe('offline guest (no cached user)', () => {
   it('still sends a logged-out user to /login/ while online', async () => {
     getSession.mockResolvedValue({ authenticated: false, user: null });
     renderAt('/downloads/');
-    expect(await screen.findByRole('heading', { name: 'Log In' })).toBeTruthy();
+    expect(await screen.findByRole('heading', { name: 'Log in' })).toBeTruthy();
   });
 
   it('keeps the cached user on an offline launch', async () => {
@@ -133,7 +135,7 @@ describe('login ?next=', () => {
   it('goes home for paths that would resolve off-site', async () => {
     for (const next of ['/%5Cevil.com', '/%09/evil.com', '//evil.com']) {
       const { unmount } = renderAt(`/login/?next=${next}`);
-      expect(await screen.findByText('Tracks page')).toBeTruthy();
+      expect(await screen.findByText('Home page')).toBeTruthy();
       unmount();
     }
   });
@@ -157,5 +159,17 @@ describe('playback sync requests', () => {
     await expect(endpoints.listBookmarks()).rejects.toMatchObject({ status: 401 });
     await waitFor(() => expect(listener).toHaveBeenCalledTimes(1));
     off();
+  });
+});
+
+describe('the old track list address', () => {
+  beforeEach(() => getSession.mockResolvedValue({ authenticated: true, user: { id: 1, username: 'u' } }));
+
+  it('shows home, but still leads bookmarked filters to the tracks page', async () => {
+    const { unmount } = renderAt('/');
+    expect(await screen.findByText('Home page')).toBeTruthy();
+    unmount();
+    renderAt('/?artist=The+Band&page=2');
+    expect(await screen.findByText('Tracks page')).toBeTruthy();
   });
 });

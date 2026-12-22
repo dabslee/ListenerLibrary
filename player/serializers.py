@@ -5,15 +5,26 @@ URLs are root-relative. Functions that serialize many tracks take
 pre-fetched lookup maps so a page of tracks costs a fixed number of queries.
 """
 import math
+from functools import reduce
+from operator import or_
 
 from django.core.exceptions import ObjectDoesNotExist
-from django.db.models import Count, FloatField, Q, Sum, Value
+from django.db.models import Count, FloatField, Max, Min, Q, Sum, Value
 from django.db.models.functions import Coalesce
 from django.urls import reverse
 
 from .models import Playlist, PlaylistItem, PodcastProgress, Track, UserTrackLastPlayed
 
 GB = 1024 * 1024 * 1024
+
+# A podcast or audiobook track this close to its end counts as finished (the
+# player also restarts it from the beginning). Matches NEAR_END_SECONDS in
+# frontend/src/player/logic.ts.
+FINISHED_MARGIN_SECONDS = 10
+
+
+def is_finished(position, duration):
+    return bool(duration and duration > 0 and position and duration - position <= FINISHED_MARGIN_SECONDS)
 
 
 def iso(dt):
@@ -51,8 +62,26 @@ def file_url(field):
     return field.url if field else None
 
 
+def avatar_url(user):
+    try:
+        return file_url(user.userprofile.avatar)
+    except ObjectDoesNotExist:
+        return None
+
+
 def user_dto(user):
-    return {'id': user.id, 'username': user.username}
+    """The signed-in user, for themselves: other people only get avatar_url."""
+    try:
+        profile = user.userprofile
+    except ObjectDoesNotExist:
+        profile = None
+    return {
+        'id': user.id,
+        'username': user.username,
+        'avatar_url': avatar_url(user),
+        'appearance': profile.appearance if profile else None,
+        'background_url': file_url(profile.background) if profile else None,
+    }
 
 
 def playlist_ref(playlist):
@@ -124,7 +153,7 @@ def track_dto(track, user, progress_map=None, last_played_map=None, playlist_ids
     if progress_map is None or last_played_map is None:
         progress_map, last_played_map = track_maps(user, [track.id])
     is_owner = track.owner_id == user.id
-    is_podcast = track.type == 'podcast'
+    resumable = track.is_resumable
     position, position_recorded_at = progress_map.get(track.id, (0, None))
     data = {
         'id': track.id,
@@ -136,13 +165,13 @@ def track_dto(track, user, progress_map=None, last_played_map=None, playlist_ids
         'icon_url': file_url(track.icon),
         'stream_url': reverse('stream_track', args=[track.id]),
         'download_url': reverse('download_track', args=[track.id]) if is_owner else None,
-        # Resume positions are only kept for podcasts.
-        'position': finite(position) if is_podcast else 0,
+        # Resume positions are only kept for podcasts and audiobooks.
+        'position': finite(position) if resumable else 0,
         # When that position was recorded (epoch ms on the server clock; 0
         # when there is none), so a client holding its own newer local
         # progress can resolve newest-wins against page data.
         'position_recorded_at_ms': (
-            int(position_recorded_at.timestamp() * 1000) if is_podcast and position_recorded_at else 0
+            int(position_recorded_at.timestamp() * 1000) if resumable and position_recorded_at else 0
         ),
         'last_played': iso(last_played_map.get(track.id)),
         # Last upload or edit (the tracks list's "Last Modified" sort).
@@ -162,6 +191,14 @@ def serialize_tracks(tracks, user, with_playlist_ids=False):
     progress_map, last_played_map = track_maps(user, ids)
     memberships = playlist_ids_map(user, ids) if with_playlist_ids else None
     return [track_dto(t, user, progress_map, last_played_map, memberships) for t in tracks]
+
+
+def matches(search, *fields):
+    """Every word of `search`, in any order, in one of `fields`."""
+    query = Q()
+    for word in search.split():
+        query &= reduce(or_, (Q(**{f'{field}__icontains': word}) for field in fields))
+    return query
 
 
 def track_option_dto(track):
@@ -187,30 +224,47 @@ def transcript_dto(transcript):
 
 # --- Playlists ---
 
+def _playlist_stats(prefix=''):
+    """The aggregates over a playlist's items behind playlist_summary_dto.
+    `prefix` is the lookup path to PlaylistItem ('' when aggregating items)."""
+    # Tracks without an artist count too: one that has one doesn't name them all.
+    artist = Coalesce(f'{prefix}track__artist', Value(''))
+    return {
+        'track_count': Count(f'{prefix}id'),
+        'total_duration': Coalesce(Sum(f'{prefix}track__duration'), Value(0.0), output_field=FloatField()),
+        'first_type': Min(f'{prefix}track__type'),
+        'last_type': Max(f'{prefix}track__type'),
+        'first_artist': Min(artist),
+        'last_artist': Max(artist),
+    }
+
+
 def with_playlist_stats(queryset):
-    """Annotate playlists with track_count and total_duration in one query.
+    """Annotate playlists with track_count, total_duration and what the
+    summary's kind and artist are derived from, in one query.
     The queryset must not join other multi-valued relations (see
     PlaylistQuerySet.accessible_by), or the aggregates would be inflated."""
-    return queryset.select_related('owner').annotate(
-        track_count=Count('playlistitem'),
-        total_duration=Coalesce(Sum('playlistitem__track__duration'), Value(0.0), output_field=FloatField()),
-    )
+    return queryset.select_related('owner__userprofile').annotate(**_playlist_stats('playlistitem__'))
 
 
 def playlist_summary_dto(playlist, user):
-    track_count = getattr(playlist, 'track_count', None)
-    total_duration = getattr(playlist, 'total_duration', None)
-    if track_count is None or total_duration is None:
-        stats = playlist.playlistitem_set.aggregate(count=Count('id'), total=Sum('track__duration'))
-        track_count, total_duration = stats['count'], stats['total'] or 0
+    if hasattr(playlist, 'track_count'):
+        stats = {name: getattr(playlist, name) for name in _playlist_stats()}
+    else:
+        stats = playlist.playlistitem_set.aggregate(**_playlist_stats())
     dto = {
         'id': playlist.id,
         'name': playlist.name,
         'image_url': file_url(playlist.image),
         'is_owner': playlist.owner_id == user.id,
         'owner_username': playlist.owner.username,
-        'track_count': track_count,
-        'total_duration': finite(total_duration),
+        'owner_avatar_url': avatar_url(playlist.owner),
+        'track_count': stats['track_count'],
+        'total_duration': finite(stats['total_duration']),
+        # The type all its tracks share, 'mixed', or null when it is empty.
+        'kind': stats['first_type'] if stats['first_type'] == stats['last_type'] else 'mixed',
+        # The artist (author, show) its tracks share, or null.
+        'artist': (stats['first_artist'] or None) if stats['first_artist'] == stats['last_artist'] else None,
         'updated_at': iso(playlist.updated_at),
     }
     # Only the paged playlist list annotates this (see api._paged_playlists).
@@ -225,9 +279,9 @@ def playlist_detail(playlist, user, search=None):
     items = playlist.playlistitem_set.select_related('track', 'track__transcript').order_by('order', 'id')
     track_ids = list(items.values_list('track_id', flat=True))
     if search:
-        items = items.filter(Q(track__name__icontains=search) | Q(track__artist__icontains=search))
+        items = items.filter(matches(search, 'track__name', 'track__artist'))
     data = playlist_summary_dto(playlist, user)
-    data['items'] = serialize_tracks([item.track for item in items], user)
+    data['items'] = serialize_tracks([item.track for item in items], user, with_playlist_ids=True)
     data['track_ids'] = track_ids
     return data
 

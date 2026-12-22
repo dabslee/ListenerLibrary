@@ -16,7 +16,11 @@ api_patterns = [
     path('api/tracks/<int:track_id>/transcript/', api.track_transcript, name='api_track_transcript'),
     path('api/tracks/<int:track_id>/transcript/cancel/', api.cancel_transcript, name='api_cancel_transcript'),
     path('api/tracks/<int:track_id>/transcript/segments/', api.transcript_segments, name='api_transcript_segments'),
+    path('api/profile/avatar/', api.avatar, name='api_avatar'),
+    path('api/profile/background/', api.background, name='api_background'),
+    path('api/profile/appearance/', api.appearance, name='api_appearance'),
     path('api/library/', api.library, name='api_library'),
+    path('api/home/', api.home, name='api_home'),
     path('api/transcripts/', api.transcripts, name='api_transcripts'),
     path('api/transcripts/search/', api.search_transcripts, name='api_search_transcripts'),
 

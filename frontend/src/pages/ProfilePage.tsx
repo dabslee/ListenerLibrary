@@ -1,43 +1,80 @@
-// Profile (port of registration/profile.html): welcome and theme, plus this
-// device's name for playback handoff and the user's storage usage.
+// Settings: the user's picture, a way to the Appearance page, this device's
+// name for playback handoff, and the user's storage usage.
 
-import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ChangeEvent, type FormEvent, type ReactNode } from 'react';
 import { Link } from 'react-router';
 import { ApiError } from '../api/client';
-import { getProfile } from '../api/endpoints';
-import type { ProfileInfo } from '../api/types';
+import { deleteAvatar, getProfile, uploadAvatar } from '../api/endpoints';
+import type { ProfileInfo, User } from '../api/types';
 import { useAuth } from '../auth/AuthContext';
+import Avatar from '../components/Avatar';
+import { Meter } from '../components/PageParts';
 import { useToast } from '../components/Toasts';
+import { focusIfLost } from '../lib/focus';
 import { formatBytes } from '../lib/format';
-import { parseTheme, THEMES, useTheme } from '../lib/theme';
 import { usePlayer } from '../player/context';
 
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
 
-function ThemeSection() {
-  const [theme, setTheme] = useTheme();
+function ProfileSection({ user }: { user: User }) {
+  const { updateUser } = useAuth();
+  const toast = useToast();
+  const fileRef = useRef<HTMLInputElement>(null);
+  const [busy, setBusy] = useState(false);
+
+  const change = async (request: Promise<{ user: User }>, done: string) => {
+    setBusy(true);
+    try {
+      updateUser((await request).user);
+      toast(done, 'success');
+    } catch (err) {
+      toast(err instanceof ApiError ? err.message : "Couldn't reach the server. Your picture is unchanged.", 'error');
+    } finally {
+      setBusy(false);
+    }
+  };
+  const onFile = (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = ''; // so the same file can be picked again
+    if (file) void change(uploadAvatar(file), 'Profile picture saved.');
+  };
+
   return (
-    <div className="mt-4">
-      <h4>Site Theme</h4>
-      <div className="mb-3">
-        <label htmlFor="profile-theme-select" className="form-label">
-          Choose a color theme:
-        </label>
-        <select
-          id="profile-theme-select"
-          className="form-select"
-          style={{ maxWidth: 200 }}
-          value={theme}
-          onChange={(e) => setTheme(parseTheme(e.target.value))}
-        >
-          {THEMES.map((t) => (
-            <option key={t.value} value={t.value}>
-              {t.label}
-            </option>
-          ))}
-        </select>
+    <section className="panel profile-row">
+      <Avatar name={user.username} url={user.avatar_url} size={72} />
+      <div className="min-w-0">
+        <h2 className="mb-2 text-truncate">{user.username}</h2>
+        <div className="photo-row">
+          <input ref={fileRef} id="id_avatar" type="file" accept="image/*" hidden onChange={onFile} />
+          <button type="button" className="btn btn-sm btn-secondary" disabled={busy} onClick={() => fileRef.current?.click()}>
+            {busy ? 'Saving…' : user.avatar_url ? 'Change picture' : 'Add a picture'}
+          </button>
+          {user.avatar_url && (
+            <button
+              type="button"
+              className="btn btn-sm btn-outline-secondary"
+              disabled={busy}
+              onClick={() => void change(deleteAvatar(), 'Profile picture removed.').then(() => focusIfLost('.photo-row .btn'))}
+            >
+              Remove
+            </button>
+          )}
+        </div>
+        <div className="form-text">Visible to people you share playlists with.</div>
       </div>
-    </div>
+    </section>
+  );
+}
+
+function AppearanceLink() {
+  return (
+    <Link to="/appearance/" className="panel panel-link">
+      <i className="fas fa-palette fs-4 text-primary" aria-hidden="true"></i>
+      <div className="flex-grow-1">
+        <h2>Appearance</h2>
+      </div>
+      <i className="fas fa-chevron-right text-muted" aria-hidden="true"></i>
+    </Link>
   );
 }
 
@@ -58,13 +95,13 @@ function DeviceSection() {
   };
 
   return (
-    <div className="mt-4">
-      <h4>This Device</h4>
-      <form onSubmit={onSubmit} className="mb-3">
+    <section className="panel">
+      <h2>This device</h2>
+      <form onSubmit={onSubmit}>
         <label htmlFor="device-name" className="form-label">
-          Device name:
+          Device name
         </label>
-        <div className="input-group" style={{ maxWidth: 400 }}>
+        <div className="d-flex gap-2" style={{ maxWidth: 400 }}>
           <input
             id="device-name"
             type="text"
@@ -77,12 +114,9 @@ function DeviceSection() {
             Save
           </button>
         </div>
-        <div className="form-text">
-          Shown on your other devices when playback moves between them, e.g. "Playing on {trimmed || deviceName}".
-          Each browser you use has its own name.
-        </div>
+        <div className="form-text">Shown on your other devices.</div>
       </form>
-    </div>
+    </section>
   );
 }
 
@@ -120,24 +154,11 @@ function StorageSection() {
     body = (
       <>
         <p className={`mb-2 ${high ? 'text-danger' : 'text-muted'}`}>
-          {formatBytes(usage)} / {formatBytes(limit)} ({percentage.toFixed(1)}%) used.
+          {formatBytes(usage)} of {formatBytes(limit)} used ({percentage.toFixed(1)}%)
         </p>
-        <div
-          className="progress mb-3"
-          style={{ maxWidth: 400 }}
-          role="progressbar"
-          aria-label="Storage used"
-          aria-valuenow={Math.round(percentage)}
-          aria-valuemin={0}
-          aria-valuemax={100}
-        >
-          <div
-            className={`progress-bar${high ? ' bg-danger' : ''}`}
-            style={{ width: `${Math.min(100, Math.max(0, percentage))}%` }}
-          ></div>
-        </div>
+        <Meter className={`mb-3${high ? ' meter-high' : ''}`} fraction={percentage / 100} label="Storage used" />
         <p className="mb-0">
-          <Link to="/">{plural(profile.track_count, 'track')}</Link>
+          <Link to="/tracks/">{plural(profile.track_count, 'track')}</Link>
           {' · '}
           <Link to="/playlists/">{plural(profile.playlist_count, 'playlist')}</Link>
         </p>
@@ -146,23 +167,24 @@ function StorageSection() {
   }
 
   return (
-    <div className="mt-4">
-      <h4>Storage</h4>
+    <section className="panel">
+      <h2>Storage</h2>
       {body}
-    </div>
+    </section>
   );
 }
 
 export default function ProfilePage() {
   const { user } = useAuth();
   return (
-    <>
-      <h2 className="mb-4">Profile</h2>
-      <p className="lead">Welcome, {user?.username}!</p>
-      <hr />
-      <ThemeSection />
+    <div className="page-narrow">
+      <div className="page-head">
+        <h1>Settings</h1>
+      </div>
+      {user && <ProfileSection user={user} />}
+      <AppearanceLink />
       <DeviceSection />
       <StorageSection />
-    </>
+    </div>
   );
 }

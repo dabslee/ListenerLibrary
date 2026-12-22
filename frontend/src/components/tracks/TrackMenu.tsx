@@ -1,15 +1,21 @@
-// Per-track kebab menu (port of the #trackMenuModal content in
-// partials/track_list_items.html + track_list.html): offline save/remove,
+// Per-track menu: queue, offline save/remove, mark as played, go to artist,
 // download file, edit, delete (with confirmation), transcript actions and
-// "Add to Playlist" toggles with checkmarks.
+// "Add to playlist" toggles with checkmarks.
 
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Modal } from 'react-bootstrap';
 import { Link } from 'react-router';
 import { deleteTrack, togglePlaylistTrack } from '../../api/endpoints';
 import type { Track, Transcript } from '../../api/types';
+import { isSpoken } from '../../lib/media';
 import { describeTrackOffline, type OfflineTrackState } from '../../offline';
+import { artistTracksHref } from '../../player/ArtistLink';
+import { usePlayer, usePlayerActions } from '../../player/context';
+import { isFinished } from '../../player/logic';
+import { focusIfLost } from '../../lib/focus';
+import { matches, SEARCH_FROM } from '../../lib/search';
 import ConfirmModal from '../ConfirmModal';
+import CoverArt from '../CoverArt';
 import { useToast } from '../Toasts';
 import { TranscriptMenuItems } from './TranscriptActions';
 import { PlaylistSortControls, sortPlaylists, usePlaylistSort, type SortablePlaylist } from './playlistSort';
@@ -21,15 +27,15 @@ export interface TrackMenuProps {
   /**
    * The user's own playlists for the "Add to Playlist" section; omit to hide
    * it. Checkmarks come from track.playlist_ids. Pass updated_at to allow
-   * the "Modified" sort.
+   * the "Date modified" sort.
    */
   playlists?: SortablePlaylist[];
   /** Called with the updated track after a playlist toggle or transcript action. */
   onTrackChange?: (track: Track) => void;
   /** Called after the track was deleted (the user confirmed and the API succeeded). */
   onDeleted?: (track: Track) => void;
-  /** Extra items rendered first in the menu (e.g. "Remove from playlist"). Receives close(). */
-  extras?: (close: () => void) => ReactNode;
+  /** Extra items in the menu (e.g. "Remove from playlist"). */
+  extras?: (track: Track, close: () => void) => ReactNode;
 }
 
 function OfflineToggle({ offline }: { offline: OfflineTrackState }) {
@@ -47,12 +53,69 @@ function OfflineToggle({ offline }: { offline: OfflineTrackState }) {
   );
 }
 
-export default function TrackMenu({ track, offline, playlists, onTrackChange, onDeleted, extras }: TrackMenuProps) {
-  const toast = useToast();
+/** "Mark as played" / "Mark as not played" for a podcast episode or chapter. */
+function MarkPlayedItem({ track, close }: { track: Track; close: () => void }) {
+  const { getPodcastPosition, markPlayed, currentTrack } = usePlayer();
+  // The player reports the current track's position itself; without a length
+  // there is no end to mark it at.
+  if (currentTrack?.id === track.id || !(track.duration > 0)) return null;
+  const played = isFinished(getPodcastPosition(track.id, track.position, track.position_recorded_at_ms), track.duration);
+  return (
+    <button
+      type="button"
+      className="list-group-item list-group-item-action"
+      onClick={() => {
+        markPlayed(track, !played);
+        close();
+      }}
+    >
+      <i className={`fas ${played ? 'fa-rotate-left' : 'fa-check'} me-2`}></i> {played ? 'Mark as not played' : 'Mark as played'}
+    </button>
+  );
+}
+
+/** The menu button. The dialogs mount when first opened, so a long list stays light. */
+export default function TrackMenu(props: TrackMenuProps) {
   const [open, setOpen] = useState(false);
+  const [mounted, setMounted] = useState(false);
+  return (
+    <>
+      <button
+        className="icon-btn"
+        type="button"
+        aria-label={`Options for ${props.track.name}`}
+        title="Options"
+        aria-haspopup="dialog"
+        data-testid={`kebab-menu-${props.track.id}`}
+        onClick={() => {
+          setMounted(true);
+          setOpen(true);
+        }}
+      >
+        <i className="fas fa-ellipsis-vertical" aria-hidden="true"></i>
+      </button>
+      {mounted && <TrackMenuDialogs {...props} open={open} close={() => setOpen(false)} />}
+    </>
+  );
+}
+
+function TrackMenuDialogs({
+  track,
+  offline,
+  playlists,
+  onTrackChange,
+  onDeleted,
+  extras,
+  open,
+  close,
+}: TrackMenuProps & { open: boolean; close: () => void }) {
+  const toast = useToast();
+  const { enqueue, forgetTrack } = usePlayerActions();
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [sort, chooseSort] = usePlaylistSort();
+  const [query, setQuery] = useState('');
+  const found = playlists?.filter((p) => matches(query, p.name)) ?? [];
   // Membership is kept locally so checkmarks update even if the parent
   // doesn't pass onTrackChange.
   const [memberOf, setMemberOf] = useState<number[]>(track.playlist_ids ?? []);
@@ -62,19 +125,17 @@ export default function TrackMenu({ track, offline, playlists, onTrackChange, on
     memberRef.current = track.playlist_ids ?? [];
     setMemberOf(memberRef.current);
   }, [track.playlist_ids]);
-  // Playlists with a toggle in flight. The endpoint toggles, so a second
-  // click before the first answer would undo it: ignore it instead.
+  // Playlists with a toggle in flight. A second click before
+  // the first answer is ignored.
   const inFlight = useRef(new Set<number>());
   const [busy, setBusy] = useState<ReadonlySet<number>>(() => new Set());
-
-  const close = () => setOpen(false);
 
   const togglePlaylist = async (playlistId: number) => {
     if (inFlight.current.has(playlistId)) return;
     inFlight.current.add(playlistId);
     setBusy(new Set(inFlight.current));
     try {
-      const res = await togglePlaylistTrack(playlistId, track.id);
+      const res = await togglePlaylistTrack(playlistId, track.id, memberRef.current.includes(playlistId) ? 'remove' : 'add');
       toast(res.message, 'success');
       const current = memberRef.current;
       const next =
@@ -85,7 +146,7 @@ export default function TrackMenu({ track, offline, playlists, onTrackChange, on
       setMemberOf(next);
       onTrackChange?.({ ...track, playlist_ids: next });
     } catch {
-      toast('An error occurred.', 'error');
+      toast("Couldn't update the playlist.", 'error');
     } finally {
       inFlight.current.delete(playlistId);
       setBusy(new Set(inFlight.current));
@@ -100,9 +161,11 @@ export default function TrackMenu({ track, offline, playlists, onTrackChange, on
       const res = await deleteTrack(track.id);
       toast(res.message, 'success');
       setConfirmDelete(false);
+      forgetTrack(track.id);
       onDeleted?.(track);
+      focusIfLost('main');
     } catch (err) {
-      toast(err instanceof Error && err.message ? err.message : 'An error occurred.', 'error');
+      toast(err instanceof Error && err.message ? err.message : "Couldn't delete the track.", 'error');
     } finally {
       setDeleting(false);
     }
@@ -112,31 +175,41 @@ export default function TrackMenu({ track, offline, playlists, onTrackChange, on
     <TranscriptMenuItems trackId={track.id} status={track.transcript_status} onChange={onTranscriptChange} onNavigate={close} />
   );
 
+  const queue = (where: 'next' | 'last') => {
+    enqueue(track, where);
+    toast(where === 'next' ? 'Playing next.' : 'Added to the queue.', 'success');
+    close();
+  };
+
   return (
     <>
-      <button
-        className="btn btn-sm btn-outline-secondary btn-circle"
-        type="button"
-        aria-label="Track options"
-        data-testid={`kebab-menu-${track.id}`}
-        onClick={(e) => {
-          e.stopPropagation();
-          setOpen(true);
-        }}
-      >
-        <i className="fas fa-ellipsis-v"></i>
-      </button>
-
-      <Modal show={open} onHide={close} centered scrollable aria-labelledby={`track-menu-title-${track.id}`}>
+      <Modal show={open} onHide={close} onExited={() => setQuery('')} centered scrollable aria-labelledby={`track-menu-title-${track.id}`}>
         <Modal.Header closeButton>
-          <Modal.Title as="h5" className="text-truncate" id={`track-menu-title-${track.id}`}>
-            {track.name}
-          </Modal.Title>
+          <CoverArt src={track.icon_url} kind={track.type} size={44} />
+          <div className="min-w-0">
+            <Modal.Title as="h5" className="text-truncate" id={`track-menu-title-${track.id}`}>
+              {track.name}
+            </Modal.Title>
+            {track.artist && <div className="track-sub">{track.artist}</div>}
+          </div>
         </Modal.Header>
-        <Modal.Body className="p-0">
+        <Modal.Body className="p-0 menu-list">
           <div className="list-group list-group-flush">
-            {extras?.(close)}
+            <button type="button" className="list-group-item list-group-item-action" onClick={() => queue('next')}>
+              <i className="fas fa-forward-step me-2"></i> Play next
+            </button>
+            <button type="button" className="list-group-item list-group-item-action" onClick={() => queue('last')}>
+              <i className="fas fa-list-ul me-2"></i> Add to queue
+            </button>
+            {isSpoken(track.type) && <MarkPlayedItem track={track} close={close} />}
             <OfflineToggle offline={offline} />
+            {extras?.(track, close)}
+            {/* The Tracks page lists only the user's own. */}
+            {track.artist && track.is_owner && (
+              <Link className="list-group-item list-group-item-action" to={artistTracksHref(track.artist)} onClick={close}>
+                <i className="fas fa-user me-2"></i> Go to {track.artist}
+              </Link>
+            )}
             {track.download_url && (
               // A real link: the attachment response doesn't leave the page.
               <a className="list-group-item list-group-item-action track-menu-link" href={track.download_url} onClick={close}>
@@ -174,27 +247,41 @@ export default function TrackMenu({ track, offline, playlists, onTrackChange, on
           {playlists && track.is_owner && (
             <>
               <div className="track-menu-section-label">
-                <h6>Add to Playlist</h6>
+                <h6>Add to playlist</h6>
                 <PlaylistSortControls state={sort} onChoose={chooseSort} />
               </div>
+              {playlists.length >= SEARCH_FROM && (
+                <div className="px-3 pb-2">
+                  <input
+                    type="search"
+                    className="form-control form-control-sm"
+                    placeholder="Search playlists"
+                    aria-label="Search playlists"
+                    value={query}
+                    onChange={(e) => setQuery(e.target.value)}
+                  />
+                </div>
+              )}
               <div className="list-group list-group-flush playlist-sortable">
-                {playlists.length === 0 ? (
-                  <span className="list-group-item text-muted">No playlists yet</span>
+                {found.length === 0 ? (
+                  <span className="list-group-item text-muted">{playlists.length ? 'No results' : 'No playlists yet'}</span>
                 ) : (
-                  sortPlaylists(playlists, sort).map((p) => (
+                  sortPlaylists(found, sort).map((p) => (
                     <button
                       key={p.id}
                       type="button"
                       className="list-group-item list-group-item-action d-flex justify-content-between align-items-center"
-                      disabled={busy.has(p.id)}
+                      aria-pressed={memberOf.includes(p.id)}
+                      // Not disabled, which would drop the keyboard focus.
+                      aria-disabled={busy.has(p.id) || undefined}
                       aria-busy={busy.has(p.id) || undefined}
                       onClick={() => void togglePlaylist(p.id)}
                     >
-                      {p.name}
+                      <span className="text-truncate">{p.name}</span>
                       {busy.has(p.id) ? (
                         <i className="fas fa-spinner fa-spin text-secondary ms-2" aria-hidden="true"></i>
                       ) : (
-                        memberOf.includes(p.id) && <i className="fas fa-check text-success ms-2"></i>
+                        memberOf.includes(p.id) && <i className="fas fa-check text-success ms-2" aria-hidden="true"></i>
                       )}
                     </button>
                   ))
@@ -207,13 +294,14 @@ export default function TrackMenu({ track, offline, playlists, onTrackChange, on
 
       <ConfirmModal
         show={confirmDelete}
-        title="Confirm Deletion"
+        title="Delete track"
         confirmLabel="Delete"
         busy={deleting}
         onConfirm={() => void doDelete()}
         onHide={() => setConfirmDelete(false)}
+        onExited={() => focusIfLost(`[data-testid="kebab-menu-${track.id}"]`)}
       >
-        Are you sure you want to delete the track "<strong>{track.name}</strong>"? This action cannot be undone.
+        Delete "<strong>{track.name}</strong>"? This can't be undone.
       </ConfirmModal>
     </>
   );

@@ -8,6 +8,7 @@ pieces add up to roughly the size of the original.
 Uses ffprobe/ffmpeg, which the Docker image already installs.
 """
 import json
+import logging
 import os
 import subprocess
 
@@ -37,7 +38,8 @@ def probe(path):
         )
         info = json.loads(result.stdout)
     except (OSError, subprocess.SubprocessError, ValueError) as e:
-        raise M4BError(f'could not read the file ({e})') from e
+        logging.warning('ffprobe could not read an upload: %s', e)
+        raise M4BError('this file could not be read. It may be damaged, or not an audiobook.') from e
 
     fmt = info.get('format') or {}
     try:

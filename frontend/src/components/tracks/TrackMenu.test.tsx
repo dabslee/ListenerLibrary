@@ -1,7 +1,8 @@
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Track } from '../../api/types';
+import { PlayerActionsContext, type PlayerActions } from '../../player/context';
 import { ToastProvider } from '../Toasts';
 import TrackMenu from './TrackMenu';
 
@@ -31,9 +32,15 @@ const track: Track = {
   playlist_ids: [],
 };
 
+const enqueue = vi.fn();
+const actions = { enqueue } as unknown as PlayerActions;
+
 const offline = { status: 'none' as const, fraction: null, save: async () => {}, remove: async () => {} };
 
-afterEach(() => vi.clearAllMocks());
+afterEach(() => {
+  cleanup();
+  vi.clearAllMocks();
+});
 
 describe('TrackMenu playlist toggles', () => {
   it('ignores clicks on a playlist while its toggle is in flight', async () => {
@@ -45,7 +52,9 @@ describe('TrackMenu playlist toggles', () => {
     render(
       <MemoryRouter>
         <ToastProvider>
-          <TrackMenu track={track} offline={offline} playlists={[{ id: 9, name: 'Mix' }]} onTrackChange={onTrackChange} />
+          <PlayerActionsContext.Provider value={actions}>
+            <TrackMenu track={track} offline={offline} playlists={[{ id: 9, name: 'Mix' }]} onTrackChange={onTrackChange} />
+          </PlayerActionsContext.Provider>
         </ToastProvider>
       </MemoryRouter>,
     );
@@ -54,10 +63,32 @@ describe('TrackMenu playlist toggles', () => {
     fireEvent.click(button);
     fireEvent.click(button);
     expect(togglePlaylistTrack).toHaveBeenCalledTimes(1);
-    expect((button as HTMLButtonElement).disabled).toBe(true);
+    // Marked rather than disabled, so the keyboard focus stays on it.
+    expect(button.getAttribute('aria-disabled')).toBe('true');
 
     await act(async () => answer({ status: 'success', action: 'added', message: 'Added' }));
-    expect((button as HTMLButtonElement).disabled).toBe(false);
+    expect(button.getAttribute('aria-disabled')).toBeNull();
+    expect(button.getAttribute('aria-pressed')).toBe('true');
     expect(onTrackChange).toHaveBeenCalledWith(expect.objectContaining({ id: 5, playlist_ids: [9] }));
+  });
+});
+
+describe('TrackMenu queue actions', () => {
+  it('queues the track next or last', async () => {
+    render(
+      <MemoryRouter>
+        <ToastProvider>
+          <PlayerActionsContext.Provider value={actions}>
+            <TrackMenu track={track} offline={offline} />
+          </PlayerActionsContext.Provider>
+        </ToastProvider>
+      </MemoryRouter>,
+    );
+    fireEvent.click(screen.getByTestId('kebab-menu-5'));
+    fireEvent.click(await screen.findByRole('button', { name: /Play next/ }));
+    expect(enqueue).toHaveBeenCalledWith(track, 'next');
+    fireEvent.click(screen.getByTestId('kebab-menu-5'));
+    fireEvent.click(await screen.findByRole('button', { name: /Add to queue/ }));
+    expect(enqueue).toHaveBeenLastCalledWith(track, 'last');
   });
 });

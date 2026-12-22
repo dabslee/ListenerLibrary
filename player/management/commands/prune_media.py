@@ -4,7 +4,7 @@ Deleting or replacing a track, transcript or playlist deletes its files (see
 delete_file_if_unused in player/models.py), but files left by older versions,
 by uploads that failed part way or by images that were converted stay in
 MEDIA_ROOT, uncounted by any storage quota. This finds every file in the
-media folders that no Track, Transcript or Playlist uses and deletes it.
+media folders that no row uses and deletes it.
 
 Files modified within --min-age-hours (default 24) are kept: an upload in
 progress has saved its file before its row is committed.
@@ -42,7 +42,7 @@ def upload_dirs():
 
 
 class Command(BaseCommand):
-    help = 'Delete media files that no track, transcript or playlist uses.'
+    help = 'Delete media files that no track, transcript, playlist or profile uses.'
 
     def add_arguments(self, parser):
         parser.add_argument('--dry-run', action='store_true', help='List what would be deleted without deleting.')

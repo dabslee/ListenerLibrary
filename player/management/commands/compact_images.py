@@ -1,5 +1,5 @@
-"""Bring stored track icons and playlist covers in line with player/storage.py:
-resized WebP, one shared file per distinct image.
+"""Bring stored track icons, playlist covers and users' pictures in line with
+player/storage.py: resized WebP, one shared file per distinct image.
 
 Each image a row points at is saved again through the image storage, which
 resizes, converts and names it by content. Rows are pointed at the new name
@@ -15,10 +15,10 @@ import posixpath
 from django.core.management.base import BaseCommand
 from django.db import transaction
 
-from player.models import Playlist, Track, delete_file_if_unused
+from player.models import Playlist, Track, UserProfile, delete_file_if_unused
 from player.storage import content_name, normalize_image
 
-FIELDS = [(Track, 'icon'), (Playlist, 'image')]
+FIELDS = [(Track, 'icon'), (Playlist, 'image'), (UserProfile, 'avatar'), (UserProfile, 'background')]
 
 
 def human(size):
@@ -31,7 +31,7 @@ def human(size):
 
 
 class Command(BaseCommand):
-    help = 'Resize, convert and deduplicate stored track icons and playlist covers.'
+    help = 'Resize, convert and deduplicate stored track icons, playlist covers and users\' pictures.'
 
     def add_arguments(self, parser):
         parser.add_argument('--dry-run', action='store_true', help='Report what would change without changing it.')
@@ -59,7 +59,7 @@ class Command(BaseCommand):
             before += storage.size(name)
             with storage.open(name, 'rb') as handle:
                 if dry_run:
-                    new_name, content = normalize_image(name, handle)
+                    new_name, content = normalize_image(name, handle, storage.max_size)
                     target = content_name(posixpath.dirname(name), new_name, content)
                     targets.setdefault(target, content.size)
                 else:

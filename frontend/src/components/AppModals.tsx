@@ -1,22 +1,32 @@
-// App-wide modals (sleep timer, bookmarks, audio error) mounted once in the
-// layout; anything (navbar, player bar, focus page) can open them.
+// App-wide dialogs (sleep timer, bookmarks, queue, audio error), mounted once;
+// anything (the account menu, player bar, full-screen player) can open them.
+// Navigating closes the open one.
 
-import { createContext, useContext, useMemo, useState, type ReactNode } from 'react';
+import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useLocation } from 'react-router';
 import AudioErrorModal from '../player/AudioErrorModal';
 import BookmarksModal from '../player/BookmarksModal';
+import QueuePanel from '../player/Queue';
 import SleepTimerModal from '../player/SleepTimerModal';
 
 interface AppModals {
   openSleepTimer(): void;
   openBookmarks(): void;
+  openQueue(): void;
 }
 
-const AppModalsContext = createContext<AppModals>({ openSleepTimer() {}, openBookmarks() {} });
+const AppModalsContext = createContext<AppModals>({ openSleepTimer() {}, openBookmarks() {}, openQueue() {} });
 
 export function AppModalsProvider({ children }: { children: ReactNode }) {
-  const [open, setOpen] = useState<'sleep' | 'bookmarks' | null>(null);
+  const [open, setOpen] = useState<'sleep' | 'bookmarks' | 'queue' | null>(null);
+  const { pathname } = useLocation();
+  useEffect(() => setOpen(null), [pathname]);
   const value = useMemo<AppModals>(
-    () => ({ openSleepTimer: () => setOpen('sleep'), openBookmarks: () => setOpen('bookmarks') }),
+    () => ({
+      openSleepTimer: () => setOpen('sleep'),
+      openBookmarks: () => setOpen('bookmarks'),
+      openQueue: () => setOpen('queue'),
+    }),
     [],
   );
   return (
@@ -24,6 +34,7 @@ export function AppModalsProvider({ children }: { children: ReactNode }) {
       {children}
       <SleepTimerModal show={open === 'sleep'} onHide={() => setOpen(null)} />
       <BookmarksModal show={open === 'bookmarks'} onHide={() => setOpen(null)} />
+      <QueuePanel show={open === 'queue'} onHide={() => setOpen(null)} />
       <AudioErrorModal />
     </AppModalsContext.Provider>
   );

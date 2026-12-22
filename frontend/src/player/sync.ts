@@ -10,6 +10,7 @@ import type { PlaybackUpdate, PlaybackUpdateResponse, PlaylistRef } from '../api
 import * as db from '../offline/db';
 import type { PlaybackSyncRecord, PodcastSyncRecord } from '../offline/db';
 import type { PlayableTrack } from './context';
+import { isSpoken } from '../lib/media';
 import { isPermanentReplayFailure, replayBody } from './logic';
 
 /** One snapshot of what this device is playing. */
@@ -90,18 +91,35 @@ export function stateBody(c: Capture, device: DeviceInfo, seenRecordedAtMs?: num
 export async function writeCapture(userId: string, c: Capture): Promise<boolean> {
   try {
     await db.putSync(playbackRecord(userId, c));
-    if (c.track.type === 'podcast') await db.putSync(podcastRecord(userId, c));
+    if (isSpoken(c.track.type)) await db.putSync(podcastRecord(userId, c));
     return true;
   } catch {
     return false;
   }
 }
 
+/** Queue a "mark as played/unplayed" on-device; resolves false if IndexedDB is unavailable. */
+export async function writeMark(userId: string, trackId: number, position: number, recordedAt: number): Promise<boolean> {
+  try {
+    // Listening that wasn't reported yet still has to count as listening.
+    const queued = await db.getSync(podcastKey(trackId));
+    const markOnly = !(queued && queued.userId === userId && !queued.synced && !(queued as PodcastSyncRecord).markOnly);
+    await db.putSync({ key: podcastKey(trackId), userId, trackId, position, recordedAt, synced: false, markOnly });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export async function markMarkSynced(trackId: number, recordedAt: number): Promise<void> {
+  await db.markSynced(podcastKey(trackId), recordedAt).catch(() => false);
+}
+
 /** Flag a capture's records as synced after the server accepted it. */
 export async function markCaptureSynced(c: Capture, which: 'all' | 'podcast'): Promise<void> {
   try {
     if (which === 'all') await db.markSynced('playbackState', c.recordedAt);
-    if (c.track.type === 'podcast') await db.markSynced(podcastKey(c.track.id), c.recordedAt);
+    if (isSpoken(c.track.type)) await db.markSynced(podcastKey(c.track.id), c.recordedAt);
   } catch {
     /* a later replay just re-sends it; the server ignores stale data */
   }

@@ -1,6 +1,7 @@
 // Lock-screen / OS media controls (Media Session API).
 
 import type { PlaylistRef } from '../api/types';
+import { isSpoken } from '../lib/media';
 import type { PlayableTrack } from './context';
 import { cleanIconUrl } from './logic';
 
@@ -13,7 +14,7 @@ function session(): MediaSession | null {
 export function updateMediaMetadata(track: PlayableTrack | null, playlist: PlaylistRef | null): void {
   const ms = session();
   if (!ms) return;
-  isPodcast = track?.type === 'podcast';
+  isPodcast = isSpoken(track?.type);
   applyTrackButtons(ms);
   if (typeof MediaMetadata === 'undefined') return;
   if (!track) {

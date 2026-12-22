@@ -34,6 +34,15 @@ class AudioUploadTypeTests(ApiTestCase):
         self.assertIn('not a supported audio file', response.json()['errors']['file'][0])
         self.assertFalse(Track.objects.exists())
 
+    def test_long_file_names_are_shortened(self):
+        response = self.client.post('/api/tracks/', {
+            'name': 'Long', 'type': 'podcast', 'file': SimpleUploadedFile('e' * 180 + '.mp3', b'x'),
+        })
+        self.assertEqual(response.status_code, 201)
+        name = Track.objects.get(name='Long').file.name
+        self.assertLessEqual(len(name), 100)
+        self.assertTrue(name.endswith('.mp3'))
+
     def test_non_audio_replacement_is_rejected(self):
         track = self.make_track(self.user, 'Ok')
         response = self.client.post(f'/api/tracks/{track.id}/', {

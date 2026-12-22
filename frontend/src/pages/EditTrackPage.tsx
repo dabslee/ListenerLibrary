@@ -1,17 +1,22 @@
-// Edit a track (port of edit_track.html): the track form, plus transcript
+// Edit a track: the track form, plus transcript
 // management (status + actions, upload an SRT, request auto-transcription),
 // with the status polled while a transcription is pending or processing.
 
-import { useCallback, useEffect, useState, type FormEvent } from 'react';
-import { Link, useNavigate, useParams } from 'react-router';
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
+import { Link, useParams } from 'react-router';
 import { ApiError } from '../api/client';
 import { getTrack, requestTranscript, updateTrack, uploadTranscript } from '../api/endpoints';
 import type { Track, Transcript } from '../api/types';
+import { EmptyState, RowsSkeleton } from '../components/PageParts';
 import { useToast } from '../components/Toasts';
 import TrackFields, { summaryErrors, type TrackFieldValues } from '../components/tracks/TrackFields';
 import { isTranscriptActive, TranscriptActionsDropdown } from '../components/tracks/TranscriptActions';
 import TranscriptStatusBadge from '../components/tracks/TranscriptStatusBadge';
+import { useGoBack } from '../lib/useGoBack';
+import { useLeaveWarning } from '../lib/useLeaveWarning';
 import { usePolling } from '../lib/usePolling';
+import { usePlayerActions } from '../player/context';
+import { useShowErrors } from '../lib/useShowErrors';
 
 const POLL_INTERVAL_MS = 5000;
 
@@ -65,84 +70,75 @@ function TranscriptCard({
 
   const onRequest = async (e: FormEvent) => {
     e.preventDefault();
+    if (status === 'completed' && !window.confirm('Replace the current transcript with an automatic one?')) return;
     setBusy(true);
     try {
       const { transcript: t } = await requestTranscript(trackId);
       applyLocal(t);
-      toast('Auto-transcription requested.', 'success');
+      toast('Transcription requested.', 'success');
     } catch (err) {
-      toast(err instanceof ApiError ? err.message : 'Unable to request transcription.', 'error');
+      toast(err instanceof ApiError ? err.message : "Couldn't start the transcription.", 'error');
     } finally {
       setBusy(false);
     }
   };
 
   return (
-    <div className="card">
-      <div className="card-header">
-        <h4 className="mb-0">Transcript</h4>
-      </div>
-      <div className="card-body" id="transcript-status-container">
-        {transcript && (
-          <>
-            <div className="mb-3 status-container d-flex justify-content-between align-items-center">
-              <div>
-                <strong>Status:</strong>{' '}
-                <span className="status-cell">
-                  <TranscriptStatusBadge status={transcript.status} errorMessage={transcript.error_message} />
-                </span>
-              </div>
-              <div className="actions-cell">
-                <TranscriptActionsDropdown
-                  trackId={trackId}
-                  status={transcript.status}
-                  exportUrl={transcript.export_url}
-                  onChange={applyLocal}
-                />
-              </div>
+    <section className="panel" id="transcript-status-container">
+      <h2>Transcript</h2>
+      {transcript && (
+        <>
+          <div className="mb-3 status-container d-flex justify-content-between align-items-center">
+            <div>
+              <strong>Status:</strong>{' '}
+              <span className="status-cell">
+                <TranscriptStatusBadge status={transcript.status} errorMessage={transcript.error_message} />
+              </span>
             </div>
-            <hr />
-          </>
-        )}
-
-        <h5>Manage Transcript</h5>
-        <form className="mb-3" onSubmit={(e) => void onUpload(e)}>
-          <div className="mb-3">
-            <label className="form-label" htmlFor="id_source_file">
-              Upload Existing Transcript (SRT)
-            </label>
-            <input
-              key={srtKey}
-              type="file"
-              id="id_source_file"
-              accept=".srt"
-              className="form-control"
-              onChange={(e) => setSrt(e.target.files?.[0] ?? null)}
-            />
+            <div className="actions-cell">
+              <TranscriptActionsDropdown
+                trackId={trackId}
+                status={transcript.status}
+                exportUrl={transcript.export_url}
+                onChange={applyLocal}
+              />
+            </div>
           </div>
-          <button type="submit" className="btn btn-secondary w-100" disabled={busy || !srt}>
-            Upload File
-          </button>
-        </form>
+        </>
+      )}
 
-        <div className="text-center">
-          <span className="text-muted">OR</span>
+      <form className="mb-3" onSubmit={(e) => void onUpload(e)}>
+        <div className="mb-3">
+          <label className="form-label" htmlFor="id_source_file">
+            Upload a file (.srt)
+          </label>
+          <input
+            key={srtKey}
+            type="file"
+            id="id_source_file"
+            accept=".srt"
+            className="form-control"
+            onChange={(e) => setSrt(e.target.files?.[0] ?? null)}
+          />
         </div>
+        <button type="submit" className="btn btn-secondary" disabled={busy || !srt}>
+          Upload transcript
+        </button>
+      </form>
 
-        <form className="mt-3" onSubmit={(e) => void onRequest(e)}>
-          <button type="submit" className="btn btn-secondary w-100" disabled={busy || active}>
-            {status === 'pending' ? 'Request Pending...' : status === 'processing' ? 'Processing...' : 'Request Auto-Transcription'}
-          </button>
-        </form>
-      </div>
-    </div>
+      <form className="mt-3" onSubmit={(e) => void onRequest(e)}>
+        <button type="submit" className="btn btn-secondary" disabled={busy || active}>
+          {status === 'pending' ? 'Queued…' : status === 'processing' ? 'Transcribing…' : 'Transcribe automatically'}
+        </button>
+      </form>
+    </section>
   );
 }
 
 export default function EditTrackPage() {
   const { id } = useParams();
   const trackId = Number(id);
-  const navigate = useNavigate();
+  const goBack = useGoBack('/tracks/');
   const toast = useToast();
 
   const [track, setTrack] = useState<Track | null>(null);
@@ -154,6 +150,7 @@ export default function EditTrackPage() {
   const [saving, setSaving] = useState(false);
   const [errors, setErrors] = useState<Record<string, string[]>>({});
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const { syncTrack } = usePlayerActions();
 
   useEffect(() => {
     let cancelled = false;
@@ -173,7 +170,7 @@ export default function EditTrackPage() {
       .catch((err: unknown) => {
         if (cancelled) return;
         setLoadError(
-          err instanceof ApiError && err.status === 404 ? 'Track not found.' : err instanceof Error ? err.message : 'Could not load the track.',
+          err instanceof ApiError ? (err.status === 404 ? 'Track not found.' : err.message) : "Couldn't load the track.",
         );
       });
     return () => {
@@ -195,9 +192,10 @@ export default function EditTrackPage() {
     setErrors({});
     setErrorMessage(null);
     try {
-      await updateTrack(trackId, form);
+      const { track: saved } = await updateTrack(trackId, form);
+      syncTrack(saved);
       toast('Track updated.', 'success');
-      navigate('/');
+      goBack();
     } catch (err) {
       if (err instanceof ApiError) {
         setErrors(err.errors);
@@ -209,26 +207,31 @@ export default function EditTrackPage() {
     }
   };
 
+  const formRef = useRef<HTMLFormElement>(null);
+  useShowErrors(formRef, errors);
+  const changed =
+    !!track && (!!file || !!icon || values.name !== track.name || values.artist !== (track.artist ?? '') || values.type !== track.type);
+  useLeaveWarning(changed ? 'Leave without saving your changes?' : null);
+
   if (loadError) {
     return (
-      <div className="row justify-content-center">
-        <div className="col-md-8">
-          <h2 className="mb-4">Edit Track</h2>
-          <div className="alert alert-danger">{loadError}</div>
-          <Link to="/" className="btn btn-secondary">
-            Back to tracks
+      <EmptyState
+        isPage
+        icon="fa-music"
+        title={loadError}
+        actions={
+          <Link to="/tracks/" className="btn btn-primary">
+            All tracks
           </Link>
-        </div>
-      </div>
+        }
+      />
     );
   }
 
   if (!track) {
     return (
-      <div className="text-center my-5">
-        <div className="spinner-border text-secondary" role="status">
-          <span className="visually-hidden">Loading...</span>
-        </div>
+      <div className="page-narrow">
+        <RowsSkeleton rows={5} />
       </div>
     );
   }
@@ -236,45 +239,44 @@ export default function EditTrackPage() {
   const summary = summaryErrors(errors, errorMessage);
 
   return (
-    <div className="row justify-content-center">
-      <div className="col-md-8">
-        <h2 className="mb-4">Edit Track</h2>
-
-        <div className="card mb-4">
-          <div className="card-body">
-            <form onSubmit={(e) => void onSubmit(e)}>
-              <TrackFields
-                values={values}
-                onChange={setValues}
-                onFile={setFile}
-                onIcon={setIcon}
-                editing
-                errors={errors}
-                disabled={saving}
-              />
-
-              {summary.length > 0 && (
-                <div className="alert alert-danger" role="alert">
-                  {summary.map((msg, i) => (
-                    <p key={i} className={i === summary.length - 1 ? 'mb-0' : undefined}>
-                      {msg}
-                    </p>
-                  ))}
-                </div>
-              )}
-
-              <button type="submit" className="btn btn-primary mt-3" disabled={saving}>
-                {saving ? 'Saving...' : 'Save Changes'}
-              </button>{' '}
-              <Link to="/" className="btn btn-secondary mt-3">
-                Cancel
-              </Link>
-            </form>
-          </div>
-        </div>
-
-        <TranscriptCard trackId={trackId} transcript={transcript} onChange={onTranscriptChange} />
+    <div className="page-narrow">
+      <div className="page-head">
+        <h1>Edit track</h1>
       </div>
+      <section className="panel">
+        <form ref={formRef} onSubmit={(e) => void onSubmit(e)}>
+          <TrackFields
+            values={values}
+            onChange={setValues}
+            onFile={setFile}
+            onIcon={setIcon}
+            editing
+            currentIcon={track.icon_url}
+            errors={errors}
+            disabled={saving}
+          />
+
+          {summary.length > 0 && (
+            <div className="alert alert-danger" role="alert">
+              {summary.map((msg, i) => (
+                <p key={i} className={i === summary.length - 1 ? 'mb-0' : undefined}>
+                  {msg}
+                </p>
+              ))}
+            </div>
+          )}
+
+          <div className="d-flex flex-wrap gap-2">
+            <button type="submit" className="btn btn-primary" disabled={saving}>
+              {saving ? 'Saving…' : 'Save changes'}
+            </button>
+            <button type="button" className="btn btn-secondary" onClick={goBack}>
+              Cancel
+            </button>
+          </div>
+        </form>
+      </section>
+      <TranscriptCard trackId={trackId} transcript={transcript} onChange={onTranscriptChange} />
     </div>
   );
 }

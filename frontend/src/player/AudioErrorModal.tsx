@@ -1,11 +1,15 @@
-// Shown when the audio stream fails: a diagnostic dump to read alongside the
-// browser's Network tab (port of raw_base.html's #audio-error-modal).
+// Shown when the audio stream fails: try again, plus a diagnostic dump to read
+// alongside the browser's Network tab.
 
 import { Modal } from 'react-bootstrap';
 import { usePlayer } from './context';
 
 export default function AudioErrorModal() {
-  const { audioError, clearAudioError } = usePlayer();
+  const { audioError, clearAudioError, play } = usePlayer();
+  const retry = () => {
+    clearAudioError();
+    play();
+  };
   return (
     <Modal show={!!audioError} onHide={clearAudioError} centered size="lg" aria-labelledby="audio-error-modal-label">
       <Modal.Header closeButton>
@@ -14,14 +18,29 @@ export default function AudioErrorModal() {
         </Modal.Title>
       </Modal.Header>
       <Modal.Body>
-        <p className="small text-muted mb-2">
-          The audio stream failed. Check the Network tab for the failed <code>/stream/</code> request around the time
-          below.
+        <p>
+          {navigator.onLine
+            ? "This track couldn't be played. Check your connection and try again."
+            : "You're offline and this track isn't downloaded."}
         </p>
-        <pre id="audio-error-details" className="small mb-0" style={{ whiteSpace: 'pre-wrap', userSelect: 'all' }}>
-          {audioError?.details}
-        </pre>
+        <details>
+          <summary className="text-muted mb-2">Technical details</summary>
+          <p className="small text-muted mb-2">
+            The browser's Network tab shows the failed <code>/stream/</code> request around the time below.
+          </p>
+          <pre id="audio-error-details" className="small mb-0" style={{ whiteSpace: 'pre-wrap', userSelect: 'all' }}>
+            {audioError?.details}
+          </pre>
+        </details>
       </Modal.Body>
+      <Modal.Footer>
+        <button type="button" className="btn btn-secondary" onClick={clearAudioError}>
+          Close
+        </button>
+        <button type="button" className="btn btn-primary" onClick={retry}>
+          Try again
+        </button>
+      </Modal.Footer>
     </Modal>
   );
 }

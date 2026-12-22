@@ -9,9 +9,15 @@ export function formatTime(seconds: number | null | undefined): string {
   return `${m}:${ss}`;
 }
 
-/** Matches the old `format_duration` template filter used for playlist totals. */
-export function formatDuration(seconds: number | null | undefined): string {
-  return formatTime(seconds);
+/** A length in words: "45 sec", "12 min", "3 hr", "3 hr 12 min". */
+export function formatLong(seconds: number | null | undefined): string {
+  const total = seconds != null && isFinite(seconds) ? Math.max(0, seconds) : 0;
+  if (total < 60) return `${Math.round(total)} sec`;
+  const minutes = Math.round(total / 60);
+  const h = Math.floor(minutes / 60);
+  const m = minutes % 60;
+  if (!h) return `${m} min`;
+  return m ? `${h} hr ${m} min` : `${h} hr`;
 }
 
 export function formatBytes(bytes: number | null | undefined): string {
@@ -35,6 +41,21 @@ export function formatDateTime(iso: string | null | undefined): string {
   if (!iso) return '';
   const d = new Date(iso);
   return isNaN(d.getTime()) ? '' : dateTimeFormatter.format(d);
+}
+
+/** "just now", "5 min ago", "3 hr ago", "yesterday", "4 days ago", then the date. */
+export function formatAgo(iso: string | null | undefined, now = Date.now()): string {
+  const at = iso ? new Date(iso) : null;
+  if (!at || isNaN(at.getTime())) return '';
+  const minutes = Math.floor((now - at.getTime()) / 60_000);
+  if (minutes < 1) return 'just now';
+  if (minutes < 60) return `${minutes} min ago`;
+  if (minutes < 24 * 60) return `${Math.floor(minutes / 60)} hr ago`;
+  const days = Math.floor(minutes / (24 * 60));
+  if (days === 1) return 'yesterday';
+  if (days < 7) return `${days} days ago`;
+  const sameYear = at.getFullYear() === new Date(now).getFullYear();
+  return at.toLocaleDateString([], { month: 'short', day: 'numeric', ...(sameYear ? {} : { year: 'numeric' }) });
 }
 
 export function shuffleArray<T>(items: readonly T[]): T[] {
