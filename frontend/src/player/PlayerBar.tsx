@@ -2,6 +2,7 @@
 // the full-screen player page, which has its own controls.
 
 import { Link } from 'react-router';
+import ArtistLink from './ArtistLink';
 import { usePlayer } from './context';
 import { RemoteDeviceNote, SeekBar, SpeedSelect } from './Controls';
 import { cleanIconUrl } from './logic';
@@ -31,7 +32,7 @@ export default function PlayerBar() {
               </span>
               <br />
               <span id="player-track-artist" className="text-muted fst-italic">
-                {track?.artist || 'No artist'}
+                <ArtistLink artist={track?.artist} />
               </span>
               {playlist && (
                 <div id="player-playlist-info" className="text-muted small">

@@ -6,6 +6,7 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router';
 import { getTranscriptSegments } from '../api/endpoints';
 import type { TranscriptSegment } from '../api/types';
+import ArtistLink from '../player/ArtistLink';
 import { usePlayer, usePlayerTime } from '../player/context';
 import { RemoteDeviceNote, SeekBar, SpeedSelect } from '../player/Controls';
 import { cleanIconUrl } from '../player/logic';
@@ -300,7 +301,10 @@ export default function FocusPlayerPage() {
               {track ? track.name : 'No track selected'}
             </h2>
             <p className="text-muted fst-italic mb-4">
-              By: <span id="player-track-artist">{track?.artist || 'No artist'}</span>
+              By:{' '}
+              <span id="player-track-artist">
+                <ArtistLink artist={track?.artist} />
+              </span>
             </p>
             <RemoteDeviceNote className="text-muted small mb-3" />
 

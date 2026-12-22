@@ -115,7 +115,8 @@ describe('PlayerProvider', () => {
 
     fireEvent.click(screen.getByText('play song'));
     expect(screen.getByText('First Song')).toBeTruthy();
-    expect(screen.getByText('The Band')).toBeTruthy();
+    // The artist links to the Tracks page filtered to that artist.
+    expect(screen.getByText('The Band').closest('a')?.getAttribute('href')).toBe('/?artist=The+Band');
     expect(document.title).toBe('First Song - The Band');
     expect(document.querySelector('#play-pause-btn i')?.className).toBe('fas fa-pause');
     // No playlist: no prev/next/shuffle.
@@ -146,6 +147,7 @@ describe('PlayerProvider', () => {
     fireEvent.click(screen.getByText('play song'));
     expect(screen.getByRole('heading', { name: 'First Song' })).toBeTruthy();
     expect(screen.getByText('No Art')).toBeTruthy();
+    expect(screen.getByText('The Band').closest('a')?.getAttribute('href')).toBe('/?artist=The+Band');
     fireEvent.click(document.getElementById('play-pause-btn')!);
     expect(document.querySelector('#play-pause-btn i')?.className).toBe('fas fa-play');
     // The transcript is unavailable, so its panel stays hidden.
