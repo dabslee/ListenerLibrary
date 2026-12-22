@@ -194,6 +194,33 @@ describe('quiet pauses whose event never fires', () => {
     expect(snap.track?.type).toBe('podcast');
   });
 
+  it('goes on without a deleted track', async () => {
+    await setup();
+    const list = { id: 5, name: 'Mix' };
+    engine.playPlaylist(list, [song(1), song(2), song(3)], 1);
+    audio.flush();
+    engine.enqueue(song(3), 'next');
+    engine.forgetTrack(3);
+    expect([snap.track?.id, snap.upNext.length, snap.queue.map((t) => t.id)]).toEqual([2, 0, [1, 2]]);
+    engine.syncPlaylist(list, [song(1), song(2), song(4)]);
+    posts.length = 0;
+    engine.forgetTrack(2);
+    expect([snap.track?.id, snap.index, snap.queue.map((t) => t.id)]).toEqual([4, 1, [1, 4]]);
+    await waitForPost({ track_id: 4 });
+    expect(posts.some((p) => p.track_id === 2)).toBe(false);
+    // The last one: nothing is left to play.
+    engine.forgetTrack(4);
+    expect([snap.track, snap.playlist, snap.isPlaying, audio.el.getAttribute('src')]).toEqual([null, null, false, null]);
+  });
+
+  it('shows the new name of an edited track', async () => {
+    await setup();
+    engine.playPlaylist({ id: 5, name: 'Mix' }, [song(1), song(2)]);
+    engine.syncTrack({ ...song(2), name: 'B' });
+    engine.syncTrack({ ...song(1), name: 'A' });
+    expect([snap.track?.name, ...snap.queue.map((t) => t.name)]).toEqual(['A', 'A', 'B']);
+  });
+
   it('pauses when another tab starts', async () => {
     await setup();
     engine.playTrack(song(1));

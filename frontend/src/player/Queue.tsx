@@ -7,6 +7,7 @@ import { Offcanvas } from 'react-bootstrap';
 import { Link } from 'react-router';
 import CoverArt from '../components/CoverArt';
 import { NowPlayingBars } from '../components/tracks/NowPlaying';
+import { focusIfLost } from '../lib/focus';
 import { formatTime } from '../lib/format';
 import { usePlayer, type PlayableTrack } from './context';
 import { cleanIconUrl } from './logic';
@@ -58,6 +59,10 @@ export function QueueList({ chapters = false }: { chapters?: boolean }) {
   const { currentTrack, playlist, queue, queueIndex, upNext, isPlaying, jumpTo, togglePlay, removeFromUpNext, clearUpNext } =
     usePlayer();
   const [limit, setLimit] = useState(PAGE);
+  const remove = (i: number) => {
+    removeFromUpNext(i);
+    focusIfLost('.queue-list button');
+  };
   if (!currentTrack) return <p className="text-muted p-2">Nothing playing</p>;
 
   // While a hand-queued track plays, the playlist waits at queueIndex.
@@ -86,7 +91,7 @@ export function QueueList({ chapters = false }: { chapters?: boolean }) {
           </div>
           <ul className="queue-list">
             {upNext.map((track, i) => (
-              <QueueRow key={`${track.id}-${i}`} track={track} onClick={() => jumpTo(i, 'upNext')} onRemove={() => removeFromUpNext(i)} />
+              <QueueRow key={`${track.id}-${i}`} track={track} onClick={() => jumpTo(i, 'upNext')} onRemove={() => remove(i)} />
             ))}
           </ul>
         </>

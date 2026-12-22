@@ -24,16 +24,21 @@ export default function PageAnnouncer() {
 
   // Follows the heading, which can come later (a playlist's name) or change.
   useEffect(() => {
-    const main = document.querySelector('main');
-    if (!main) return;
-    const read = () => {
-      const heading = headingOf(main);
+    const observer = new MutationObserver(read);
+    let main: Element | null = null;
+    function read() {
+      if (!main) {
+        main = document.querySelector('main');
+        // The full-screen player's comes once the login is checked.
+        observer.disconnect();
+        if (main) observer.observe(main, { subtree: true, childList: true, characterData: true });
+        else observer.observe(document.body, { subtree: true, childList: true });
+      }
+      const heading = main ? headingOf(main) : '';
       setPageTitle(heading);
       setName(heading);
-    };
+    }
     read();
-    const observer = new MutationObserver(read);
-    observer.observe(main, { subtree: true, childList: true, characterData: true });
     return () => observer.disconnect();
   }, [pathname]);
 

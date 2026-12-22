@@ -14,12 +14,9 @@ export class ApiError extends Error {
     this.data = data;
   }
 
-  /** Every message in `errors`, flattened, with field names for non-global ones. */
+  /** Every message in `errors`, for where there are no fields to show them under. */
   get allMessages(): string[] {
-    const out: string[] = [];
-    for (const [field, msgs] of Object.entries(this.errors)) {
-      for (const m of msgs) out.push(field === '__all__' ? m : `${field}: ${m}`);
-    }
+    const out = Object.values(this.errors).flat();
     return out.length ? out : [this.message];
   }
 }

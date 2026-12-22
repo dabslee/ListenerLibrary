@@ -13,6 +13,7 @@ import { PlaylistCard, playlistSubtitle } from '../components/MediaCards';
 import { CardsSkeleton, EmptyState, ErrorAlert, FilterBar, SearchBox, SelectFilter, TypeFilter } from '../components/PageParts';
 import TranscriptSearch from '../components/TranscriptSearch';
 import Pagination, { pageHref } from '../components/tracks/Pagination';
+import { moveFocus } from '../lib/focus';
 import { formatAgo, formatDateTime } from '../lib/format';
 import { isTrackType } from '../lib/media';
 import { usePlayHit } from '../lib/usePlayHit';
@@ -97,6 +98,7 @@ export default function PlaylistsPage() {
   const clearFilters = () => {
     setSearchInput('');
     updateParams({ search: '', owner: '', artist: '', kind: '' });
+    moveFocus('.filters-toggle');
   };
 
   let list;

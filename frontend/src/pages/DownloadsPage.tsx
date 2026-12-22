@@ -8,6 +8,7 @@ import { useAuth } from '../auth/AuthContext';
 import CoverArt from '../components/CoverArt';
 import { EmptyState, Meter, SearchBox } from '../components/PageParts';
 import RowPlayOverlay from '../components/tracks/NowPlaying';
+import { focusIfLost } from '../lib/focus';
 import { countLabel } from '../lib/media';
 import type { OfflineTrack } from '../offline/db';
 import { useOfflineSnapshot, useOfflineTrack } from '../offline';
@@ -104,7 +105,7 @@ const SavedItem = memo(function SavedItem({ track }: { track: OfflineTrack }) {
         className="icon-btn"
         title="Remove download"
         aria-label={`Remove download of ${track.name}`}
-        onClick={() => void remove()}
+        onClick={() => void remove().then(() => focusIfLost('main'))}
       >
         <i className="fas fa-trash" aria-hidden="true"></i>
       </button>

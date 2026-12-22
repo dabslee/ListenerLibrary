@@ -96,6 +96,8 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       jumpTo: engine.jumpTo,
       enqueue: engine.enqueue,
       syncPlaylist: engine.syncPlaylist,
+      syncTrack: engine.syncTrack,
+      forgetTrack: engine.forgetTrack,
       removeFromUpNext: engine.removeFromUpNext,
       clearUpNext: engine.clearUpNext,
       markPlayed: engine.markPlayed,

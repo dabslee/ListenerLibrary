@@ -1663,6 +1663,16 @@ mark,
 .menu-list .list-group-item.text-danger > i:first-child {
   color: inherit;
 }
+.pick-list {
+  max-height: 320px;
+  overflow-y: auto;
+}
+/* Rows out of view cost nothing, however many there are. */
+.pick-list > label,
+.playlist-sortable > button {
+  content-visibility: auto;
+  contain-intrinsic-height: auto 42px;
+}
 .track-menu-section-label {
   display: flex;
   justify-content: space-between;

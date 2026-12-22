@@ -10,7 +10,8 @@ import { ApiError } from '../api/client';
 import { getLibrary } from '../api/endpoints';
 import type { PlaylistRef, Track } from '../api/types';
 import { useToast } from '../components/Toasts';
-import FieldErrors from '../components/FieldErrors';
+import PickList from '../components/PickList';
+import FieldErrors, { errorProps } from '../components/FieldErrors';
 import TrackFields, { summaryErrors, type TrackFieldValues } from '../components/tracks/TrackFields';
 import { sortPlaylists } from '../components/tracks/playlistSort';
 import { useGoBack } from '../lib/useGoBack';
@@ -39,32 +40,22 @@ export default function UploadTrackPage() {
   // The user's own playlists, by name (as the old form listed them); null
   // until loaded. If they can't be loaded the checklist is just left out.
   const [playlists, setPlaylists] = useState<PlaylistRef[] | null>(null);
-  const [selectedPlaylists, setSelectedPlaylists] = useState<Set<number>>(() => new Set());
+  const [selectedPlaylists, setSelectedPlaylists] = useState<number[]>([]);
 
   useEffect(() => {
     let cancelled = false;
     getLibrary()
-      .then((lib) => !cancelled && setPlaylists(sortPlaylists(lib.playlists, { key: 'name', dir: 'asc' })))
+      .then((lib) => {
+        if (cancelled) return;
+        setPlaylists(sortPlaylists(lib.playlists, { key: 'name', dir: 'asc' }));
+        // Preselect the playlist we came from, if it is one of the user's own.
+        setSelectedPlaylists(lib.playlists.filter((p) => p.id === fromPlaylistId).map((p) => p.id));
+      })
       .catch(() => !cancelled && setPlaylists([]));
     return () => {
       cancelled = true;
     };
-  }, []);
-
-  // Preselect the playlist we came from, if it is one of the user's own.
-  useEffect(() => {
-    if (fromPlaylistId != null && playlists?.some((p) => p.id === fromPlaylistId)) {
-      setSelectedPlaylists(new Set([fromPlaylistId]));
-    }
-  }, [fromPlaylistId, playlists]);
-
-  const togglePlaylist = (id: number, checked: boolean) =>
-    setSelectedPlaylists((prev) => {
-      const next = new Set(prev);
-      if (checked) next.add(id);
-      else next.delete(id);
-      return next;
-    });
+  }, [fromPlaylistId]);
 
   useEffect(() => () => abortRef.current?.abort(), []);
   useLeaveWarning(uploading ? CANCELS_UPLOAD : file ? 'Leave without uploading this track?' : null);
@@ -88,7 +79,7 @@ export default function UploadTrackPage() {
     if (srt) form.set('source_file', srt);
     if (requestTranscript) form.set('request_transcript', 'on');
     for (const p of playlists ?? []) {
-      if (selectedPlaylists.has(p.id)) form.append('playlists', String(p.id));
+      if (selectedPlaylists.includes(p.id)) form.append('playlists', String(p.id));
     }
 
     const controller = new AbortController();
@@ -162,25 +153,16 @@ export default function UploadTrackPage() {
         {showPlaylists && (
           <fieldset className="panel" disabled={uploading}>
             <h2>Add to playlists</h2>
-            <div style={{ maxHeight: 220, overflowY: 'auto' }}>
-              {playlists.map((p, i) => (
-                <div key={p.id} className="form-check">
-                  <input
-                    className="form-check-input"
-                    type="checkbox"
-                    name="playlists"
-                    id={`id_playlists_${i}`}
-                    value={p.id}
-                    checked={selectedPlaylists.has(p.id)}
-                    onChange={(e) => togglePlaylist(p.id, e.target.checked)}
-                  />
-                  <label className="form-check-label" htmlFor={`id_playlists_${i}`}>
-                    {p.name}
-                  </label>
-                </div>
-              ))}
-            </div>
-            <FieldErrors messages={errors.playlists} />
+            <PickList
+              id="id_playlists"
+              what="playlists"
+              name="playlists"
+              options={playlists}
+              selected={selectedPlaylists}
+              onChange={setSelectedPlaylists}
+              errors={errors.playlists}
+            />
+            <FieldErrors id="id_playlists" messages={errors.playlists} />
           </fieldset>
         )}
 
@@ -196,9 +178,10 @@ export default function UploadTrackPage() {
               name="source_file"
               accept=".srt"
               className={`form-control${errors.source_file?.length ? ' is-invalid' : ''}`}
+              {...errorProps('id_source_file', errors.source_file)}
               onChange={(e) => setSrt(e.target.files?.[0] ?? null)}
             />
-            <FieldErrors messages={errors.source_file} />
+            <FieldErrors id="id_source_file" messages={errors.source_file} />
           </div>
           <div className="form-check">
             <input

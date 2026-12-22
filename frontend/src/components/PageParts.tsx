@@ -3,6 +3,7 @@
 
 import { useEffect, useState, type ReactNode } from 'react';
 import type { TrackType } from '../api/types';
+import { moveFocus } from '../lib/focus';
 import { TRACK_TYPES } from '../lib/media';
 
 export function EmptyState({
@@ -155,7 +156,12 @@ export function FilterBar({
       <div id="filter-panel" hidden={!open}>
         <div className="filters-panel">{children}</div>
         {active && (
-          <button type="button" className="btn btn-link filters-clear" onClick={onClear}>
+          <button type="button" className="btn btn-link filters-clear"
+            onClick={() => {
+              onClear();
+              moveFocus('.filters-toggle');
+            }}
+          >
             Clear filters
           </button>
         )}

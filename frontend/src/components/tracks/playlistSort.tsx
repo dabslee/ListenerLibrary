@@ -29,7 +29,7 @@ const ICONS: Record<PlaylistSortKey, Record<SortDir, string>> = {
 };
 const TITLES: Record<PlaylistSortKey, Record<SortDir, string>> = {
   name: { asc: 'Name, A to Z', desc: 'Name, Z to A' },
-  updated: { asc: 'Last changed, oldest first', desc: 'Last changed, newest first' },
+  updated: { asc: 'Date modified, oldest first', desc: 'Date modified, newest first' },
 };
 
 function load(): PlaylistSortState {

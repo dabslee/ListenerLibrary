@@ -6,6 +6,7 @@ import { useEffect, useRef, useState, type ChangeEvent, type CSSProperties } fro
 import { Link } from 'react-router';
 import Options from '../components/Options';
 import { useToast } from '../components/Toasts';
+import { focusIfLost } from '../lib/focus';
 import { tickOn } from '../lib/accent';
 import { declareFont, FONTS, fontStack } from '../lib/fonts';
 import {
@@ -168,7 +169,7 @@ function BackgroundSection({ look }: { look: Look }) {
           <button type="button" className="btn btn-sm btn-secondary" disabled={busy} onClick={() => fileRef.current?.click()}>
             {busy ? 'Saving…' : 'Change picture'}
           </button>
-          <button type="button" className="btn btn-sm btn-outline-secondary" disabled={busy} onClick={() => void change(removePhoto())}>
+          <button type="button" className="btn btn-sm btn-outline-secondary" disabled={busy} onClick={() => void change(removePhoto()).then(() => focusIfLost('input[name="background"]:checked'))}>
             Remove
           </button>
         </div>

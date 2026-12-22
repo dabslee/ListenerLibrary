@@ -7,7 +7,7 @@ import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Link, useNavigate } from 'react-router';
 import { ApiError } from '../api/client';
 import type { PlaylistSummary, TrackType } from '../api/types';
-import FieldErrors, { fieldLabel } from '../components/FieldErrors';
+import FieldErrors, { errorProps, fieldLabel } from '../components/FieldErrors';
 import { useToast } from '../components/Toasts';
 import { formatBytes } from '../lib/format';
 import { TRACK_TYPES } from '../lib/media';
@@ -219,7 +219,8 @@ export default function UploadPlaylistPage() {
   // Once every byte is sent the server still has to save the files (and split
   // any audiobooks, which can take a while), so say so instead of sitting at 100%.
   const processing = uploading && !complete && percent >= 100;
-  const errorEntries = errors ? Object.entries(errors) : [];
+  // Name and artist errors show under their fields.
+  const otherErrors = Object.entries(errors ?? {}).filter(([field]) => field !== 'name' && field !== 'artist');
 
   return (
     <div className="page-narrow">
@@ -237,12 +238,13 @@ export default function UploadPlaylistPage() {
               type="text"
               id="id_name"
               className={`form-control${errors?.name ? ' is-invalid' : ''}`}
+              {...errorProps('id_name', errors?.name)}
               maxLength={255}
               required
               value={name}
               onChange={(e) => setName(e.target.value)}
             />
-            <FieldErrors messages={errors?.name} />
+            <FieldErrors id="id_name" messages={errors?.name} />
           </div>
           <div className="mb-3">
             <label htmlFor="id_artist" className="form-label">
@@ -253,14 +255,15 @@ export default function UploadPlaylistPage() {
               id="id_artist"
               className={`form-control${errors?.artist ? ' is-invalid' : ''}`}
               maxLength={255}
-              aria-describedby="artist-help"
+              aria-invalid={errors?.artist ? true : undefined}
+              aria-describedby={errors?.artist ? 'id_artist-errors artist-help' : 'artist-help'}
               value={artist}
               onChange={(e) => setArtist(e.target.value)}
             />
             <small id="artist-help" className="form-text text-muted">
               Applies to every track. Leave blank to use each file's tags.
             </small>
-            <FieldErrors messages={errors?.artist} />
+            <FieldErrors id="id_artist" messages={errors?.artist} />
           </div>
           <div className="mb-3">
             <label htmlFor="id_image" className="form-label">
@@ -367,18 +370,15 @@ export default function UploadPlaylistPage() {
           </div>
         </fieldset>
 
-        {errorEntries.length > 0 && (
+        {otherErrors.length > 0 && (
           <div className="alert alert-danger" role="alert">
-            {errorEntries.flatMap(([field, msgs]) =>
-              // Name and artist errors already show under their fields.
-              field === 'name' || field === 'artist'
-                ? []
-                : msgs.map((m) => (
-                    <p key={`${field}:${m}`} className="mb-0">
-                      {field === '__all__' ? '' : `${fieldLabel(field)}: `}
-                      {m}
-                    </p>
-                  )),
+            {otherErrors.flatMap(([field, msgs]) =>
+              msgs.map((m) => (
+                <p key={`${field}:${m}`} className="mb-0">
+                  {field === '__all__' ? '' : `${fieldLabel(field)}: `}
+                  {m}
+                </p>
+              )),
             )}
           </div>
         )}

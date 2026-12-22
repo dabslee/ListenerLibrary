@@ -164,6 +164,7 @@ function PlaylistDetailView({ id }: { id: number }) {
     if (notFound) {
       return (
         <EmptyState
+          isPage
           icon="fa-layer-group"
           title="Playlist not found"
           actions={

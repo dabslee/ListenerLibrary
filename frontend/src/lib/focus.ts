@@ -4,11 +4,17 @@
  */
 export function focusIfLost(selector: string): void {
   // A moment later: a closing dialog still holds on to the focus.
+  const page = document;
   window.requestAnimationFrame(() => {
-    const { activeElement } = document;
-    if (activeElement && activeElement !== document.body) return;
-    document.querySelector<HTMLElement>(selector)?.focus();
+    const { activeElement } = page;
+    if (activeElement && activeElement !== page.body) return;
+    page.querySelector<HTMLElement>(selector)?.focus();
   });
+}
+
+/** Before a button takes itself away: put the focus on `selector`, which stays. */
+export function moveFocus(selector: string): void {
+  document.querySelector<HTMLElement>(selector)?.focus();
 }
 
 /** 'smooth', unless the user asked for less motion. */

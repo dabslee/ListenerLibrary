@@ -10,6 +10,7 @@ import { useAuth } from '../auth/AuthContext';
 import Avatar from '../components/Avatar';
 import { Meter } from '../components/PageParts';
 import { useToast } from '../components/Toasts';
+import { focusIfLost } from '../lib/focus';
 import { formatBytes } from '../lib/format';
 import { usePlayer } from '../player/context';
 
@@ -53,7 +54,7 @@ function ProfileSection({ user }: { user: User }) {
               type="button"
               className="btn btn-sm btn-outline-secondary"
               disabled={busy}
-              onClick={() => void change(deleteAvatar(), 'Profile picture removed.')}
+              onClick={() => void change(deleteAvatar(), 'Profile picture removed.').then(() => focusIfLost('.photo-row .btn'))}
             >
               Remove
             </button>

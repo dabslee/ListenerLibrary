@@ -13,6 +13,7 @@ import { artistTracksHref } from '../../player/ArtistLink';
 import { usePlayer, usePlayerActions } from '../../player/context';
 import { isFinished } from '../../player/logic';
 import { focusIfLost } from '../../lib/focus';
+import { matches, SEARCH_FROM } from '../../lib/search';
 import ConfirmModal from '../ConfirmModal';
 import CoverArt from '../CoverArt';
 import { useToast } from '../Toasts';
@@ -26,7 +27,7 @@ export interface TrackMenuProps {
   /**
    * The user's own playlists for the "Add to Playlist" section; omit to hide
    * it. Checkmarks come from track.playlist_ids. Pass updated_at to allow
-   * the "Last changed" sort.
+   * the "Date modified" sort.
    */
   playlists?: SortablePlaylist[];
   /** Called with the updated track after a playlist toggle or transcript action. */
@@ -109,10 +110,12 @@ function TrackMenuDialogs({
   close,
 }: TrackMenuProps & { open: boolean; close: () => void }) {
   const toast = useToast();
-  const { enqueue } = usePlayerActions();
+  const { enqueue, forgetTrack } = usePlayerActions();
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [sort, chooseSort] = usePlaylistSort();
+  const [query, setQuery] = useState('');
+  const found = playlists?.filter((p) => matches(query, p.name)) ?? [];
   // Membership is kept locally so checkmarks update even if the parent
   // doesn't pass onTrackChange.
   const [memberOf, setMemberOf] = useState<number[]>(track.playlist_ids ?? []);
@@ -158,7 +161,9 @@ function TrackMenuDialogs({
       const res = await deleteTrack(track.id);
       toast(res.message, 'success');
       setConfirmDelete(false);
+      forgetTrack(track.id);
       onDeleted?.(track);
+      focusIfLost('main');
     } catch (err) {
       toast(err instanceof Error && err.message ? err.message : "Couldn't delete the track.", 'error');
     } finally {
@@ -178,7 +183,7 @@ function TrackMenuDialogs({
 
   return (
     <>
-      <Modal show={open} onHide={close} centered scrollable aria-labelledby={`track-menu-title-${track.id}`}>
+      <Modal show={open} onHide={close} onExited={() => setQuery('')} centered scrollable aria-labelledby={`track-menu-title-${track.id}`}>
         <Modal.Header closeButton>
           <CoverArt src={track.icon_url} kind={track.type} size={44} />
           <div className="min-w-0">
@@ -245,11 +250,23 @@ function TrackMenuDialogs({
                 <h6>Add to playlist</h6>
                 <PlaylistSortControls state={sort} onChoose={chooseSort} />
               </div>
+              {playlists.length >= SEARCH_FROM && (
+                <div className="px-3 pb-2">
+                  <input
+                    type="search"
+                    className="form-control form-control-sm"
+                    placeholder="Search playlists"
+                    aria-label="Search playlists"
+                    value={query}
+                    onChange={(e) => setQuery(e.target.value)}
+                  />
+                </div>
+              )}
               <div className="list-group list-group-flush playlist-sortable">
-                {playlists.length === 0 ? (
-                  <span className="list-group-item text-muted">No playlists yet</span>
+                {found.length === 0 ? (
+                  <span className="list-group-item text-muted">{playlists.length ? 'No results' : 'No playlists yet'}</span>
                 ) : (
-                  sortPlaylists(playlists, sort).map((p) => (
+                  sortPlaylists(found, sort).map((p) => (
                     <button
                       key={p.id}
                       type="button"

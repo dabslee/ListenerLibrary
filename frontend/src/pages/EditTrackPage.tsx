@@ -15,6 +15,7 @@ import TranscriptStatusBadge from '../components/tracks/TranscriptStatusBadge';
 import { useGoBack } from '../lib/useGoBack';
 import { useLeaveWarning } from '../lib/useLeaveWarning';
 import { usePolling } from '../lib/usePolling';
+import { usePlayerActions } from '../player/context';
 import { useShowErrors } from '../lib/useShowErrors';
 
 const POLL_INTERVAL_MS = 5000;
@@ -149,6 +150,7 @@ export default function EditTrackPage() {
   const [saving, setSaving] = useState(false);
   const [errors, setErrors] = useState<Record<string, string[]>>({});
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const { syncTrack } = usePlayerActions();
 
   useEffect(() => {
     let cancelled = false;
@@ -168,7 +170,7 @@ export default function EditTrackPage() {
       .catch((err: unknown) => {
         if (cancelled) return;
         setLoadError(
-          err instanceof ApiError && err.status === 404 ? 'Track not found.' : err instanceof Error ? err.message : "Couldn't load the track.",
+          err instanceof ApiError ? (err.status === 404 ? 'Track not found.' : err.message) : "Couldn't load the track.",
         );
       });
     return () => {
@@ -190,7 +192,8 @@ export default function EditTrackPage() {
     setErrors({});
     setErrorMessage(null);
     try {
-      await updateTrack(trackId, form);
+      const { track: saved } = await updateTrack(trackId, form);
+      syncTrack(saved);
       toast('Track updated.', 'success');
       goBack();
     } catch (err) {
@@ -213,6 +216,7 @@ export default function EditTrackPage() {
   if (loadError) {
     return (
       <EmptyState
+        isPage
         icon="fa-music"
         title={loadError}
         actions={

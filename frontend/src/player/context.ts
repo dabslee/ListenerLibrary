@@ -129,6 +129,10 @@ export interface PlayerApi {
   enqueue(track: PlayableTrack, where: 'next' | 'last'): void;
   /** Tell the player what is in a playlist now, in case it is playing it. */
   syncPlaylist(playlist: PlaylistRef, items: readonly PlayableTrack[]): void;
+  /** Tell the player a track was edited. */
+  syncTrack(track: PlayableTrack): void;
+  /** Tell the player a track was deleted. */
+  forgetTrack(trackId: number): void;
   removeFromUpNext(index: number): void;
   clearUpNext(): void;
   /** Mark a podcast episode or chapter as played (or not started). */
@@ -169,6 +173,8 @@ export type PlayerActions = Pick<
   | 'enqueue'
   | 'removeFromUpNext'
   | 'syncPlaylist'
+  | 'syncTrack'
+  | 'forgetTrack'
   | 'clearUpNext'
   | 'markPlayed'
 >;

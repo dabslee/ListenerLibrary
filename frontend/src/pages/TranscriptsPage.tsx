@@ -5,6 +5,7 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import { Link, useSearchParams } from 'react-router';
+import { ApiError } from '../api/client';
 import { listTranscripts } from '../api/endpoints';
 import type { Paginated, Transcript, TranscriptListItem } from '../api/types';
 import CoverArt from '../components/CoverArt';
@@ -37,7 +38,7 @@ export default function TranscriptsPage() {
       })
       .catch((err: unknown) => {
         if (cancelled) return;
-        setError(err instanceof Error && err.message ? err.message : "Couldn't load transcripts.");
+        setError(err instanceof ApiError ? err.message : "Couldn't load transcripts.");
       })
       .finally(() => !cancelled && setLoading(false));
     return () => {

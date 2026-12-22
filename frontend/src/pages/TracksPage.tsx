@@ -5,12 +5,14 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router';
+import { ApiError } from '../api/client';
 import { getLibrary, listTracks, TRACK_SORTS, type TrackSort } from '../api/endpoints';
 import type { LibraryInfo, Paginated, Track } from '../api/types';
 import { EmptyState, ErrorAlert, FilterBar, RowsSkeleton, SearchBox, SelectFilter, TypeFilter } from '../components/PageParts';
 import TranscriptSearch from '../components/TranscriptSearch';
 import Pagination, { pageHref } from '../components/tracks/Pagination';
 import TrackRow from '../components/tracks/TrackRow';
+import { moveFocus } from '../lib/focus';
 import { isTrackType } from '../lib/media';
 import { useOwnPlaylists } from '../lib/useOwnPlaylists';
 import { usePlayHit } from '../lib/usePlayHit';
@@ -60,7 +62,7 @@ export default function TracksPage() {
       })
       .catch((err: unknown) => {
         if (controller.signal.aborted) return;
-        setError(err instanceof Error ? err.message : "Couldn't load tracks.");
+        setError(err instanceof ApiError ? err.message : "Couldn't load tracks.");
         setLoading(false);
       });
     return () => controller.abort();
@@ -83,6 +85,7 @@ export default function TracksPage() {
   const clearFilters = () => {
     setSearchInput('');
     updateParams({ search: '', artist: '', playlist: '', type: '' });
+    moveFocus('.filters-toggle');
   };
 
   let list;

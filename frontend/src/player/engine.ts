@@ -412,8 +412,37 @@ export class PlayerEngine {
       });
     }
     if (upNext.some((t) => byId.has(t.id))) this.update({ upNext: upNext.map(renew) });
-    const current = track && byId.get(track.id);
-    if (!current) return;
+    if (track) this.renewCurrent(byId.get(track.id));
+  };
+
+  /** A track was edited: show its new name, artist, cover and type wherever the player lists it. */
+  syncTrack = (track: PlayableTrack): void => {
+    const renew = (t: PlayableTrack) => (t.id === track.id ? { ...t, name: track.name, artist: track.artist, type: track.type, icon_url: track.icon_url } : t);
+    const { original, shuffled, queue, index } = this.q;
+    this.q = { original: original.map(renew), shuffled: shuffled.map(renew), queue: queue.map(renew), index };
+    this.update({ queue: this.q.queue, upNext: this.snap.upNext.map(renew) });
+    this.renewCurrent(track);
+  };
+
+  /** A track was deleted: take it out of the queue and, if it is the current one, go on to the next. */
+  forgetTrack = (trackId: number): void => {
+    const { playlist, track, upNext, isPlaying } = this.snap;
+    if (upNext.some((t) => t.id === trackId)) this.update({ upNext: upNext.filter((t) => t.id !== trackId) });
+    if (playlist && this.q.original.some((t) => t.id === trackId)) {
+      this.syncPlaylist(playlist, this.q.original.filter((t) => t.id !== trackId));
+    }
+    if (track?.id !== trackId) return;
+    // Its position is of no use to the server any more.
+    this.cancelScheduledPost();
+    this.pauseQuietly();
+    this.update({ track: null });
+    if (L.canGoNext(this.snap)) this.goNext(isPlaying);
+    else this.unload();
+  };
+
+  private renewCurrent(current: PlayableTrack | undefined): void {
+    const { track } = this.snap;
+    if (!track || track.id !== current?.id) return;
     if (current.type === track.type && current.name === track.name && current.artist === track.artist && current.icon_url === track.icon_url) return;
     this.update({ track: { ...track, type: current.type, name: current.name, artist: current.artist, icon_url: current.icon_url } });
     if (current.type !== track.type) {
@@ -1307,9 +1336,11 @@ export class PlayerEngine {
       if (token !== this.loadToken) return; // the user already started something
 
       const cloudState = cloud?.state?.track ? cloud.state : null;
+      // A state without its track: that one was deleted, or is no longer shared.
+      const gone = !!cloud?.state && !cloudState;
       const source = L.pickRestoreSource(
         cloudState ? cloudState.recorded_at_ms : null,
-        local.state ? { recordedAt: local.state.recordedAt, hasTrack: !!local.state.track } : null,
+        local.state && !gone ? { recordedAt: local.state.recordedAt, hasTrack: !!local.state.track } : null,
       );
       if (source === 'local' && local.state) {
         const s = local.state;
@@ -1381,6 +1412,17 @@ export class PlayerEngine {
 
   /** Logged out (or another user): stop, forget everything, report nothing. */
   private reset(): void {
+    this.overrides.clear();
+    this.otherDeviceActivityMs = 0;
+    this.replayPending = false;
+    this.sessionExpired = false;
+    this.lastOwnMs = this.lastAdoptedMs = this.lastPostMs = this.lastPollAt = this.lastActionAt = 0;
+    this.unload();
+    this.update({ shuffle: false });
+  }
+
+  /** Nothing in the player any more. */
+  private unload(): void {
     const audio = this.audio;
     this.cancelScheduledPost();
     this.loadToken++;
@@ -1389,11 +1431,7 @@ export class PlayerEngine {
     this.remoteBase = null;
     this.q = L.EMPTY_QUEUE;
     this.startClaim++;
-    this.overrides.clear();
-    this.otherDeviceActivityMs = 0;
-    this.replayPending = false;
-    this.sessionExpired = false;
-    this.lastOwnMs = this.lastAdoptedMs = this.lastPostMs = this.lastPollAt = this.lastActionAt = this.activeUntil = 0;
+    this.activeUntil = 0;
     if (audio) {
       this.pauseQuietly();
       audio.removeAttribute('src');
@@ -1407,7 +1445,6 @@ export class PlayerEngine {
       playingQueued: false,
       ended: false,
       upNext: [],
-      shuffle: false,
       isPlaying: false,
       stopAtEnd: false,
       remoteDevice: null,

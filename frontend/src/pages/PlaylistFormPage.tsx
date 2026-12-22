@@ -8,7 +8,7 @@ import { createPlaylist, getPlaylist, getTrackOptions, updatePlaylist } from '..
 import type { PlaylistDetail, TrackOption } from '../api/types';
 import FieldErrors, { errorProps } from '../components/FieldErrors';
 import { RowsSkeleton } from '../components/PageParts';
-import TrackPicker from '../components/playlists/TrackPicker';
+import PickList from '../components/PickList';
 import { useToast } from '../components/Toasts';
 import { useGoBack } from '../lib/useGoBack';
 import { useLeaveWarning } from '../lib/useLeaveWarning';
@@ -171,19 +171,26 @@ export default function PlaylistFormPage({ mode }: { mode: 'create' | 'edit' }) 
           <FieldErrors id="id_image" messages={errors.image} />
         </div>
         <div className="mb-3">
-          <label htmlFor="id_tracks" className="form-label">
-            Tracks
-          </label>
-          <TrackPicker
-            options={options}
-            selected={selected}
-            onChange={(next) => {
-              setSelected(next);
-              if (errors.tracks) setErrors(({ tracks: _dropped, ...rest }) => rest);
-            }}
-            invalid={!!errors.tracks}
-          />
-          <FieldErrors messages={errors.tracks} />
+          <div className="form-label">Tracks</div>
+          {options.length === 0 ? (
+            <div className={`alert alert-info mb-0${errors.tracks ? ' border-danger' : ''}`}>
+              No tracks yet. <Link to="/upload/" className="alert-link">Upload a track</Link>
+            </div>
+          ) : (
+            <PickList
+              id="id_tracks"
+              what="tracks"
+              options={options}
+              selected={selected}
+              onChange={(next) => {
+                setSelected(next);
+                if (errors.tracks) setErrors(({ tracks: _dropped, ...rest }) => rest);
+              }}
+              bulk
+              errors={errors.tracks}
+            />
+          )}
+          <FieldErrors id="id_tracks" messages={errors.tracks} />
         </div>
         <div className="d-flex flex-wrap gap-2">
           <button type="submit" className="btn btn-primary" disabled={submitting}>
