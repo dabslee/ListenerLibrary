@@ -52,10 +52,6 @@ export default function AccountMenu({ compact = false }: { compact?: boolean }) 
         <Dropdown.Item as={Link} to="/appearance/">
           <i className="fas fa-palette" aria-hidden="true"></i>Appearance
         </Dropdown.Item>
-        {/* Django's own page, so a full page load rather than an SPA route. */}
-        <Dropdown.Item href="/accounts/password_reset/">
-          <i className="fas fa-key" aria-hidden="true"></i>Reset password
-        </Dropdown.Item>
         <Dropdown.Item as="button" type="button" onClick={() => void handleLogout()}>
           <i className="fas fa-right-from-bracket" aria-hidden="true"></i>Log out
         </Dropdown.Item>

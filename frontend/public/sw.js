@@ -62,7 +62,7 @@ const SESSION_PATH = '/api/session/';
 //                   useless offline.
 const API_NO_CACHE_RE = /^\/api\/(session|playback|update_playback_state|auth)\/|^\/api\/transcripts\/search\//;
 
-// Navigations Django answers itself: its own pages (/admin/, password reset
+// Navigations Django answers itself: its own pages (/admin/, password change
 // under /accounts/) and file downloads. Never answer them with the SPA shell.
 const DJANGO_PAGE_RE = /^\/(admin|accounts)\/|^\/track\/\d+\/(download|transcript\/export)\/?$/;
 

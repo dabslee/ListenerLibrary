@@ -40,7 +40,7 @@ player/views.py           audio streaming/download and transcript export
 player/management/        fix_track_durations, run_transcode_worker, run_transcription_worker
 ```
 
-Django keeps the models, session login, file streaming, the admin, the background workers and the password-reset pages. Every other page is a React route: Django returns the built `index.html` for any path it does not own. The full API contract (endpoints, response shapes, sync rules) is in [docs/react-port.md](docs/react-port.md).
+Django keeps the models, session login, file streaming, the admin, the background workers and the password-change page. Every other page is a React route: Django returns the built `index.html` for any path it does not own. The full API contract (endpoints, response shapes, sync rules) is in [docs/react-port.md](docs/react-port.md).
 
 ## Development
 

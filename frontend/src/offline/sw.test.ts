@@ -130,7 +130,7 @@ describe('routeRequest', () => {
     expect(route('/playlists/3/', { mode: 'navigate' })).toBe('navigate');
     expect(route('/downloads/', { mode: 'navigate' })).toBe('navigate');
     expect(route('/admin/', { mode: 'navigate' })).toBeNull();
-    expect(route('/accounts/password_reset/', { mode: 'navigate' })).toBeNull();
+    expect(route('/accounts/password_change/', { mode: 'navigate' })).toBeNull();
     expect(route('/track/4/download/', { mode: 'navigate' })).toBeNull();
     expect(route('/track/4/transcript/export/', { mode: 'navigate' })).toBeNull();
   });

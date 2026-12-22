@@ -115,9 +115,6 @@ export default function LoginPage() {
             </button>
           </div>
         </form>
-        <p className="mt-3 mb-0 text-center">
-          <a href="/accounts/password_reset/">Forgot your password?</a>
-        </p>
       </div>
       <p className="text-center text-muted">
         Don't have an account? <Link to="/register/">Sign up</Link>

@@ -2,7 +2,7 @@
 
 The Django app is now a JSON API plus a React single-page app (SPA) in
 `frontend/`. Django keeps the models, auth (session cookies), file
-streaming, admin, the transcription/duration workers and password reset.
+streaming, admin, the transcription/duration workers and password change.
 React owns every user-facing page.
 
 Why: the audio element lives at the root of the SPA, so moving between
@@ -62,8 +62,8 @@ working:
 | `/login/` | Login (`/accounts/login/` redirects here) |
 | `/register/` | Register |
 
-Django still owns: `/admin/`, `/accounts/password_reset/...` (Django's
-built-in pages), `/track/<id>/stream/`, `/track/<id>/download/`,
+Django still owns: `/admin/`, `/accounts/password_change/` (Django's
+built-in page), `/track/<id>/stream/`, `/track/<id>/download/`,
 `/track/<id>/transcript/export/`, `/sw.js`, `/manifest.webmanifest`,
 `/api/...`. Everything else falls through to the SPA.
 
