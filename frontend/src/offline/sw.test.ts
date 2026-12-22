@@ -26,6 +26,7 @@ interface SwInternals {
   shellAssetUrls(html: string): string[];
   cssFontUrls(css: string, cssUrl: string): string[];
   handleApi(request: Request, waitUntil: WaitUntil): Promise<Response>;
+  handleAudio(request: Request): Promise<Response>;
   handleNavigation(request: Request): Promise<Response>;
   handleStatic(request: Request, waitUntil: WaitUntil): Promise<Response>;
   handleSession(request: Request): Promise<Response>;
@@ -72,6 +73,7 @@ function loadWorker(): { sw: SwInternals; imported: string[]; events: string[] }
   const self = {
     location: new URL(`${ORIGIN}/sw.js`),
     addEventListener: (type: string) => events.push(type),
+    OfflineDB: { getAudio: async () => ({ blob: new Blob(['saved']), contentType: 'audio/mpeg' }) },
   };
   const importScripts = (url: string) => imported.push(url);
   const factory = new Function(
@@ -80,7 +82,7 @@ function loadWorker(): { sw: SwInternals; imported: string[]; events: string[] }
     'fetch',
     'caches',
     `${source}\nreturn { routeRequest, parseRange, buildAudioResponse, isPlayableRecord, shellAssetUrls, cssFontUrls,
-      handleApi, handleNavigation, handleStatic, handleSession, SHELL_CACHE, API_CACHE };`,
+      handleApi, handleAudio, handleNavigation, handleStatic, handleSession, SHELL_CACHE, API_CACHE };`,
   ) as (s: typeof self, i: typeof importScripts, f: typeof env.fetch, c: typeof fakeCaches) => SwInternals;
   const fetchProxy = (req: Request) => env.fetch(req);
   return { sw: factory(self, importScripts, fetchProxy, fakeCaches), imported, events };
@@ -287,12 +289,28 @@ describe('network-first handlers', () => {
     expect(await (await sw.handleApi(apiReq(), waitUntil)).json()).toEqual({ v: 'old' });
   });
 
+  it('a gateway error (the app restarting behind nginx) uses the cached copy, if there is one', async () => {
+    env.fetch = vi.fn(async () => json('<h1>502</h1>', 502));
+    expect((await sw.handleApi(apiReq(), waitUntil)).status).toBe(502);
+    await seed(sw.API_CACHE, '/api/tracks/', json({ v: 'old' }));
+    expect(await (await sw.handleApi(apiReq(), waitUntil)).json()).toEqual({ v: 'old' });
+    await seed(sw.SHELL_CACHE, '/', new Response('shell'));
+    expect(await (await sw.handleNavigation(new Request(`${ORIGIN}/tracks/`))).text()).toBe('shell');
+  });
+
   it('API: a 401 drops the cached copy', async () => {
     await seed(sw.API_CACHE, '/api/tracks/', json({ v: 'old' }));
     env.fetch = vi.fn(async () => json({ detail: 'no' }, 401));
     expect((await sw.handleApi(apiReq(), waitUntil)).status).toBe(401);
     await Promise.all(waited);
     expect(env.stores.get(sw.API_CACHE)?.size).toBe(0);
+  });
+
+  it('audio: plays the saved copy, but downloads the one on the server', async () => {
+    env.fetch = vi.fn(async () => new Response('new'));
+    const url = `${ORIGIN}/track/1/stream/`;
+    expect(await (await sw.handleAudio(new Request(url))).text()).toBe('saved');
+    expect(await (await sw.handleAudio(new Request(url, { cache: 'reload' }))).text()).toBe('new');
   });
 
   it('navigation: serves the cached shell when the network stalls', async () => {

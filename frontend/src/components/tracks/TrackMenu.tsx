@@ -8,7 +8,7 @@ import { Link } from 'react-router';
 import { deleteTrack, togglePlaylistTrack } from '../../api/endpoints';
 import type { Track, Transcript } from '../../api/types';
 import { isSpoken } from '../../lib/media';
-import { describeTrackOffline, type OfflineTrackState } from '../../offline';
+import { describeTrackOffline, dropSavedTrack, type OfflineTrackState } from '../../offline';
 import { artistTracksHref } from '../../player/ArtistLink';
 import { usePlayer, usePlayerActions } from '../../player/context';
 import { isFinished } from '../../player/logic';
@@ -110,7 +110,7 @@ function TrackMenuDialogs({
   close,
 }: TrackMenuProps & { open: boolean; close: () => void }) {
   const toast = useToast();
-  const { enqueue, forgetTrack } = usePlayerActions();
+  const { enqueue, forgetTrack, refreshPlaylist } = usePlayerActions();
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [sort, chooseSort] = usePlaylistSort();
@@ -145,6 +145,7 @@ function TrackMenuDialogs({
       memberRef.current = next;
       setMemberOf(next);
       onTrackChange?.({ ...track, playlist_ids: next });
+      void refreshPlaylist(playlistId);
     } catch {
       toast("Couldn't update the playlist.", 'error');
     } finally {
@@ -162,6 +163,7 @@ function TrackMenuDialogs({
       toast(res.message, 'success');
       setConfirmDelete(false);
       forgetTrack(track.id);
+      void dropSavedTrack(track.id).catch(() => {});
       onDeleted?.(track);
       focusIfLost('main');
     } catch (err) {

@@ -12,6 +12,7 @@ import { useToast } from '../components/Toasts';
 import TrackFields, { summaryErrors, type TrackFieldValues } from '../components/tracks/TrackFields';
 import { isTranscriptActive, TranscriptActionsDropdown } from '../components/tracks/TranscriptActions';
 import TranscriptStatusBadge from '../components/tracks/TranscriptStatusBadge';
+import { renewSavedTrack } from '../offline';
 import { useGoBack } from '../lib/useGoBack';
 import { useLeaveWarning } from '../lib/useLeaveWarning';
 import { usePolling } from '../lib/usePolling';
@@ -194,6 +195,7 @@ export default function EditTrackPage() {
     try {
       const { track: saved } = await updateTrack(trackId, form);
       syncTrack(saved);
+      if (file) void renewSavedTrack(saved).catch(() => {});
       toast('Track updated.', 'success');
       goBack();
     } catch (err) {

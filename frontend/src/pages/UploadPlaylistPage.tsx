@@ -18,6 +18,9 @@ import { uploadWithProgress } from '../lib/upload';
 
 const AUDIO_EXT = /\.(mp3|m4a|m4b|aac|wav|flac|ogg|oga|opus|wma|aif|aiff|webm|mp4)$/i;
 
+/** Most files the server takes at once (DATA_UPLOAD_MAX_NUMBER_FILES in settings.py, less the images). */
+const MAX_FILES = 500;
+
 function isAudio(file: File): boolean {
   return file.type.startsWith('audio/') || AUDIO_EXT.test(file.name);
 }
@@ -106,6 +109,8 @@ export default function UploadPlaylistPage() {
   const valuesRef = useRef({ name, artist, image, defaultIcon, defaultType });
   valuesRef.current = { name, artist, image, defaultIcon, defaultType };
   const pickCount = useRef(0);
+  /** The name taken from the last folder picked. */
+  const folderName = useRef('');
 
   const applyAutofill = (next: Autofill | null) => {
     const prev = autofillRef.current;
@@ -151,6 +156,8 @@ export default function UploadPlaylistPage() {
     setFiles(picked);
     setSkipped(0);
     if (folderInputRef.current) folderInputRef.current.value = '';
+    if (name === folderName.current) setName('');
+    folderName.current = '';
     autofillFrom(picked);
   };
 
@@ -162,15 +169,23 @@ export default function UploadPlaylistPage() {
     if (filesInputRef.current) filesInputRef.current.value = '';
     // Default the playlist name to the folder's name.
     const folder = all[0]?.webkitRelativePath.split('/')[0];
+    const filledIn = autofillRef.current?.name;
     autofillFrom(audio);
-    // After the autofill, which clears a name nobody typed.
-    if (folder && !name.trim()) setName(folder);
+    // Unless the user typed a name.
+    if (folder && (!name.trim() || name === folderName.current || name === filledIn)) {
+      setName(folder);
+      folderName.current = folder;
+    }
   };
 
   const onSubmit = async (e: FormEvent) => {
     e.preventDefault();
     if (files.length === 0) {
       setErrors({ __all__: ['Please select at least one track file.'] });
+      return;
+    }
+    if (files.length > MAX_FILES) {
+      setErrors({ __all__: [`Up to ${MAX_FILES} files can be uploaded at once, and you picked ${files.length}.`] });
       return;
     }
     const form = new FormData();

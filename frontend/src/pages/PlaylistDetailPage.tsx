@@ -438,7 +438,7 @@ function PlaylistDetailView({ id }: { id: number }) {
         Remove "<strong>{toRemove?.name}</strong>" from this playlist? It stays in your library.
       </ConfirmModal>
 
-      <DeletePlaylistModal playlist={toDelete} onHide={() => setToDelete(null)} onDeleted={() => navigate('/playlists/')} />
+      <DeletePlaylistModal playlist={toDelete} onHide={() => setToDelete(null)} onDeleted={() => navigate('/playlists/', { replace: true })} />
     </>
   );
 }

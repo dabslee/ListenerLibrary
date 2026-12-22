@@ -510,6 +510,17 @@ describe('queue, repeat and sleep at the end', () => {
     expect(snap.track?.id).toBe(3);
   });
 
+  it('goes back to a one-song playlist on repeat after a track queued by hand', async () => {
+    await setup();
+    engine.playPlaylist(mix, [song(1)]);
+    engine.cycleRepeat();
+    engine.enqueue(song(9), 'next');
+    engine.next();
+    audio.flush();
+    await end();
+    expect([snap.track?.id, snap.playingQueued]).toEqual([1, false]);
+  });
+
   it('repeats a song, or the whole playlist', async () => {
     await setup();
     engine.playPlaylist(mix, [song(1), song(2)], 1);
@@ -631,5 +642,116 @@ describe('claimStart', () => {
     expect([first(), second()]).toEqual([false, true]);
     engine.playTrack(song(1));
     expect(second()).toBe(false);
+  });
+});
+
+describe('picking up again after a reload', () => {
+  const mix = { id: 5, name: 'Mix' };
+  const songs = Array.from({ length: 20 }, (_, i) => song(i + 1));
+  const own = (track: PlayableTrack, extra: Partial<PlaybackState> = {}) =>
+    remoteState(track, { playlist: mix, device_id: null as never, is_playing: false, ...extra });
+
+  it('has the whole playlist still to come when shuffled', async () => {
+    vi.mocked(getPlaylist).mockResolvedValue({ ...mix, items: songs } as never);
+    serverState = own(song(7), { shuffle: true });
+    await setup();
+    await vi.waitFor(() => expect(snap.queue).toHaveLength(20));
+    expect([snap.index, snap.queue[0].id]).toEqual([0, 7]);
+  });
+
+  it('keeps the playlist when it cannot be loaded, and asks again', async () => {
+    vi.mocked(getPlaylist).mockRejectedValueOnce(new TypeError('offline'));
+    serverState = own(song(7));
+    await setup();
+    expect([snap.playlist?.id, snap.queue.length]).toEqual([5, 0]);
+    vi.mocked(getPlaylist).mockResolvedValue({ ...mix, items: songs } as never);
+    window.dispatchEvent(new Event('online'));
+    await vi.waitFor(() => expect(snap.index).toBe(6));
+  });
+
+  it('forgets a playlist that is gone', async () => {
+    vi.mocked(getPlaylist).mockRejectedValue(new ApiError(404, 'Not found.'));
+    serverState = own(song(7));
+    await setup();
+    expect([snap.track?.id, snap.playlist]).toEqual([7, null]);
+  });
+
+  it('goes on after the right track when one of the playlist was played out of turn', async () => {
+    vi.mocked(getPlaylist).mockResolvedValue({ ...mix, items: songs } as never);
+    await setup();
+    engine.playPlaylist(mix, songs, 1);
+    engine.enqueue(song(15), 'next');
+    engine.next();
+    audio.flush();
+    await waitForPost({ track_id: 15, is_playing: true });
+    const user = `engine-test-${nextUser - 1}`;
+    detach();
+    engine = new PlayerEngine();
+    audio = fakeAudio();
+    engine.subscribe((s) => (snap = s), () => {});
+    detach = engine.attach(audio.el);
+    engine.setUser(user);
+    await vi.waitFor(() => expect(snap.queue).toHaveLength(20));
+    expect([snap.track?.id, snap.playingQueued]).toEqual([15, true]);
+    engine.next();
+    expect(snap.track?.id).toBe(3);
+  });
+});
+
+describe('changes while playing', () => {
+  const mix = { id: 5, name: 'Mix' };
+
+  it('lets shuffle be turned off in a mixed playlist that starts with an episode', async () => {
+    await setup();
+    engine.playPlaylist(mix, [podcast(1), song(2), song(3)], 1, { shuffle: true });
+    engine.toggleShuffle();
+    expect([snap.shuffle, snap.queue.map((t) => t.id)]).toEqual([false, [1, 2, 3]]);
+  });
+
+  it('follows another window of this browser once this one is used again', async () => {
+    await setup();
+    engine.playTrack(podcast(1));
+    audio.flush();
+    engine.pause();
+    audio.flush();
+    await waitForPost({ track_id: 1, is_playing: false });
+    ageActions();
+    serverState = remoteState(podcast(1), { device_id: engine.deviceId, position: 3000, recorded_at_ms: serverNow() + 60_000 });
+    window.dispatchEvent(new Event('focus'));
+    await vi.waitFor(() => expect(audio.el.currentTime).toBe(3000));
+    expect(snap.remoteDevice).toBeNull();
+  });
+
+  it('loads a bookmark afresh after its track failed', async () => {
+    await setup();
+    engine.playTrack(song(1));
+    const load = vi.spyOn(audio.el, 'load');
+    Object.defineProperty(audio.el, 'error', { configurable: true, get: () => ({ code: 2 }) });
+    engine.loadPlaybackState(remoteState(song(1), { position: 20 }));
+    expect(load).toHaveBeenCalled();
+  });
+
+  it('plays the new audio of a track that got another recording', async () => {
+    await setup();
+    engine.playPlaylist(mix, [song(1), song(2)]);
+    audio.flush();
+    await settle();
+    const load = vi.spyOn(audio.el, 'load');
+    engine.syncTrack({ ...song(2), duration: 500 });
+    expect(snap.queue[1].duration).toBe(500);
+    expect(load).not.toHaveBeenCalled();
+    engine.syncTrack({ ...song(1), duration: 500 });
+    expect(load).toHaveBeenCalled();
+    expect([snap.track?.duration, audio.el.paused]).toEqual([500, false]);
+  });
+
+  it('takes up a track added to the playlist elsewhere', async () => {
+    await setup();
+    engine.playPlaylist(mix, [song(1)]);
+    vi.mocked(getPlaylist).mockResolvedValue({ ...mix, items: [song(1), song(2)] } as never);
+    await engine.refreshPlaylist(8);
+    expect(snap.queue).toHaveLength(1);
+    await engine.refreshPlaylist(5);
+    expect(snap.queue.map((t) => t.id)).toEqual([1, 2]);
   });
 });

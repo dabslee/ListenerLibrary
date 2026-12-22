@@ -18,11 +18,13 @@ import { useGoBack } from '../lib/useGoBack';
 import { CANCELS_UPLOAD, useLeaveWarning } from '../lib/useLeaveWarning';
 import { useShowErrors } from '../lib/useShowErrors';
 import { uploadWithProgress } from '../lib/upload';
+import { usePlayerActions } from '../player/context';
 
 export default function UploadTrackPage() {
   const navigate = useNavigate();
   const toast = useToast();
   const goBack = useGoBack('/tracks/');
+  const { refreshPlaylist } = usePlayerActions();
   const [searchParams] = useSearchParams();
   const fromPlaylistParam = searchParams.get('playlist');
   const fromPlaylistId = fromPlaylistParam && /^\d+$/.test(fromPlaylistParam) ? Number(fromPlaylistParam) : null;
@@ -97,6 +99,7 @@ export default function UploadTrackPage() {
       );
       setComplete(true);
       toast('Track uploaded.', 'success');
+      res?.track?.playlist_ids?.forEach((id) => void refreshPlaylist(id));
       // Back to the playlist we came from if the track went into it.
       const backToPlaylist = fromPlaylistId != null && res?.track?.playlist_ids?.includes(fromPlaylistId);
       navigate(backToPlaylist ? `/playlists/${fromPlaylistId}/` : '/tracks/?sort=last_modified', { replace: true });

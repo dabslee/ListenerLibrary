@@ -29,6 +29,9 @@ const REMOTE_PRUNE_INTERVAL_MS = 5000;
 /** Minimum gap between progress UI updates/broadcasts for one download. */
 const PROGRESS_THROTTLE_MS = 150;
 
+/** A track whose length changed by more than this (in seconds) got new audio. */
+const REPLACED_S = 2;
+
 /** The fields a download needs; what gets stored as track metadata. */
 export interface DownloadTrack {
   id: number;
@@ -114,7 +117,7 @@ export interface OfflineStore {
    * it is already downloading here or in another tab.
    */
   saveTrack(track: DownloadTrack): Promise<'saved' | 'failed' | 'busy'>;
-  /** Bring what saved tracks say about themselves (name, type, icon...) up to date. */
+  /** Bring what saved tracks say about themselves (name, type, icon...) up to date, and replaced audio. */
   updateSaved(current: readonly DownloadTrack[]): Promise<void>;
   /** Delete one saved track. Throws on IndexedDB errors. */
   removeTrack(id: number): Promise<void>;
@@ -251,7 +254,9 @@ async function fetchWithProgress(
   url: string,
   onProgress: (loaded: number, total: number) => void,
 ): Promise<{ blob: Blob; contentType: string }> {
-  const response = await fetchFn(url, { credentials: 'same-origin' });
+  // 'reload' also tells the service worker (handleAudio) not to answer with
+  // the copy saved earlier, which this download is to replace.
+  const response = await fetchFn(url, { credentials: 'same-origin', cache: 'reload' });
   if (!response.ok) throw new Error(`HTTP ${response.status}`);
   const contentType = response.headers.get('Content-Type') || 'application/octet-stream';
   // A lost session turns the stream URL into a redirect to /login/, which
@@ -512,6 +517,12 @@ export function createOfflineStore(deps: StoreDeps): OfflineStore {
       for (const t of current) {
         const old = saved.get(t.id);
         if (!old) continue;
+        // Another recording (converting one changes its length only by a
+        // fraction of a second): the saved copy is replaced once it is here.
+        if (t.duration > 0 && old.duration > 0 && Math.abs(t.duration - old.duration) > REPLACED_S) {
+          await saveTrack(t);
+          continue;
+        }
         const { name, artist, icon_url, type } = t;
         if (old.name === name && old.artist === artist && old.icon_url === icon_url && old.type === type) continue;
         // Gone meanwhile: writing it back would list a track without its audio.

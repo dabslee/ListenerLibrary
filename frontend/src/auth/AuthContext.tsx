@@ -88,6 +88,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       // Network failure or no answer in time (offline PWA launch): keep the
       // last known user so downloads and locally-saved playback still work.
       setOffline(true);
+      if (!signedIn.current && !readCachedUser()) syncLook(null, since);
       setUser((current) => (current === undefined ? readCachedUser() : current));
     } finally {
       clearTimeout(timer);
@@ -98,27 +99,44 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     void refresh();
   }, [refresh]);
 
-  // A failed probe is retried when the browser reports it is back online,
-  // so an app started offline picks up the real session state.
+  // A failed probe is retried when the browser reports it is back online or
+  // the user returns to the app, so an app started offline picks up the real session state.
   useEffect(() => {
     if (!offline) return;
-    const retry = () => void refresh();
+    const retry = () => {
+      if (document.visibilityState === 'visible') void refresh();
+    };
     window.addEventListener('online', retry);
-    return () => window.removeEventListener('online', retry);
+    document.addEventListener('visibilitychange', retry);
+    return () => {
+      window.removeEventListener('online', retry);
+      document.removeEventListener('visibilitychange', retry);
+    };
   }, [offline, refresh]);
 
   useEffect(
     () =>
       onUnauthorized(() => {
         if (signedIn.current) setEnded('expired');
+        setOffline(false);
         applySession(null, lookVersion());
       }),
     [applySession],
   );
 
+  // Signing in or out in one tab does it in all of them: they share a session.
+  const userId = user?.id;
+  useEffect(() => {
+    if (user === undefined) return;
+    const onStorage = (e: StorageEvent) => {
+      if (e.key === CACHED_USER_KEY && readCachedUser()?.id !== userId) void refresh();
+    };
+    window.addEventListener('storage', onStorage);
+    return () => window.removeEventListener('storage', onStorage);
+  }, [user, userId, refresh]);
+
   // An app left open picks up a look changed on another device when the user
   // comes back to it.
-  const userId = user?.id;
   useEffect(() => {
     if (userId === undefined) return;
     let last = Date.now();
@@ -130,12 +148,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         .getSession()
         .then((s) => {
           if (s.user?.id === userId) syncLook(s.user, since);
+          else applySession(s.user, since);
         })
         .catch(() => {});
     };
     document.addEventListener('visibilitychange', onVisible);
     return () => document.removeEventListener('visibilitychange', onVisible);
-  }, [userId]);
+  }, [userId, applySession]);
 
   const value = useMemo<AuthState>(
     () => ({

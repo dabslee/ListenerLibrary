@@ -97,6 +97,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       enqueue: engine.enqueue,
       syncPlaylist: engine.syncPlaylist,
       syncTrack: engine.syncTrack,
+      refreshPlaylist: engine.refreshPlaylist,
       forgetTrack: engine.forgetTrack,
       removeFromUpNext: engine.removeFromUpNext,
       clearUpNext: engine.clearUpNext,
@@ -119,8 +120,8 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       volume: snap.volume,
       muted: snap.muted,
       // As engine.prev: a song can always go back to its own start.
-      hasPrev: !!snap.track && (!isSpoken(snap.track.type) || snap.playingQueued || hasPrev(snap.queue.length, snap.index)),
-      canShuffle: snap.queue.length > 1 && !isSpoken(snap.queue[0].type),
+      hasPrev: !!snap.track && (!isSpoken(snap.track.type) || (snap.playingQueued ? !!snap.queue[snap.index] : hasPrev(snap.queue.length, snap.index))),
+      canShuffle: snap.queue.length > 1 && (snap.shuffle || !isSpoken(snap.queue[0].type)),
       playingQueued: snap.playingQueued,
       ended: snap.ended,
       hasNext: canGoNext(snap),

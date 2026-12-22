@@ -2,9 +2,10 @@ import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter, Outlet } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import App from './App';
-import { onUnauthorized } from './api/client';
+import { notifyUnauthorized, onUnauthorized } from './api/client';
 import * as endpoints from './api/endpoints';
 import { AuthProvider, SESSION_PROBE_TIMEOUT_MS } from './auth/AuthContext';
+import { getLook, lookVersion, syncLook } from './lib/look';
 
 vi.mock('./api/endpoints', async (importOriginal) => ({
   ...(await importOriginal<typeof import('./api/endpoints')>()),
@@ -84,6 +85,41 @@ describe('offline guest (no cached user)', () => {
     setOnline(false);
     renderAt('/playlists/');
     expect(await screen.findByText('Playlists page')).toBeTruthy();
+  });
+});
+
+describe('tabs and sessions', () => {
+  const jane = { id: 1, username: 'jane' };
+  const signedIn = { authenticated: true, user: jane };
+  const signedOut = { authenticated: false, user: null };
+
+  it('signs this tab out when another one did', async () => {
+    getSession.mockResolvedValue(signedIn);
+    renderAt('/playlists/');
+    expect(await screen.findByText('Playlists page')).toBeTruthy();
+    getSession.mockResolvedValue(signedOut);
+    localStorage.removeItem('ll-user');
+    act(() => void window.dispatchEvent(new StorageEvent('storage', { key: 'll-user', newValue: null })));
+    expect(await screen.findByRole('heading', { name: 'Log in' })).toBeTruthy();
+  });
+
+  it('asks for the login, not Downloads, when the server is back and says no', async () => {
+    localStorage.setItem('ll-user', JSON.stringify(jane));
+    getSession.mockRejectedValue(new TypeError('Failed to fetch'));
+    renderAt('/playlists/');
+    expect(await screen.findByText('Playlists page')).toBeTruthy();
+    act(() => notifyUnauthorized());
+    expect(await screen.findByRole('heading', { name: 'Log in' })).toBeTruthy();
+  });
+
+  it("does not show the last user's look to nobody", async () => {
+    syncLook({ ...jane, appearance: { theme: 'black' } }, lookVersion());
+    expect(getLook().theme).toBe('black');
+    getSession.mockRejectedValue(new TypeError('Failed to fetch'));
+    setOnline(false);
+    renderAt('/');
+    expect(await screen.findByText('Downloads page')).toBeTruthy();
+    expect(getLook().theme).toBe('system');
   });
 });
 

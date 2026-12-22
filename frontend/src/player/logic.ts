@@ -215,12 +215,14 @@ export interface NextInput {
   /** Tracks the user queued by hand; they play before the playlist goes on. */
   upNext: readonly PlayableTrack[];
   repeat: RepeatMode;
+  /** A hand-queued track is playing, so `index` is one to go back to. */
+  playingQueued?: boolean;
 }
 
 /** The queue index "next" moves to, or null at the end. Repeat-all wraps around (music only). */
-export function nextIndex({ queue, index, repeat }: Pick<NextInput, 'queue' | 'index' | 'repeat'>): number | null {
+export function nextIndex({ queue, index, repeat, playingQueued }: Omit<NextInput, 'upNext'>): number | null {
   if (hasNext(queue.length, index)) return index + 1;
-  return repeat === 'all' && queue.length > 1 && !isSpoken(queue[0].type) ? 0 : null;
+  return repeat === 'all' && queue.length > (playingQueued ? 0 : 1) && !isSpoken(queue[0].type) ? 0 : null;
 }
 
 export function canGoNext(s: NextInput): boolean {

@@ -33,7 +33,8 @@ const track: Track = {
 };
 
 const enqueue = vi.fn();
-const actions = { enqueue } as unknown as PlayerActions;
+const refreshPlaylist = vi.fn();
+const actions = { enqueue, refreshPlaylist } as unknown as PlayerActions;
 
 const offline = { status: 'none' as const, fraction: null, save: async () => {}, remove: async () => {} };
 
@@ -69,6 +70,7 @@ describe('TrackMenu playlist toggles', () => {
     await act(async () => answer({ status: 'success', action: 'added', message: 'Added' }));
     expect(button.getAttribute('aria-disabled')).toBeNull();
     expect(button.getAttribute('aria-pressed')).toBe('true');
+    expect(refreshPlaylist).toHaveBeenCalledWith(9);
     expect(onTrackChange).toHaveBeenCalledWith(expect.objectContaining({ id: 5, playlist_ids: [9] }));
   });
 });

@@ -399,4 +399,16 @@ describe('updateSaved', () => {
     expect(s.tracks.has(2)).toBe(false);
     expect(s.store.getSnapshot().tracks[0].type).toBe('audiobook');
   });
+
+  it('downloads a track again once its audio was replaced', async () => {
+    let size = 10;
+    const s = setup(vi.fn(async () => new Response(new Uint8Array(size), { headers: { 'Content-Type': 'audio/mpeg' } })));
+    await s.store.saveTrack(track(1, { duration: 100 }));
+    size = 25;
+    // Converting it only changes the length a little.
+    await s.store.updateSaved([track(1, { duration: 100.4 })]);
+    expect(s.tracks.get(1)?.size).toBe(10);
+    await s.store.updateSaved([track(1, { duration: 300 })]);
+    expect(s.tracks.get(1)).toMatchObject({ size: 25, duration: 300 });
+  });
 });

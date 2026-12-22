@@ -57,6 +57,8 @@ export interface PlaybackSyncRecord {
   playlist: PlaylistRef | null;
   track: SyncTrackInfo;
   isPlaying?: boolean;
+  /** See Capture in player/sync.ts. */
+  waiting?: number;
 }
 
 export interface PodcastSyncRecord {
@@ -108,14 +110,28 @@ export function openDB(): Promise<IDBDatabase> {
   return dbPromise;
 }
 
-async function store(name: string, mode: IDBTransactionMode): Promise<IDBObjectStore> {
-  return (await openDB()).transaction(name, mode).objectStore(name);
+async function reading(name: string): Promise<IDBObjectStore> {
+  return (await openDB()).transaction(name, 'readonly').objectStore(name);
 }
 
 function promisify<T>(req: IDBRequest<T>): Promise<T> {
   return new Promise((resolve, reject) => {
     req.onsuccess = () => resolve(req.result);
     req.onerror = () => reject(req.error);
+  });
+}
+
+/**
+ * Write to `names`, done once it is on disk: when storage is full, the
+ * requests of a transaction succeed and its commit then fails.
+ */
+async function write(names: string[], change: (tx: IDBTransaction) => void): Promise<void> {
+  const tx = (await openDB()).transaction(names, 'readwrite');
+  await new Promise<void>((resolve, reject) => {
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+    tx.onabort = () => reject(tx.error ?? new DOMException('The write was aborted.', 'AbortError'));
+    change(tx);
   });
 }
 
@@ -130,45 +146,42 @@ export function keyFor(streamUrl: string): string {
 }
 
 export async function putTrack(track: OfflineTrack): Promise<void> {
-  await promisify((await store('tracks', 'readwrite')).put(track));
+  await write(['tracks'], (tx) => tx.objectStore('tracks').put(track));
 }
 
 export async function getTrack(id: number): Promise<OfflineTrack | undefined> {
-  return promisify((await store('tracks', 'readonly')).get(id));
+  return promisify((await reading('tracks')).get(id));
 }
 
 export async function getTracks(): Promise<OfflineTrack[]> {
-  return (await promisify((await store('tracks', 'readonly')).getAll())) || [];
+  return (await promisify((await reading('tracks')).getAll())) || [];
 }
 
 export async function putAudio(key: string, blob: Blob, contentType: string): Promise<void> {
-  await promisify((await store('audio', 'readwrite')).put({ key, blob, contentType }));
+  await write(['audio'], (tx) => tx.objectStore('audio').put({ key, blob, contentType }));
 }
 
 export async function getAudio(key: string): Promise<OfflineAudio | undefined> {
-  return promisify((await store('audio', 'readonly')).get(key));
+  return promisify((await reading('audio')).get(key));
 }
 
 export async function deleteTrack(id: number, key?: string): Promise<void> {
-  const tx = (await openDB()).transaction(['tracks', 'audio'], 'readwrite');
-  await new Promise<void>((resolve, reject) => {
+  await write(['tracks', 'audio'], (tx) => {
     tx.objectStore('tracks').delete(id);
     if (key) tx.objectStore('audio').delete(key);
-    tx.oncomplete = () => resolve();
-    tx.onerror = () => reject(tx.error);
   });
 }
 
 export async function putSync(record: SyncRecord): Promise<void> {
-  await promisify((await store('sync', 'readwrite')).put(record));
+  await write(['sync'], (tx) => tx.objectStore('sync').put(record));
 }
 
 export async function getSync(key: string): Promise<SyncRecord | undefined> {
-  return promisify((await store('sync', 'readonly')).get(key));
+  return promisify((await reading('sync')).get(key));
 }
 
 export async function getAllSync(): Promise<SyncRecord[]> {
-  return (await promisify((await store('sync', 'readonly')).getAll())) || [];
+  return (await promisify((await reading('sync')).getAll())) || [];
 }
 
 /**

@@ -83,6 +83,19 @@ export function useOfflineSnapshot(): OfflineSnapshot {
 /** Bring the copies saved on this device in line with what the server says about these tracks. */
 export const updateSavedTracks = (tracks: readonly PlayableTrack[]): Promise<void> => store.updateSaved(tracks.map(toDownloadTrack));
 
+/** A track that was deleted: nothing could remove its saved copy later. */
+export const dropSavedTrack = (id: number): Promise<void> => store.removeTrack(id);
+
+/** A track that got new audio: download it again if it is saved here. */
+export async function renewSavedTrack(track: PlayableTrack): Promise<void> {
+  if ((await store.refreshSaved()).some((t) => t.id === track.id)) await store.saveTrack(toDownloadTrack(track));
+}
+
+/** Ask the browser not to clear the downloads when space runs low. It may say no. */
+function keepStorage() {
+  void navigator.storage?.persist?.().catch(() => {});
+}
+
 // ---- Hooks ------------------------------------------------------------------
 
 /** Offline status + actions for one track (live-updates across tabs). */
@@ -103,6 +116,7 @@ export function useOfflineTrack(track: PlayableTrack | null): OfflineTrackState 
 
   const save = useCallback(async () => {
     if (!track || !track.stream_url) return;
+    keepStorage();
     const outcome = await store.saveTrack(toDownloadTrack(track));
     // 'busy': already downloading (here or in another tab); the menu shows
     // that, so there is nothing to report.
@@ -149,6 +163,7 @@ export function useOfflinePlaylist(tracks: PlayableTrack[]): OfflinePlaylistStat
 
   const saveAll = useCallback(async () => {
     if (runActive) return;
+    keepStorage();
     let result: Awaited<ReturnType<typeof store.savePlaylist>>;
     try {
       result = await store.savePlaylist(tracks.filter((t) => t.stream_url).map(toDownloadTrack));
