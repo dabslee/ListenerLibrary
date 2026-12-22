@@ -6,6 +6,7 @@
 
 import { useCallback, useMemo, useSyncExternalStore } from 'react';
 import { useToast } from '../components/Toasts';
+import { getTrackAccess } from '../api/endpoints';
 import type { PlayableTrack } from '../player/context';
 import * as db from './db';
 import {
@@ -55,11 +56,27 @@ async function cacheIcon(url: string): Promise<void> {
   await cache.put(url, resp);
 }
 
+const ACCESS_REFRESH_MS = 60_000;
+
+/** The most ids one request may ask about. */
+const ACCESS_BATCH = 5000;
+
+async function getAccess(ids: number[]) {
+  const answer = await getTrackAccess(ids.slice(0, ACCESS_BATCH));
+  if (ids.length > ACCESS_BATCH) {
+    const rest = await getAccess(ids.slice(ACCESS_BATCH));
+    if (rest.user_id !== answer.user_id) throw new Error('Someone else signed in');
+    answer.track_ids.push(...rest.track_ids);
+  }
+  return answer;
+}
+
 const store: OfflineStore = createOfflineStore({
   db,
   fetch: (input, init) => fetch(input, init),
   channel: typeof BroadcastChannel !== 'undefined' ? new BroadcastChannel(CHANNEL_NAME) : null,
   cacheIcon,
+  getAccess,
   now: () => Date.now(),
 });
 
@@ -73,15 +90,42 @@ if (typeof window !== 'undefined') {
       event.returnValue = '';
     }
   });
+
+  // A playlist may have been shared or unshared meanwhile.
+  let checked = Date.now();
+  const check = () => {
+    checked = Date.now();
+    void store.checkAccess();
+  };
+  window.addEventListener('online', check);
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible' && Date.now() - checked > ACCESS_REFRESH_MS) check();
+  });
 }
 
-/** The whole offline state (saved tracks, in-flight downloads, playlist runs), live. */
+/** Tell the downloads who is signed in: they show only what that user has access to. */
+export const setDownloadsViewer = store.setViewer;
+
+/** The whole offline state (the user's saved tracks, in-flight downloads, playlist runs), live. */
 export function useOfflineSnapshot(): OfflineSnapshot {
   return useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot);
 }
 
 /** Bring the copies saved on this device in line with what the server says about these tracks. */
 export const updateSavedTracks = (tracks: readonly PlayableTrack[]): Promise<void> => store.updateSaved(tracks.map(toDownloadTrack));
+
+/** A track that was deleted: nothing could remove its saved copy later. */
+export const dropSavedTrack = (id: number): Promise<void> => store.removeTrack(id);
+
+/** A track that got new audio: download it again if it is saved here. */
+export async function renewSavedTrack(track: PlayableTrack): Promise<void> {
+  if ((await store.refreshSaved()).some((t) => t.id === track.id)) await store.saveTrack(toDownloadTrack(track));
+}
+
+/** Ask the browser not to clear the downloads when space runs low. It may say no. */
+function keepStorage() {
+  void navigator.storage?.persist?.().catch(() => {});
+}
 
 // ---- Hooks ------------------------------------------------------------------
 
@@ -103,6 +147,7 @@ export function useOfflineTrack(track: PlayableTrack | null): OfflineTrackState 
 
   const save = useCallback(async () => {
     if (!track || !track.stream_url) return;
+    keepStorage();
     const outcome = await store.saveTrack(toDownloadTrack(track));
     // 'busy': already downloading (here or in another tab); the menu shows
     // that, so there is nothing to report.
@@ -149,6 +194,7 @@ export function useOfflinePlaylist(tracks: PlayableTrack[]): OfflinePlaylistStat
 
   const saveAll = useCallback(async () => {
     if (runActive) return;
+    keepStorage();
     let result: Awaited<ReturnType<typeof store.savePlaylist>>;
     try {
       result = await store.savePlaylist(tracks.filter((t) => t.stream_url).map(toDownloadTrack));

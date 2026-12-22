@@ -12,6 +12,7 @@ api_patterns = [
 
     path('api/tracks/', api.tracks, name='api_tracks'),
     path('api/tracks/options/', api.track_options, name='api_track_options'),
+    path('api/tracks/access/', api.track_access, name='api_track_access'),
     path('api/tracks/<int:track_id>/', api.track_detail, name='api_track_detail'),
     path('api/tracks/<int:track_id>/transcript/', api.track_transcript, name='api_track_transcript'),
     path('api/tracks/<int:track_id>/transcript/cancel/', api.cancel_transcript, name='api_cancel_transcript'),

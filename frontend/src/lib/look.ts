@@ -1,5 +1,5 @@
 // How the app looks: color theme (lib/theme.ts), accent color, background,
-// buttons, corners and text. The values become data attributes and
+// buttons, corners, text and the sidebar's width. The values become data attributes and
 // custom properties on <html>, which styles/look.css turns into tokens.
 //
 // The look belongs to the account. localStorage keeps a copy, so the next
@@ -66,11 +66,14 @@ export interface Look {
   textSize: (typeof TEXT_SIZES)[number]['value'];
   /** Color playlist and player pages from the cover. */
   tint: boolean;
+  /** Width of the sidebar on a wide screen, in px. */
+  sidebar: number;
 }
 
 /** Below this much page color, text on a busy picture gets hard to read. */
 export const FADE_RANGE = [70, 95] as const;
 export const BLUR_RANGE = [0, 40] as const;
+export const SIDEBAR_RANGE = [200, 420] as const;
 
 export const DEFAULT_LOOK: Look = {
   theme: 'system',
@@ -85,6 +88,7 @@ export const DEFAULT_LOOK: Look = {
   font: 'system',
   textSize: 100,
   tint: true,
+  sidebar: 248,
 };
 
 export const ACCENTS = [
@@ -123,6 +127,7 @@ export function parseLook(raw: unknown): Look {
     font: pick<FontName>(FONTS, saved.font, d.font),
     textSize: pick<Look['textSize']>(TEXT_SIZES, saved.textSize, d.textSize),
     tint: saved.tint !== false,
+    sidebar: within(SIDEBAR_RANGE, saved.sidebar, d.sidebar),
   };
 }
 
@@ -133,9 +138,11 @@ interface Stored {
   photo: string | null;
   /** The user it belongs to; null before anyone signed in. */
   owner: number | null;
-  /** Changed since the server last had it. */
-  unsaved: boolean;
+  /** The options changed since the server last had them. */
+  unsaved: ReadonlyArray<keyof Look>;
 }
+
+const LOOK_KEYS = Object.keys(DEFAULT_LOOK) as Array<keyof Look>;
 
 function parseStored(raw: string | null): Stored {
   let saved: Record<string, unknown> = {};
@@ -148,7 +155,8 @@ function parseStored(raw: string | null): Stored {
     look: parseLook(saved),
     photo: typeof saved.photo === 'string' ? saved.photo : null,
     owner: typeof saved.owner === 'number' ? saved.owner : null,
-    unsaved: saved.unsaved === true,
+    // `true`, for all of them, is from before they were kept apart.
+    unsaved: saved.unsaved === true ? LOOK_KEYS : LOOK_KEYS.filter((k) => Array.isArray(saved.unsaved) && saved.unsaved.includes(k)),
   };
 }
 
@@ -181,6 +189,11 @@ const shown = (): Look => (signedOut ? DEFAULT_LOOK : state.look);
 
 const ACCENT_TOKENS = { accent: '--ll-accent', strong: '--ll-accent-strong', on: '--ll-on-accent', soft: '--ll-accent-soft' } as const;
 
+/** Also while it is being dragged, before it is part of the look. */
+export function paintSidebar(width: number): void {
+  document.documentElement.style.setProperty('--ll-sidebar-set', `${width}px`);
+}
+
 function paint() {
   const current = shown();
   paintTheme(current.theme);
@@ -196,6 +209,7 @@ function paint() {
   dataset.font = current.font;
   declareFont(current.font);
   style.setProperty('--ll-font', fontStack(current.font));
+  paintSidebar(current.sidebar);
   style.fontSize = current.textSize === 100 ? '' : `${current.textSize}%`;
 
   // The theme's own colors first, to read them; then the picked accent.
@@ -231,27 +245,31 @@ function changed() {
 const SAVE_DELAY_MS = 600;
 let saveTimer: ReturnType<typeof setTimeout> | undefined;
 
-/** Send an unsaved look to the account. Failing that it stays unsaved, and goes out later. */
+/** The unsaved options alone: another device may have changed the others. */
+const unsavedLook = (): Partial<Look> => Object.fromEntries(state.unsaved.map((k) => [k, state.look[k]]));
+
+/** Send what is unsaved to the account. Failing that it stays unsaved, and goes out later. */
 async function save(): Promise<void> {
   clearTimeout(saveTimer);
   saveTimer = undefined;
-  if (!state.unsaved || state.owner === null || signedOut) return;
+  if (!state.unsaved.length || state.owner === null || signedOut) return;
   const { owner } = state;
   const sent = version;
   try {
-    await putAppearance(state.look);
+    await putAppearance(unsavedLook());
   } catch {
     return;
   }
   if (version !== sent || state.owner !== owner) return;
-  state = { ...state, unsaved: false };
+  state = { ...state, unsaved: [] };
   store();
 }
 
 /** Change part of the look: at once here, and soon after in the account. */
 export function setLook(changes: Partial<Look>): void {
   version += 1;
-  state = { ...state, look: { ...state.look, ...changes }, unsaved: true };
+  const unsaved = LOOK_KEYS.filter((k) => k in changes || state.unsaved.includes(k));
+  state = { ...state, look: { ...state.look, ...changes }, unsaved };
   store();
   changed();
   clearTimeout(saveTimer);
@@ -271,16 +289,17 @@ export function syncLook(user: User | null, since: number): void {
   if (user && user.appearance !== undefined) {
     const mine = state.owner === user.id;
     const photo = user.background_url ?? null;
-    if (mine && (state.unsaved || version !== since)) {
-      state = { ...state, photo };
+    if (mine && (state.unsaved.length || version !== since)) {
+      const look = version === since && user.appearance ? { ...parseLook(user.appearance), ...unsavedLook() } : state.look;
+      state = { ...state, look, photo };
       void save();
     } else if (user.appearance) {
-      state = { look: parseLook(user.appearance), photo, owner: user.id, unsaved: false };
+      state = { look: parseLook(user.appearance), photo, owner: user.id, unsaved: [] };
     } else {
       // Their first look: what this browser had before looks were kept in
       // the account, or the default, in the device's light or dark.
       const look = state.owner === null || mine ? state.look : DEFAULT_LOOK;
-      state = { look: { ...look, theme: resolveTheme(look.theme) }, photo, owner: user.id, unsaved: true };
+      state = { look: { ...look, theme: resolveTheme(look.theme) }, photo, owner: user.id, unsaved: LOOK_KEYS };
       void save();
     }
     store();
@@ -307,7 +326,7 @@ export function resetLook(): void {
 
 /** Whether resetLook() would change nothing. */
 export const isDefaultLook = (look: Look): boolean =>
-  (Object.keys(DEFAULT_LOOK) as Array<keyof Look>).every((k) => look[k] === (k === 'theme' ? deviceTheme() : DEFAULT_LOOK[k]));
+  LOOK_KEYS.every((k) => look[k] === (k === 'theme' ? deviceTheme() : DEFAULT_LOOK[k]));
 
 /** Longest side of a background picture; the server keeps no more than this. */
 const PHOTO_SIZE = 1920;

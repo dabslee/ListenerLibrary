@@ -11,6 +11,10 @@
 // - Holds an immutable snapshot (saved tracks + in-flight progress + playlist
 //   save runs) that React reads with useSyncExternalStore.
 //
+// - The saved copies belong to the browser, but each user only sees and plays
+//   the ones they have access to (`users` on the track). The server is asked
+//   whenever it can be reached; offline, its last answer holds.
+//
 // createOfflineStore() takes its dependencies so tests can drive it with
 // fakes; src/offline/index.ts creates the app-wide instance.
 
@@ -28,6 +32,9 @@ const REMOTE_STALE_MS = 15000;
 const REMOTE_PRUNE_INTERVAL_MS = 5000;
 /** Minimum gap between progress UI updates/broadcasts for one download. */
 const PROGRESS_THROTTLE_MS = 150;
+
+/** A track whose length changed by more than this (in seconds) got new audio. */
+const REPLACED_S = 2;
 
 /** The fields a download needs; what gets stored as track metadata. */
 export interface DownloadTrack {
@@ -85,6 +92,8 @@ export interface OfflineDBLike {
   getTracks(): Promise<OfflineTrack[]>;
   getTrack(id: number): Promise<OfflineTrack | undefined>;
   putTrack(track: OfflineTrack): Promise<void>;
+  changeTracks(change: (track: OfflineTrack) => OfflineTrack | null | undefined): Promise<void>;
+  setViewer(userId: number | null): Promise<void>;
   putAudio(key: string, blob: Blob, contentType: string): Promise<void>;
   deleteTrack(id: number, key?: string): Promise<void>;
 }
@@ -95,6 +104,8 @@ export interface StoreDeps {
   channel: ChannelLike | null;
   /** Best-effort: cache a track's artwork for offline display. */
   cacheIcon(url: string): Promise<void>;
+  /** Which of these tracks the signed-in user may play, says the server. */
+  getAccess(ids: number[]): Promise<{ user_id: number; track_ids: number[] }>;
   now(): number;
 }
 
@@ -107,14 +118,18 @@ export interface PlaylistSaveResult {
 export interface OfflineStore {
   subscribe(listener: () => void): () => void;
   getSnapshot(): OfflineSnapshot;
-  /** Re-read the saved-track list from IndexedDB (resolves with what was read). */
+  /** Who is signed in (null: nobody). Until this is called, nothing is listed. */
+  setViewer(userId: number | null): void;
+  /** Ask the server again which of the saved tracks the user has access to. */
+  checkAccess(): Promise<void>;
+  /** Re-read the saved-track list from IndexedDB (resolves with what was read, whoever has access to it). */
   refreshSaved(): Promise<OfflineTrack[]>;
   /**
    * Download one track into IndexedDB. Silent (callers toast). 'busy' when
    * it is already downloading here or in another tab.
    */
   saveTrack(track: DownloadTrack): Promise<'saved' | 'failed' | 'busy'>;
-  /** Bring what saved tracks say about themselves (name, type, icon...) up to date. */
+  /** Bring what saved tracks say about themselves (name, type, icon...) up to date, and replaced audio. */
   updateSaved(current: readonly DownloadTrack[]): Promise<void>;
   /** Delete one saved track. Throws on IndexedDB errors. */
   removeTrack(id: number): Promise<void>;
@@ -249,9 +264,12 @@ export function isNonAudioContentType(contentType: string): boolean {
 async function fetchWithProgress(
   fetchFn: typeof fetch,
   url: string,
+  signal: AbortSignal,
   onProgress: (loaded: number, total: number) => void,
 ): Promise<{ blob: Blob; contentType: string }> {
-  const response = await fetchFn(url, { credentials: 'same-origin' });
+  // 'reload' also tells the service worker (handleAudio) not to answer with
+  // the copy saved earlier, which this download is to replace.
+  const response = await fetchFn(url, { credentials: 'same-origin', cache: 'reload', signal });
   if (!response.ok) throw new Error(`HTTP ${response.status}`);
   const contentType = response.headers.get('Content-Type') || 'application/octet-stream';
   // A lost session turns the stream URL into a redirect to /login/, which
@@ -288,6 +306,11 @@ export function createOfflineStore(deps: StoreDeps): OfflineStore {
   // Mutable working state; every change publishes a fresh snapshot object.
   let tracks: OfflineTrack[] = [];
   let loaded = false;
+  let viewer: number | null | undefined;
+  /** Questions to the server under way. */
+  let checks = 0;
+  /** Downloads in this tab; they stop when someone else signs in. */
+  const downloads = new Set<AbortController>();
   const progress = new Map<number, ProgressEntry>();
   let runs: PlaylistRun[] = [];
   let snapshot: OfflineSnapshot = buildSnapshot();
@@ -295,11 +318,18 @@ export function createOfflineStore(deps: StoreDeps): OfflineStore {
   let refreshSeq = 0;
   let pruneTimer: ReturnType<typeof setInterval> | null = null;
 
+  /** Those the signed-in user has access to. */
+  function visible(list: OfflineTrack[]): OfflineTrack[] {
+    return list.filter((t) => viewer != null && t.users?.includes(viewer));
+  }
+
   function buildSnapshot(): OfflineSnapshot {
+    const mine = visible(tracks);
     return {
-      loaded,
-      tracks,
-      savedIds: new Set(tracks.map((t) => t.id)),
+      // Not before it is known whose the tracks saved by an older version are.
+      loaded: loaded && viewer !== undefined && !(checks > 0 && tracks.some((t) => !t.users)),
+      tracks: mine,
+      savedIds: new Set(mine.map((t) => t.id)),
       progress: new Map(progress),
       runs: runs.map((r) => ({ ...r })),
     };
@@ -337,6 +367,49 @@ export function createOfflineStore(deps: StoreDeps): OfflineStore {
       notify();
     }
     return list;
+  }
+
+  function setViewer(userId: number | null) {
+    if (userId === viewer) return;
+    viewer = userId;
+    db.setViewer(userId).catch(() => {});
+    downloads.forEach((d) => d.abort());
+    progress.forEach((entry, id) => {
+      if (!entry.local) progress.delete(id);
+    });
+    notify();
+    void checkAccess();
+  }
+
+  async function checkAccess(): Promise<void> {
+    const user = viewer;
+    if (user == null) return;
+    checks++;
+    try {
+      const asked = new Set((await db.getTracks()).map((t) => t.id));
+      if (!asked.size) return;
+      const answer = await deps.getAccess([...asked]);
+      // Another tab may have signed someone else in.
+      if (answer.user_id !== user || viewer !== user) return;
+      const allowed = new Set(answer.track_ids);
+      let changed = false;
+      await db.changeTracks((t) => {
+        const had = !!t.users?.includes(user);
+        const has = allowed.has(t.id);
+        if (!asked.has(t.id) || (t.users && had === has)) return undefined;
+        changed = true;
+        const others = (t.users ?? []).filter((id) => id !== user);
+        // Nobody here can see or remove it anymore.
+        if (had && !others.length) return null;
+        return { ...t, users: has ? [...others, user] : others };
+      });
+      if (changed) broadcast({ type: 'end', id: null, changed: true });
+    } catch {
+      /* offline: the last answer holds */
+    } finally {
+      checks--;
+      await refreshSaved();
+    }
   }
 
   function setProgress(track: DownloadTrack, loadedBytes: number, total: number) {
@@ -404,13 +477,17 @@ export function createOfflineStore(deps: StoreDeps): OfflineStore {
 
   async function saveTrack(track: DownloadTrack): Promise<'saved' | 'failed' | 'busy'> {
     const id = track.id;
+    const user = viewer;
+    if (user == null) return 'failed';
     if (progress.has(id)) return 'busy';
+    const download = new AbortController();
+    downloads.add(download);
     const key = db.keyFor(track.stream_url);
     setProgress(track, 0, 0);
     let success = false;
     try {
       let lastEmit = 0;
-      const result = await fetchWithProgress(deps.fetch, track.stream_url, (loadedBytes, total) => {
+      const result = await fetchWithProgress(deps.fetch, track.stream_url, download.signal, (loadedBytes, total) => {
         const now = deps.now();
         // Throttle UI updates; the final chunk of a known-size download always
         // gets through. (Unknown sizes are throttled too: the old code let
@@ -421,8 +498,10 @@ export function createOfflineStore(deps: StoreDeps): OfflineStore {
       });
 
       if (!result.blob.size) throw new Error('Empty response');
+      download.signal.throwIfAborted();
       await db.putAudio(key, result.blob, result.contentType);
-      await db.putTrack({ ...track, size: result.blob.size, key, savedAt: deps.now() });
+      const others = ((await db.getTrack(id))?.users ?? []).filter((u) => u !== user);
+      await db.putTrack({ ...track, size: result.blob.size, key, savedAt: deps.now(), users: [...others, user] });
 
       // Best-effort cache of the track artwork for offline display.
       if (track.icon_url) {
@@ -434,11 +513,14 @@ export function createOfflineStore(deps: StoreDeps): OfflineStore {
       }
       success = true;
     } catch (err) {
-      console.error('Failed to save track offline:', err);
+      if (!download.signal.aborted) console.error('Failed to save track offline:', err);
     }
+    downloads.delete(download);
     if (success) await refreshSaved();
     endProgress(id, success);
-    return success ? 'saved' : 'failed';
+    if (success) return 'saved';
+    // The user who asked for it is gone: nothing to tell.
+    return download.signal.aborted ? 'busy' : 'failed';
   }
 
   async function removeTrack(id: number): Promise<void> {
@@ -454,7 +536,8 @@ export function createOfflineStore(deps: StoreDeps): OfflineStore {
   async function savePlaylist(list: DownloadTrack[]): Promise<PlaylistSaveResult | null> {
     // Fresh read (another tab may have saved some since), published so the
     // playlist button's saved count is current when the run starts.
-    const savedIds = new Set((await refreshSaved()).map((t) => t.id));
+    const savedIds = new Set(visible(await refreshSaved()).map((t) => t.id));
+    const user = viewer;
     const seen = new Set<number>();
     const pending = list.filter((t) => {
       if (seen.has(t.id) || savedIds.has(t.id) || progress.has(t.id)) return false;
@@ -469,6 +552,7 @@ export function createOfflineStore(deps: StoreDeps): OfflineStore {
 
     let failed = 0;
     for (const track of pending) {
+      if (viewer !== user) break;
       run.currentId = track.id;
       notify();
       // 'busy' means another tab (or a single save here) started it since we
@@ -480,7 +564,7 @@ export function createOfflineStore(deps: StoreDeps): OfflineStore {
 
     runs = runs.filter((r) => r !== run);
     notify();
-    return { attempted: pending.length, failed };
+    return viewer === user ? { attempted: pending.length, failed } : null;
   }
 
   async function removePlaylist(ids: number[]): Promise<void> {
@@ -505,6 +589,8 @@ export function createOfflineStore(deps: StoreDeps): OfflineStore {
       };
     },
     getSnapshot: () => snapshot,
+    setViewer,
+    checkAccess,
     refreshSaved,
     async updateSaved(current) {
       const saved = new Map((await refreshSaved()).map((t) => [t.id, t]));
@@ -512,11 +598,15 @@ export function createOfflineStore(deps: StoreDeps): OfflineStore {
       for (const t of current) {
         const old = saved.get(t.id);
         if (!old) continue;
+        // Another recording (converting one changes its length only by a
+        // fraction of a second): the saved copy is replaced once it is here.
+        if (t.duration > 0 && old.duration > 0 && Math.abs(t.duration - old.duration) > REPLACED_S) {
+          await saveTrack(t);
+          continue;
+        }
         const { name, artist, icon_url, type } = t;
         if (old.name === name && old.artist === artist && old.icon_url === icon_url && old.type === type) continue;
-        // Gone meanwhile: writing it back would list a track without its audio.
-        if (!(await db.getTrack(t.id))) continue;
-        await db.putTrack({ ...old, name, artist, icon_url, type });
+        await db.changeTracks((s) => (s.id === t.id ? { ...s, name, artist, icon_url, type } : undefined));
         if (icon_url && icon_url !== old.icon_url) await deps.cacheIcon(icon_url).catch(() => {});
         changed = true;
       }

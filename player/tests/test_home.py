@@ -121,6 +121,26 @@ class HomeTest(LibraryCase):
         self.listened(chapters[1], 0, 598)
         self.assertEqual(self.get()['continue_listening'], [])
 
+    def test_other_tracks_in_a_books_playlist_are_not_chapters(self):
+        chapter, song = self.track('Chapter', 'audiobook'), self.track('Song')
+        self.playlist('Mixed', [song, chapter, self.track('Another')])
+        self.listened(chapter, 1, 150)
+        (entry,) = self.get()['continue_listening']
+        self.assertEqual(entry['book'], {'chapter': 1, 'chapter_count': 1, 'elapsed': 150, 'duration': 600})
+
+        PodcastProgress.objects.update(position=600)
+        self.assertEqual(self.get()['continue_listening'], [])
+
+    def test_an_episode_marked_as_played_is_not_new(self):
+        episode = self.track('Episode', 'podcast')
+
+        def mark(position):
+            self.post_json('/api/playback/', {'track_id': episode.id, 'position': position, 'podcast_only': True, 'mark_only': True})
+            return [t['name'] for t in self.get()['new_episodes']]
+
+        self.assertEqual(mark(600), [])
+        self.assertEqual(mark(0), ['Episode'])
+
     def test_only_reachable_tracks_and_playlists(self):
         shared, hidden = (self.track(n, 'podcast', owner=self.other) for n in ('Shared', 'Hidden'))
         playlist = self.playlist('Theirs', [shared], owner=self.other)

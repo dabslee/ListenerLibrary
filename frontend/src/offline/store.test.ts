@@ -34,6 +34,17 @@ function fakeDB() {
       tracks.delete(id);
       if (key) audio.delete(key);
     },
+    changeTracks: async (change) => {
+      for (const t of [...tracks.values()]) {
+        const next = change(t);
+        if (next) tracks.set(t.id, next);
+        else if (next === null) {
+          tracks.delete(t.id);
+          audio.delete(t.key);
+        }
+      }
+    },
+    setViewer: async () => {},
   };
   return { db, tracks, audio };
 }
@@ -83,15 +94,20 @@ function setup(fetchImpl: typeof fetch) {
   const ch = fakeChannel();
   let clock = 1000;
   const cacheIcon = vi.fn(async () => {});
+  // What the server says: who asks, and the tracks they have access to.
+  const server = { user_id: 1, track_ids: [] as number[] };
+  const getAccess = vi.fn(async (_ids: number[]) => ({ ...server }));
   const store = createOfflineStore({
     db: d.db,
+    getAccess,
     fetch: fetchImpl,
     channel: ch.channel,
     cacheIcon,
     now: () => clock,
   });
   stores.push(store);
-  return { store, ...d, ...ch, cacheIcon, tick: (ms: number) => (clock += ms) };
+  store.setViewer(1);
+  return { store, server, getAccess, ...d, ...ch, cacheIcon, tick: (ms: number) => (clock += ms) };
 }
 
 // ---- tests ------------------------------------------------------------------
@@ -223,7 +239,7 @@ describe('cross-tab mirroring', () => {
     expect(downloadWarningText(s.store.getSnapshot())).toBeNull();
 
     // The other tab saved it into the shared database.
-    s.tracks.set(7, { ...track(7), key: 'k7' });
+    s.tracks.set(7, { ...track(7), key: 'k7', users: [1] });
     s.receive({ type: 'end', id: 7, changed: true });
     expect(s.store.getSnapshot().progress.has(7)).toBe(false);
     await flush();
@@ -244,7 +260,7 @@ describe('cross-tab mirroring', () => {
 
   it('notifies subscribers and loads saved tracks on first subscribe', async () => {
     const s = setup(vi.fn());
-    s.tracks.set(1, { ...track(1), key: 'k1' });
+    s.tracks.set(1, { ...track(1), key: 'k1', users: [1] });
     const listener = vi.fn();
     const unsubscribe = s.store.subscribe(listener);
     await flush();
@@ -265,7 +281,7 @@ describe('playlists', () => {
     }) as unknown as typeof fetch;
     const s = setup(fetchFn);
     vi.spyOn(console, 'error').mockImplementation(() => {});
-    s.tracks.set(1, { ...track(1), key: 'k1' }); // already saved: skipped
+    s.tracks.set(1, { ...track(1), key: 'k1', users: [1] }); // already saved: skipped
     const ids = [1, 2, 3, 4];
 
     const done = s.store.savePlaylist(ids.map((id) => track(id)));
@@ -304,16 +320,16 @@ describe('playlists', () => {
 
   it('returns null when everything is already saved', async () => {
     const s = setup(vi.fn());
-    s.tracks.set(1, { ...track(1), key: 'k1' });
+    s.tracks.set(1, { ...track(1), key: 'k1', users: [1] });
     expect(await s.store.savePlaylist([track(1)])).toBeNull();
     expect(summarizePlaylist(s.store.getSnapshot(), [1])).toMatchObject({ allSaved: true, savedCount: 1 });
   });
 
   it('removes every saved track of the list and tells other tabs', async () => {
     const s = setup(vi.fn());
-    s.tracks.set(1, { ...track(1), key: 'k1' });
-    s.tracks.set(2, { ...track(2), key: 'k2' });
-    s.tracks.set(9, { ...track(9), key: 'k9' });
+    s.tracks.set(1, { ...track(1), key: 'k1', users: [1] });
+    s.tracks.set(2, { ...track(2), key: 'k2', users: [1] });
+    s.tracks.set(9, { ...track(9), key: 'k9', users: [1] });
     s.audio.set('k1', { blob: new Blob(['a']), contentType: 'audio/mpeg' });
     await s.store.removePlaylist([1, 2, 3]);
     expect([...s.tracks.keys()]).toEqual([9]);
@@ -324,7 +340,7 @@ describe('playlists', () => {
 
   it('removeTrack deletes metadata and audio', async () => {
     const s = setup(vi.fn());
-    s.tracks.set(1, { ...track(1), key: 'k1' });
+    s.tracks.set(1, { ...track(1), key: 'k1', users: [1] });
     s.audio.set('k1', { blob: new Blob(['a']), contentType: 'audio/mpeg' });
     await s.store.removeTrack(1);
     expect(s.tracks.size).toBe(0);
@@ -398,5 +414,101 @@ describe('updateSaved', () => {
     expect(s.tracks.get(1)).toEqual({ ...before, type: 'audiobook', name: 'Chapter 1' });
     expect(s.tracks.has(2)).toBe(false);
     expect(s.store.getSnapshot().tracks[0].type).toBe('audiobook');
+  });
+
+  it('downloads a track again once its audio was replaced', async () => {
+    let size = 10;
+    const s = setup(vi.fn(async () => new Response(new Uint8Array(size), { headers: { 'Content-Type': 'audio/mpeg' } })));
+    await s.store.saveTrack(track(1, { duration: 100 }));
+    size = 25;
+    // Converting it only changes the length a little.
+    await s.store.updateSaved([track(1, { duration: 100.4 })]);
+    expect(s.tracks.get(1)?.size).toBe(10);
+    await s.store.updateSaved([track(1, { duration: 300 })]);
+    expect(s.tracks.get(1)).toMatchObject({ size: 25, duration: 300 });
+  });
+});
+
+describe('who sees a saved copy', () => {
+  const ids = (s: ReturnType<typeof setup>) => s.store.getSnapshot().tracks.map((t) => t.id);
+  const signIn = async (s: ReturnType<typeof setup>, user: number, access: number[]) => {
+    Object.assign(s.server, { user_id: user, track_ids: access });
+    s.store.setViewer(user);
+    await flush();
+  };
+
+  it('only users with access to the track, and nobody when signed out', async () => {
+    const s = setup(vi.fn());
+    s.tracks.set(1, { ...track(1), key: 'k1', users: [1] });
+    s.tracks.set(2, { ...track(2), key: 'k2', users: [1] });
+    await s.store.refreshSaved();
+    expect(ids(s)).toEqual([1, 2]);
+
+    s.store.setViewer(null);
+    expect(ids(s)).toEqual([]);
+
+    // Track 2 is in a playlist shared with user 2, who need not download it.
+    await signIn(s, 2, [2]);
+    expect(ids(s)).toEqual([2]);
+    expect(s.store.getSnapshot().savedIds.has(1)).toBe(false);
+
+    await signIn(s, 1, [1, 2]);
+    expect(ids(s)).toEqual([1, 2]);
+  });
+
+  it('keeps the last answer when the server cannot be reached', async () => {
+    const s = setup(vi.fn());
+    s.tracks.set(1, { ...track(1), key: 'k1', users: [1] });
+    s.getAccess.mockRejectedValue(new TypeError('offline'));
+    await s.store.checkAccess();
+    expect(ids(s)).toEqual([1]);
+  });
+
+  it('ignores an answer about another user', async () => {
+    const s = setup(vi.fn());
+    s.tracks.set(1, { ...track(1), key: 'k1', users: [1] });
+    s.server.user_id = 2;
+    await s.store.checkAccess();
+    expect(ids(s)).toEqual([1]);
+  });
+
+  it('deletes a copy once nobody here has access, and only then', async () => {
+    const s = setup(vi.fn());
+    s.tracks.set(1, { ...track(1), key: 'k1', users: [1] });
+    s.tracks.set(2, { ...track(2), key: 'k2', users: [1, 2] });
+    s.audio.set('k1', { blob: new Blob(['a']), contentType: 'audio/mpeg' });
+    await s.store.checkAccess();
+    expect(ids(s)).toEqual([]);
+    expect([...s.tracks.keys()]).toEqual([2]);
+    expect(s.tracks.get(2)?.users).toEqual([2]);
+    expect(s.audio.size).toBe(0);
+  });
+
+  it('sorts out copies saved before this was kept, without deleting any', async () => {
+    const s = setup(vi.fn());
+    s.tracks.set(1, { ...track(1), key: 'k1' });
+    s.tracks.set(2, { ...track(2), key: 'k2' });
+    s.server.track_ids = [1];
+    const done = s.store.checkAccess();
+    await s.store.refreshSaved();
+    expect(s.store.getSnapshot().loaded).toBe(false);
+    await done;
+    expect(s.store.getSnapshot().loaded).toBe(true);
+    expect(ids(s)).toEqual([1]);
+    await signIn(s, 2, [2]);
+    expect(ids(s)).toEqual([2]);
+  });
+
+  it('stops a download when its user signs out', async () => {
+    const r = controllableResponse(100);
+    const s = setup(vi.fn(async () => r.response));
+    const done = s.store.savePlaylist([track(1), track(2)]);
+    await flush();
+    s.store.setViewer(null);
+    r.push(100);
+    r.close();
+    expect(await done).toBeNull();
+    expect(s.tracks.size).toBe(0);
+    expect(s.store.getSnapshot().progress.size).toBe(0);
   });
 });

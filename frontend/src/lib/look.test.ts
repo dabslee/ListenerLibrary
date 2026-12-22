@@ -119,10 +119,12 @@ describe('the look on the page', () => {
     look.syncLook(user(1, { theme: 'light' }), look.lookVersion());
     look.setLook({ fade: 60 });
     look.setLook({ fade: 70 });
-    expect(stored()).toMatchObject({ fade: 70, unsaved: true });
+    expect(stored()).toMatchObject({ fade: 70, unsaved: ['fade'] });
     await vi.runAllTimersAsync();
     expect(put).toHaveBeenCalledOnce();
-    expect(stored()).toMatchObject({ fade: 70, unsaved: false });
+    // Alone, so nothing another device changed meanwhile is undone.
+    expect(put).toHaveBeenCalledWith({ fade: 70 });
+    expect(stored()).toMatchObject({ fade: 70, unsaved: [] });
   });
 
   it('does not lose changes made offline, or to an older answer', async () => {
@@ -133,7 +135,7 @@ describe('the look on the page', () => {
     const asked = look.lookVersion();
     look.setLook({ shape: 'square' });
     await vi.runAllTimersAsync();
-    expect(stored().unsaved).toBe(true);
+    expect(stored().unsaved).toEqual(['shape']);
     put.mockResolvedValue({ success: true });
     look.syncLook(user(1, saved), asked);
     await vi.runAllTimersAsync();
@@ -144,6 +146,19 @@ describe('the look on the page', () => {
     expect(look.getLook().shape).toBe('square');
     look.syncLook(user(1, saved), look.lookVersion());
     expect(look.getLook().shape).toBe('pill');
+  });
+
+  it('takes what another device changed, and keeps what is unsaved here', async () => {
+    const look = await import('./look');
+    look.syncLook(user(1, { theme: 'light' }), look.lookVersion());
+    put.mockRejectedValue(new TypeError('offline'));
+    look.setLook({ shape: 'square' });
+    await vi.runAllTimersAsync();
+    put.mockResolvedValue({ success: true });
+    look.syncLook(user(1, { theme: 'sepia', button: 'soft', shape: 'pill' }), look.lookVersion());
+    expect(look.getLook()).toMatchObject({ theme: 'sepia', button: 'soft', shape: 'square' });
+    await vi.runAllTimersAsync();
+    expect(put).toHaveBeenLastCalledWith({ shape: 'square' });
   });
 
   it("shows nobody else one user's look", async () => {

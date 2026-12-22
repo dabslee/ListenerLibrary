@@ -72,6 +72,9 @@ interface PersistOptions {
   seenRecordedAtMs?: number;
 }
 
+/** How long to wait before asking again for a playlist that couldn't be loaded. */
+const QUEUE_RETRY_MS = 15_000;
+
 /** "Previous" restarts a song instead once it has played this long. */
 const RESTART_SONG_AFTER_SECONDS = 3;
 
@@ -112,6 +115,10 @@ export class PlayerEngine {
   private q: L.Queue = L.EMPTY_QUEUE;
   /** See claimStart. */
   private startClaim = 0;
+  /** When to ask again for the playlist's tracks, after that failed; 0: no need. */
+  private queueRetryAt = 0;
+  /** What played when the page closed was queued by hand: the track of its playlist to go on from. */
+  private waitingHint: { trackId: number; playlistId: number; waiting: number } | null = null;
   /**
    * Podcast positions captured on this device (live playback, unsynced
    * offline progress) or adopted from another device: usually fresher than
@@ -280,6 +287,7 @@ export class PlayerEngine {
     const autoplay = opts.autoplay ?? true;
     this.lastAdoptedMs = Math.max(this.lastAdoptedMs, state.recorded_at_ms);
     if (autoplay) {
+      this.startClaim++;
       this.markAction();
       this.takeOver(false);
     }
@@ -359,9 +367,8 @@ export class PlayerEngine {
     // As music players do: a few seconds in, "previous" first goes back to
     // the start of the song.
     if (track && !isSpoken(track.type) && this.time.position > RESTART_SONG_AFTER_SECONDS) this.seek(0);
-    else if (this.snap.playingQueued) {
-      if (this.q.queue[this.q.index]) this.stepTo(this.q.index);
-    } else if (L.hasPrev(this.q.queue.length, this.q.index)) this.stepTo(this.q.index - 1);
+    else if (this.snap.playingQueued && this.q.queue[this.q.index]) this.stepTo(this.q.index);
+    else if (!this.snap.playingQueued && L.hasPrev(this.q.queue.length, this.q.index)) this.stepTo(this.q.index - 1);
     else if (track && !isSpoken(track.type)) this.seek(0);
   };
 
@@ -415,13 +422,31 @@ export class PlayerEngine {
     if (track) this.renewCurrent(byId.get(track.id));
   };
 
+  /** Tracks were added to or taken out of a playlist elsewhere than on its page. */
+  refreshPlaylist = async (playlistId: number): Promise<void> => {
+    if (this.snap.playlist?.id !== playlistId) return;
+    try {
+      const { name, items } = await getPlaylist(playlistId);
+      if (this.snap.playlist?.id === playlistId) this.syncPlaylist({ id: playlistId, name }, items);
+    } catch {
+      /* the queue stays as it is */
+    }
+  };
+
   /** A track was edited: show its new name, artist, cover and type wherever the player lists it. */
   syncTrack = (track: PlayableTrack): void => {
-    const renew = (t: PlayableTrack) => (t.id === track.id ? { ...t, name: track.name, artist: track.artist, type: track.type, icon_url: track.icon_url } : t);
+    const { name, artist, type, icon_url, duration } = track;
+    const renew = (t: PlayableTrack) => (t.id === track.id ? { ...t, name, artist, type, icon_url, duration } : t);
     const { original, shuffled, queue, index } = this.q;
     this.q = { original: original.map(renew), shuffled: shuffled.map(renew), queue: queue.map(renew), index };
     this.update({ queue: this.q.queue, upNext: this.snap.upNext.map(renew) });
     this.renewCurrent(track);
+    const { track: current, isPlaying } = this.snap;
+    if (current?.id === track.id && current.duration > 0 && duration > 0 && Math.abs(current.duration - duration) > 2) {
+      // It got another recording: the element still has the old one.
+      const position = this.time.position < duration ? this.time.position : 0;
+      this.loadSource({ ...current, duration }, position, isPlaying);
+    }
   };
 
   /** A track was deleted: take it out of the queue and, if it is the current one, go on to the next. */
@@ -498,8 +523,8 @@ export class PlayerEngine {
 
   toggleShuffle = (): void => {
     // A podcast or book waiting behind a song queued by hand stays in order.
-    if (isSpoken(this.q.original[0]?.type)) return;
     const shuffle = !this.snap.shuffle;
+    if (shuffle && isSpoken(this.q.original[0]?.type)) return;
     // While a hand-queued track plays, the playlist goes on from q.index.
     const current = this.snap.playingQueued ? this.q.queue[this.q.index]?.id : this.snap.track?.id;
     // A fresh order that starts from the current track, so everything else
@@ -982,6 +1007,7 @@ export class PlayerEngine {
       shuffle: this.snap.shuffle,
       isPlaying: opts.isPlaying ?? !audio.paused,
       recordedAt: this.serverNow(),
+      waiting: this.snap.playingQueued ? this.q.queue[this.q.index]?.id : undefined,
     };
   }
 
@@ -1085,12 +1111,14 @@ export class PlayerEngine {
     const playing = !audio.paused;
     if (playing) void this.persist('local');
     if (this.remoteBase) this.tickRemoteEstimate(now);
+    if (this.queueRetryAt && now >= this.queueRetryAt) this.retryQueue();
     // Expired session: keep saving locally, but don't poll the server every
     // few seconds for more 401s. Focus, 'online' and user actions still try.
     if (this.restoring || this.sessionExpired) return;
     const action = L.syncAction(document.visibilityState === 'visible', playing, now - this.lastPostMs, now - this.lastPollAt);
     if (action === 'heartbeat') void this.heartbeat();
-    else if (action === 'poll') void this.poll(false);
+    // Another window of this browser may have played on meanwhile.
+    else if (action === 'poll') void this.poll(true);
   };
 
   /** While playing: check whether another device took over, else report our state. */
@@ -1253,7 +1281,9 @@ export class PlayerEngine {
   }): void {
     const audio = this.audio;
     if (!audio) return;
-    const sameSource = s.reuseSource && this.snap.track?.id === s.track.id && !!audio.getAttribute('src');
+    // A stream that failed has to be loaded again to play (as in play()).
+    const broken = s.autoplay && !!audio.error;
+    const sameSource = s.reuseSource && this.snap.track?.id === s.track.id && !!audio.getAttribute('src') && !broken;
     if (!sameSource) this.saveOutgoing();
     const playingQueued = this.setQueueFor(s.playlist, s.shuffle, s.track.id);
     // Keep the current object for an unchanged playlist (adoption repeats every few seconds).
@@ -1293,18 +1323,31 @@ export class PlayerEngine {
       if (token !== this.queueToken) return;
       const { items } = detail;
       const shuffle = this.snap.shuffle && !isSpoken(items[0]?.type);
-      this.q = L.buildQueue(items, shuffle, this.snap.track?.id ?? null, shuffleArray);
+      const current = this.snap.track?.id ?? null;
+      const has = (id: number) => items.some((t) => t.id === id);
+      const hint = this.waitingHint;
+      let waiting: number | undefined;
+      if (hint && hint.trackId === current && hint.playlistId === playlist.id && has(hint.waiting)) waiting = hint.waiting;
       // A track that isn't in the playlist was queued by hand during it: go
       // on after the one played last instead of starting over.
-      const last = this.q.index < 0 ? items[L.lastPlayedIndex(items)] : undefined;
-      if (last) this.q = L.toggleQueueOrder(this.q, shuffle, last.id);
-      this.update({ shuffle, queue: this.q.queue, index: this.q.index, playingQueued: !!last });
+      else if (current !== null && !has(current)) waiting = items[L.lastPlayedIndex(items)]?.id;
+      const from = waiting ?? current;
+      this.q = L.buildQueue(items, shuffle, from, (list) => L.startWith(shuffleArray(list), from));
+      this.update({ shuffle, queue: this.q.queue, index: this.q.index, playingQueued: waiting !== undefined });
     } catch (err) {
       if (token !== this.queueToken) return;
       console.error('Failed to load playlist tracks:', err);
       this.q = L.EMPTY_QUEUE;
-      this.update({ playlist: null, queue: [], index: -1 });
+      const gone = err instanceof ApiError && (err.status === 404 || err.status === 403);
+      if (!gone) this.queueRetryAt = Date.now() + QUEUE_RETRY_MS;
+      this.update({ playlist: gone ? null : this.snap.playlist, queue: L.EMPTY_QUEUE.queue, index: -1 });
     }
+  }
+
+  private retryQueue(): void {
+    this.queueRetryAt = 0;
+    const { playlist } = this.snap;
+    if (playlist && !this.q.original.length) void this.loadQueue(playlist, ++this.queueToken);
   }
 
   // ===================================================================
@@ -1336,6 +1379,9 @@ export class PlayerEngine {
       if (token !== this.loadToken) return; // the user already started something
 
       const cloudState = cloud?.state?.track ? cloud.state : null;
+      if (local.state?.playlist && local.state.waiting !== undefined && !(cloudState && L.isOtherDevice(cloudState, this.deviceId))) {
+        this.waitingHint = { trackId: local.state.track.id, playlistId: local.state.playlist.id, waiting: local.state.waiting };
+      }
       // A state without its track: that one was deleted, or is no longer shared.
       const gone = !!cloud?.state && !cloudState;
       const source = L.pickRestoreSource(
@@ -1458,12 +1504,13 @@ export class PlayerEngine {
   // ===================================================================
 
   private handleOnline = (): void => {
+    if (this.queueRetryAt) this.retryQueue();
     void this.replay();
     void this.poll(false);
   };
 
   private handleFocus = (): void => {
-    void this.poll(false);
+    void this.poll(true);
   };
 
   // Coming back to the page also adopts newer same-user state ("pause on

@@ -1,6 +1,6 @@
 import { Navigate, Route, Routes, useLocation } from 'react-router';
 import type { ReactNode } from 'react';
-import { useAuth, useOfflineGuest } from './auth/AuthContext';
+import { useAuth } from './auth/AuthContext';
 import Layout from './components/Layout';
 import AppearancePage from './pages/AppearancePage';
 import DownloadsPage from './pages/DownloadsPage';
@@ -20,19 +20,12 @@ import TranscriptsPage from './pages/TranscriptsPage';
 import UploadPlaylistPage from './pages/UploadPlaylistPage';
 import UploadTrackPage from './pages/UploadTrackPage';
 
-/**
- * Logged-in routes. Offline launches keep the cached user (see AuthContext).
- * With no user while offline, logging in is impossible, so pages go to the
- * on-device Downloads instead of /login/; `offlineOk` pages (Downloads)
- * render for that offline guest.
- */
-function RequireAuth({ children, offlineOk = false }: { children: ReactNode; offlineOk?: boolean }) {
+/** Logged-in routes. Offline launches keep the cached user (see AuthContext). */
+function RequireAuth({ children }: { children: ReactNode }) {
   const { user, ended } = useAuth();
-  const offlineGuest = useOfflineGuest();
   const location = useLocation();
   if (user === undefined) return null; // first session probe in flight
   if (!user) {
-    if (offlineGuest) return offlineOk ? <>{children}</> : <Navigate to="/downloads/" replace />;
     // Whoever logs in after a logout starts on their own home page.
     if (ended === 'logout') return <Navigate to="/login/" replace />;
     return <Navigate to={`/login/?next=${encodeURIComponent(location.pathname + location.search)}`} replace />;
@@ -66,14 +59,7 @@ export default function App() {
         <Route path="/playlists/upload/" element={authed(<UploadPlaylistPage />)} />
         <Route path="/playlists/:id/" element={authed(<PlaylistDetailPage />)} />
         <Route path="/playlists/:id/edit/" element={authed(<PlaylistFormPage mode="edit" />)} />
-        <Route
-          path="/downloads/"
-          element={
-            <RequireAuth offlineOk>
-              <DownloadsPage />
-            </RequireAuth>
-          }
-        />
+        <Route path="/downloads/" element={authed(<DownloadsPage />)} />
         <Route path="/appearance/" element={authed(<AppearancePage />)} />
         <Route path="/profile/" element={authed(<ProfilePage />)} />
         <Route path="/login/" element={<LoginPage />} />

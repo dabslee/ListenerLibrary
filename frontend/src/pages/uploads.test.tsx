@@ -14,6 +14,10 @@ vi.mock('../api/endpoints', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../api/endpoints')>()),
   getLibrary: vi.fn(),
 }));
+vi.mock('../player/context', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../player/context')>()),
+  usePlayerActions: () => ({ refreshPlaylist: vi.fn() }),
+}));
 vi.mock('../lib/upload', () => ({ uploadWithProgress: vi.fn() }));
 vi.mock('../lib/mp4Tags', () => ({ readMp4Tags: vi.fn() }));
 
@@ -249,6 +253,28 @@ describe('UploadPlaylistPage artist and .m4b autofill', () => {
     submit();
     await screen.findByText('playlist detail page');
     expect(sentForm().get('image')).toBeNull();
+  });
+
+  it('names the playlist after the last folder picked, unless a name was typed', async () => {
+    renderAt('/playlists/upload/');
+    const pickFolder = (folder: string) => {
+      const file = new File(['y'], '1.mp3', { type: 'audio/mpeg' });
+      Object.defineProperty(file, 'webkitRelativePath', { value: `${folder}/1.mp3` });
+      fireEvent.change(document.querySelector('input[webkitdirectory]')!, { target: { files: [file] } });
+    };
+    pickFolder('Wrong album');
+    expect(value('id_name')).toBe('Wrong album');
+    pickFolder('Right album');
+    expect(value('id_name')).toBe('Right album');
+
+    pick(new File(['x'], 'Book.m4b', { type: 'audio/mp4' }));
+    await waitFor(() => expect(value('id_name')).toBe('The Way of Kings'));
+    pickFolder('Right album');
+    expect(value('id_name')).toBe('Right album');
+
+    fireEvent.change(document.getElementById('id_name')!, { target: { value: 'Mine' } });
+    pickFolder('Wrong album');
+    expect(value('id_name')).toBe('Mine');
   });
 
   it('falls back to the file name when the .m4b has no tags', async () => {

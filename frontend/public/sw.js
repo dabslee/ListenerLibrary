@@ -109,7 +109,7 @@ function withTimeout(promise, ms) {
 
 // Network-first with a deadline. `network` is the in-flight fetch; `fallback`
 // returns the cached copy (or undefined). The network answer wins if it comes
-// within NETWORK_TIMEOUT_MS; a network error, or a timeout with something
+// within NETWORK_TIMEOUT_MS; a network error, a gateway error, or a timeout with something
 // cached, uses the fallback. With nothing cached it keeps waiting for the
 // network, and a network error becomes Response.error() so callers see a
 // network failure (not an HTTP status) and treat it as offline.
@@ -120,7 +120,11 @@ async function networkFirst(network, fallback) {
     } catch (e) {
         return (await fallback()) || Response.error();
     }
-    if (result !== TIMED_OUT) return result;
+    if (result !== TIMED_OUT) {
+        // 502-504: nginx is up but the app behind it isn't (a restart).
+        const down = result.status >= 502 && result.status <= 504;
+        return (down && (await fallback())) || result;
+    }
     const cached = await fallback();
     if (cached) return cached;
     try {
@@ -261,16 +265,30 @@ function buildAudioResponse(request, record) {
     });
 }
 
+// Whether the signed-in user has access to a saved track, as far as the app
+// knew when it last asked the server (checkAccess in src/offline/store.ts).
+async function mayPlaySaved(trackId) {
+    const [track, viewer] = await Promise.all([
+        self.OfflineDB.getTrack(trackId),
+        self.OfflineDB.getSync('viewer'),
+    ]);
+    return !!(track && track.users && viewer && viewer.userId) &&
+        track.users.some(function (id) { return String(id) === viewer.userId; });
+}
+
 // Saved tracks come from IndexedDB. Everything else goes to the network as
 // is and is never cached: audio files are large, the <audio> element fetches
 // them with its own Range requests (which the Cache API can't store as 206s),
 // and Django checks access on every request before nginx streams the file.
 async function handleAudio(request) {
+    // A download (src/offline/store.ts) wants the server's copy.
+    if (request.cache === 'reload') return fetch(request);
     try {
         const url = new URL(request.url);
         const key = url.origin + url.pathname;
-        const record = await self.OfflineDB.getAudio(key);
-        // A bad record falls through to the network, so the track still
+        const allowed = await mayPlaySaved(Number(url.pathname.split('/')[2]));
+        const record = allowed && await self.OfflineDB.getAudio(key);
+        // Without access the server gets to say no. A bad record falls through to the network, so the track still
         // plays online (the user can re-save it from the Downloads page).
         if (isPlayableRecord(record)) {
             return buildAudioResponse(request, record);

@@ -1,5 +1,6 @@
-import { describe, expect, it } from 'vitest';
-import { NO_TIMER, loadSleepTimer, tickSleepTimer } from './useSleepTimer';
+import { act, renderHook } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { NO_TIMER, loadSleepTimer, tickSleepTimer, useSleepTimer } from './useSleepTimer';
 
 const store = (values: Record<string, string>) => ({ getItem: (k: string) => values[k] ?? null });
 
@@ -38,5 +39,26 @@ describe('tickSleepTimer', () => {
     const paused = { endsAt: 10_000, paused: true, remainingMs: 4_000 };
     expect(tickSleepTimer(paused, 50_000)).toEqual({ state: paused, expired: false });
     expect(tickSleepTimer(NO_TIMER, 50_000)).toEqual({ state: NO_TIMER, expired: false });
+  });
+});
+
+describe('useSleepTimer', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+    localStorage.clear();
+  });
+
+  it('pauses when it runs out, but not hours later when a suspended page wakes up', () => {
+    vi.useFakeTimers();
+    const onExpire = vi.fn();
+    const { result } = renderHook(() => useSleepTimer(onExpire, () => {}));
+    act(() => result.current.start(1));
+    act(() => void vi.advanceTimersByTime(60_000));
+    expect(onExpire).toHaveBeenCalledOnce();
+    act(() => result.current.start(1));
+    vi.setSystemTime(Date.now() + 8 * 3600_000);
+    act(() => void vi.advanceTimersByTime(1000));
+    expect(onExpire).toHaveBeenCalledOnce();
+    expect(result.current.state).toEqual(NO_TIMER);
   });
 });

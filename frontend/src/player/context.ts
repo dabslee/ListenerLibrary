@@ -131,6 +131,8 @@ export interface PlayerApi {
   syncPlaylist(playlist: PlaylistRef, items: readonly PlayableTrack[]): void;
   /** Tell the player a track was edited. */
   syncTrack(track: PlayableTrack): void;
+  /** Tracks were added to or removed from a playlist: if it is the one playing, so is its queue. */
+  refreshPlaylist(playlistId: number): Promise<void>;
   /** Tell the player a track was deleted. */
   forgetTrack(trackId: number): void;
   removeFromUpNext(index: number): void;
@@ -174,6 +176,7 @@ export type PlayerActions = Pick<
   | 'removeFromUpNext'
   | 'syncPlaylist'
   | 'syncTrack'
+  | 'refreshPlaylist'
   | 'forgetTrack'
   | 'clearUpNext'
   | 'markPlayed'

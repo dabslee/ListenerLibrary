@@ -4,7 +4,7 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { Link, Navigate, useSearchParams } from 'react-router';
 import { ApiError } from '../api/client';
-import { useAuth, useOfflineGuest } from '../auth/AuthContext';
+import { useAuth, useCannotLogIn } from '../auth/AuthContext';
 import { BrandMark } from '../components/shell/Brand';
 import { resolveNext, type NextTarget } from '../lib/nextUrl';
 
@@ -22,7 +22,7 @@ function AfterLogin({ target }: { target: NextTarget }) {
 
 export default function LoginPage() {
   const { user, ended, login } = useAuth();
-  const offlineGuest = useOfflineGuest();
+  const cannotLogIn = useCannotLogIn();
   const [params] = useSearchParams();
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
@@ -57,13 +57,12 @@ export default function LoginPage() {
       </div>
       <div className="panel">
         <h1 className="h4 fw-bold mb-3">Log in</h1>
-        {ended === 'expired' && !offlineGuest && !errors.length && (
+        {ended === 'expired' && !cannotLogIn && !errors.length && (
           <div className="alert alert-warning" role="status">Your session ended. Log in to continue.</div>
         )}
-        {offlineGuest && (
-          <div className="alert alert-warning">
-            Can't reach the server. Saved tracks are still available in{' '}
-            <Link to="/downloads/">Downloads</Link>.
+        {cannotLogIn && (
+          <div className="alert alert-warning" role="status">
+            Can't reach the server. Your downloads are available after you log in.
           </div>
         )}
         <form onSubmit={onSubmit}>

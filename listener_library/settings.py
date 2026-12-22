@@ -111,6 +111,13 @@ AUTH_PASSWORD_VALIDATORS = [
 ]
 
 
+# A playlist form sends one field per track (up to MAX_PLAYLIST_TRACKS in
+# player/api.py), and a folder upload one file per track (up to MAX_FILES in
+# frontend/src/pages/UploadPlaylistPage.tsx, plus its cover and icon).
+DATA_UPLOAD_MAX_NUMBER_FIELDS = 6000
+DATA_UPLOAD_MAX_NUMBER_FILES = 510
+
+
 # Tests create many users; the default PBKDF2 hasher makes each one take
 # most of a second.
 if 'test' in sys.argv:

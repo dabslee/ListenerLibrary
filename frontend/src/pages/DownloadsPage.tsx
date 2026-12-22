@@ -4,7 +4,6 @@
 
 import { memo, useMemo, useState } from 'react';
 import { Link } from 'react-router';
-import { useAuth } from '../auth/AuthContext';
 import CoverArt from '../components/CoverArt';
 import { EmptyState, Meter, SearchBox } from '../components/PageParts';
 import RowPlayOverlay from '../components/tracks/NowPlaying';
@@ -115,7 +114,6 @@ const SavedItem = memo(function SavedItem({ track }: { track: OfflineTrack }) {
 
 export default function DownloadsPage() {
   const snap = useOfflineSnapshot();
-  const { user } = useAuth();
   const [query, setQuery] = useState('');
 
   const saved = useMemo(() => [...snap.tracks].sort((a, b) => (b.savedAt || 0) - (a.savedAt || 0)), [snap.tracks]);
@@ -151,11 +149,9 @@ export default function DownloadsPage() {
           icon="fa-circle-down"
           title="No downloads yet"
           actions={
-            user && (
-              <Link to="/playlists/" className="btn btn-primary">
-                Choose a playlist
-              </Link>
-            )
+            <Link to="/playlists/" className="btn btn-primary">
+              Choose a playlist
+            </Link>
           }
         >
           Save tracks or playlists to listen offline.

@@ -11,8 +11,9 @@ import { useToast } from '../components/Toasts';
 import { formatTime } from '../lib/format';
 import { usePlayer, usePlayerTime } from './context';
 
-function errorMessage(err: unknown): string {
-  return err instanceof ApiError ? err.allMessages.join(' ') : 'Something went wrong. Try again.';
+/** What the server says is wrong, or that it couldn't be reached. */
+function errorMessage(err: unknown, action: string): string {
+  return err instanceof ApiError && err.status < 500 ? err.allMessages.join(' ') : `Couldn't ${action} the bookmark. Try again.`;
 }
 
 /** "Add new bookmark at current position" (its own component: it re-renders with playback time). */
@@ -44,7 +45,7 @@ function CreateBookmarkForm({ onCreated }: { onCreated: (b: Bookmark) => void })
       setName('');
     } catch (err) {
       console.error('Error:', err);
-      toast(errorMessage(err), 'error');
+      toast(errorMessage(err, 'save'), 'error');
     } finally {
       busyRef.current = false;
       setBusy(false);
@@ -120,7 +121,7 @@ export default function BookmarksModal({ show, onHide }: { show: boolean; onHide
       onHide();
     } catch (err) {
       console.error('Error:', err);
-      toast(errorMessage(err), 'error');
+      toast(errorMessage(err, 'play'), 'error');
     } finally {
       playingRef.current = null;
       setPlayingId(null);
@@ -130,13 +131,20 @@ export default function BookmarksModal({ show, onHide }: { show: boolean; onHide
   const remove = async (bookmark: Bookmark) => {
     if (!window.confirm('Delete this bookmark?')) return;
     try {
-      const res = await deleteBookmark(bookmark.id);
-      toast(res.message, 'success');
+      const message = await deleteBookmark(bookmark.id).then(
+        (res) => res.message,
+        (err: unknown) => {
+          // Deleted already: on another device, or by a double click.
+          if (err instanceof ApiError && err.status === 404) return null;
+          throw err;
+        },
+      );
+      if (message) toast(message, 'success');
       setBookmarks((list) => (list ? list.filter((b) => b.id !== bookmark.id) : list));
       document.getElementById('bookmark-name')?.focus();
     } catch (err) {
       console.error('Error:', err);
-      toast(errorMessage(err), 'error');
+      toast(errorMessage(err, 'delete'), 'error');
     }
   };
 

@@ -44,7 +44,7 @@ from .serializers import (
     accessible_playlist_ids, accessible_track_ids, bookmark_dto, file_url, finite, is_finished,
     matches, playback_state_dto, playlist_detail,
     playlist_ref, playlist_summary_dto, serialize_tracks, storage_info, storage_limit, storage_usage,
-    track_dto, track_option_dto, transcript_dto, user_dto, with_playlist_stats,
+    track_dto, track_option_dto, transcript_dto, user_dto, with_playlist_stats, with_transcript_status,
 )
 
 TRACKS_PER_PAGE = 10
@@ -56,9 +56,10 @@ MAX_PER_PAGE = 60
 # audiobook tracks are looked through to fill "Continue listening".
 HOME_SHELF_SIZE = 12
 HOME_CONTINUE_BATCH = 50
-# Transcript search parses at most this many matching transcripts' SRT and
-# returns at most this many segments, to bound the work per request.
+# Transcript search parses at most this many matching transcripts' SRT (of the
+# first SEARCH_MAX_CANDIDATES the database finds) and returns at most this many segments, to bound the work per request.
 SEARCH_MAX_TRANSCRIPTS = 10
+SEARCH_MAX_CANDIDATES = 100
 SEARCH_MAX_RESULTS = 20
 # A device that reported is_playing this recently is treated as the active
 # device: a paused/idle device can't replace its state (see _update_playback).
@@ -66,7 +67,7 @@ ACTIVE_DEVICE_WINDOW = timedelta(seconds=30)
 # PlaylistItem.order is a PositiveIntegerField (a 32-bit integer in Postgres).
 MAX_ORDER = 2147483647
 # Most track ids one playlist save or reorder may send. Bounds the work per
-# request (a JSON body isn't limited by DATA_UPLOAD_MAX_NUMBER_FIELDS) and
+# request (DATA_UPLOAD_MAX_NUMBER_FIELDS in settings.py leaves room for it) and
 # stays far below Postgres's 65535 bind parameters for the pk__in lookup.
 MAX_PLAYLIST_TRACKS = 5000
 # Largest transcript (.srt) upload read into memory. A multi-hour podcast's
@@ -193,6 +194,15 @@ def _bool(value):
     if isinstance(value, str):
         return value.strip().lower() in ('1', 'true', 'on', 'yes')
     return bool(value)
+
+
+def _track_id_list(raw, too_many):
+    if isinstance(raw, list) and len(raw) > MAX_PLAYLIST_TRACKS:
+        raise validation_error({'track_ids': [too_many]})
+    track_ids = [_int(v) for v in raw] if isinstance(raw, list) else None
+    if track_ids is None or None in track_ids:
+        raise validation_error({'track_ids': ['Expected a list of track ids.']})
+    return track_ids
 
 
 def _int(value):
@@ -426,12 +436,20 @@ def _is_look_value(value):
 
 @api_view('PUT')
 def appearance(request):
-    """Save how the app looks for this user. Only the shape is checked: the
+    """Save how the app looks for this user: the options sent replace the
+    saved ones, the others stay. Only the shape is checked: the
     options belong to the frontend, which ignores what it doesn't know."""
     look = request.data.get('appearance')
     if not isinstance(look, dict) or len(look) > 40 or not all(len(k) <= 40 and _is_look_value(v) for k, v in look.items()):
         raise ApiError(400, 'Invalid appearance.')
-    UserProfile.objects.filter(user=request.user).update(appearance=look)
+    # Merged into the saved look, so a device that changes the font doesn't
+    # undo a color picked on another one meanwhile.
+    with transaction.atomic():
+        user_profile = UserProfile.objects.select_for_update().get(user=request.user)
+        merged = {**(user_profile.appearance or {}), **look}
+        if len(merged) > 40:
+            merged = look
+        UserProfile.objects.filter(pk=user_profile.pk).update(appearance=merged)
     return JsonResponse({'success': True})
 
 
@@ -443,7 +461,7 @@ def tracks(request):
         return _create_track(request)
 
     user = request.user
-    queryset = Track.objects.filter(owner=user).select_related('transcript')
+    queryset = with_transcript_status(Track.objects.filter(owner=user))
 
     search = request.GET.get('search')
     artist = request.GET.get('artist')
@@ -598,8 +616,11 @@ def _continue_listening(user):
         tracks = Track.objects.in_bulk(batch)
         playlist_of = _playlists_to_play_in(tracks.values(), user)
         book_ids = {playlist_of[t.id].id for t in tracks.values() if t.type == 'audiobook' and t.id in playlist_of}
-        chapters = {}  # playlist id -> its tracks in order
-        for item in PlaylistItem.objects.filter(playlist_id__in=book_ids).select_related('track').order_by('order', 'id'):
+        chapters = {}  # playlist id -> its audiobook tracks in order
+        for item in (
+            PlaylistItem.objects.filter(playlist_id__in=book_ids, track__type='audiobook')
+            .select_related('track').order_by('order', 'id')
+        ):
             chapters.setdefault(item.playlist_id, []).append(item.track)
 
         for track_id in batch:
@@ -631,7 +652,7 @@ def _continue_listening(user):
         waiting = [track_id for track_id in waiting if track_id not in seen]
 
     ids = [track.id for track, _, _ in picks]
-    fresh = {t.id: t for t in Track.objects.filter(pk__in=ids).select_related('transcript')}
+    fresh = {t.id: t for t in with_transcript_status(Track.objects.filter(pk__in=ids))}
     dtos = {dto['id']: dto for dto in serialize_tracks(fresh.values(), user)}
     return [
         {
@@ -648,7 +669,7 @@ def _continue_listening(user):
 def home(request):
     """The home page's shelves (see docs/react-port.md)."""
     user = request.user
-    own = Track.objects.filter(owner=user).select_related('transcript')
+    own = with_transcript_status(Track.objects.filter(owner=user))
     playlists = _with_last_played(with_playlist_stats(Playlist.objects.accessible_by(user)), user)
 
     def shelf(queryset):
@@ -657,7 +678,9 @@ def home(request):
     audiobooks = playlists.filter(pk__in=PlaylistItem.objects.filter(track__type='audiobook').values('playlist_id'))
     songs = own.filter(type='song', usertracklastplayed__user=user).order_by('-usertracklastplayed__last_played', 'id')
     played = UserTrackLastPlayed.objects.filter(user=user).values('track_id')
-    episodes = own.filter(type='podcast').exclude(pk__in=played).order_by('-id')
+    # Marked as played counts too; marked as unplayed is stored as position 0.
+    started = PodcastProgress.objects.filter(user=user, position__gt=0).values('track_id')
+    episodes = own.filter(type='podcast').exclude(pk__in=played).exclude(pk__in=started).order_by('-id')
     return JsonResponse({
         'continue_listening': _continue_listening(user),
         'recent_playlists': shelf(
@@ -674,6 +697,17 @@ def home(request):
 def track_options(request):
     tracks = Track.objects.filter(owner=request.user).order_by('name', 'id')
     return JsonResponse([track_option_dto(t) for t in tracks], safe=False)
+
+
+@api_view('POST')
+def track_access(request):
+    """Which of these tracks the user may play. A browser asks it about the
+    tracks saved in it, which may have been saved by someone else."""
+    track_ids = _track_id_list(request.data.get('track_ids'), 'Too many tracks.')
+    return JsonResponse({
+        'user_id': request.user.pk,
+        'track_ids': sorted(accessible_track_ids(request.user, track_ids)),
+    })
 
 
 @api_view('GET', 'POST', 'DELETE')
@@ -694,8 +728,6 @@ def track_detail(request, track_id):
 
     # Every field is optional: start from the current values and apply
     # whatever was sent. Omitted files keep the current audio / icon.
-    # Names of the stored files, read before the form assigns new uploads.
-    old_files = {'file': track.file.name, 'icon': track.icon.name if track.icon else ''}
     data = {'name': track.name, 'artist': track.artist or '', 'type': track.type}
     for key in data:
         if key in request.POST:
@@ -705,6 +737,11 @@ def track_detail(request, track_id):
         raise validation_error(form_errors(form))
 
     edited = form.save(commit=False)
+    # Only what was sent is written: run_transcode_worker may swap the audio
+    # file at any moment, and its columns must not go back to the old one.
+    changed = [key for key in data if key in request.POST] + ['updated_at']
+    if 'icon' in form.changed_data:
+        changed.append('icon')
     audio_file = request.FILES.get('file')
     if audio_file:
         limit_error = _storage_error(request.user, audio_file.size, 'this track', exclude_track_id=track.pk)
@@ -713,14 +750,18 @@ def track_detail(request, track_id):
         edited.file_size = audio_file.size
         edited.duration = _audio_duration(audio_file)
         edited.needs_transcode = True
-    edited.save()
+        changed += ['file', 'file_size', 'duration', 'needs_transcode']
+    with transaction.atomic():
+        old_files = Track.objects.select_for_update().filter(pk=track.pk).values('file', 'icon').first()
+        if old_files is None:
+            raise Http404
+        edited.save(update_fields=changed)
     # A replaced audio file or icon is no longer counted by the storage
     # quota, so it must not stay on disk.
     for field_name, old_name in old_files.items():
-        new_file = getattr(edited, field_name)
-        if old_name and old_name != (new_file.name if new_file else ''):
+        if field_name in changed:
             delete_file_if_unused(Track, field_name, old_name)
-    return JsonResponse({'track': track_dto(edited, request.user)})
+    return JsonResponse({'track': track_dto(_owned_track(request, track_id), request.user)})
 
 
 # --- Transcripts ---
@@ -818,6 +859,16 @@ def transcripts(request):
     return JsonResponse({'results': results, **meta})
 
 
+def _is_spoken(needle, srt):
+    """Whether the text has it, rather than a subtitle's number or time
+    (a search for "1984" matches the 1984th subtitle of a long book)."""
+    lines = srt.lower().splitlines()
+    return any(
+        needle in line for line, after in zip(lines, [*lines[1:], ''])
+        if '-->' not in line and '-->' not in after
+    )
+
+
 @api_view('GET')
 def search_transcripts(request):
     query = request.GET.get('q') or ''
@@ -844,7 +895,14 @@ def search_transcripts(request):
 
     hits = []
     needle = query.lower()
-    for transcript in queryset.select_related('track', 'track__transcript').order_by('id')[:SEARCH_MAX_TRANSCRIPTS]:
+    parsed = 0
+    candidates = queryset.select_related('track', 'track__transcript').order_by('id')[:SEARCH_MAX_CANDIDATES]
+    for transcript in candidates.iterator(chunk_size=SEARCH_MAX_TRANSCRIPTS):
+        if not _is_spoken(needle, transcript.content):
+            continue
+        parsed += 1
+        if parsed > SEARCH_MAX_TRANSCRIPTS:
+            break
         try:
             subs = pysrt.from_string(transcript.content)
         except Exception as e:
@@ -1200,6 +1258,7 @@ def playlist_detail_view(request, playlist_id):
         return JsonResponse({'status': 'success'})
 
     data = {'name': request.POST.get('name', playlist.name)}
+    old_image = playlist.image.name if playlist.image else ''
     form = PlaylistForm(data, request.FILES, instance=playlist)
     errors = {} if form.is_valid() else form_errors(form)
     # Optional: set every track in the playlist to this type (say, to turn a
@@ -1223,6 +1282,8 @@ def playlist_detail_view(request, playlist_id):
             Track.objects.filter(
                 owner=user, pk__in=playlist.playlistitem_set.values('track_id'),
             ).update(type=track_type)
+        if old_image != (playlist.image.name if playlist.image else ''):
+            delete_file_if_unused(Playlist, 'image', old_image)
     return JsonResponse({'playlist': _playlist_summary(playlist, user)})
 
 
@@ -1230,11 +1291,7 @@ def playlist_detail_view(request, playlist_id):
 def reorder_playlist(request, playlist_id):
     playlist = _owned_playlist(request, playlist_id)
     raw = request.data.get('track_ids')
-    if isinstance(raw, list) and len(raw) > MAX_PLAYLIST_TRACKS:
-        raise validation_error({'track_ids': [f'A playlist can have at most {MAX_PLAYLIST_TRACKS} tracks.']})
-    track_ids = [_int(v) for v in raw] if isinstance(raw, list) else None
-    if track_ids is None or None in track_ids:
-        raise validation_error({'track_ids': ['Expected a list of track ids.']})
+    track_ids = _track_id_list(raw, f'A playlist can have at most {MAX_PLAYLIST_TRACKS} tracks.')
 
     position = {track_id: index for index, track_id in enumerate(track_ids)}
     items = [item for item in playlist.playlistitem_set.all() if item.track_id in position]
@@ -1290,7 +1347,7 @@ def remove_playlist_track(request, playlist_id, track_id):
 
 def _current_state(user):
     return (
-        UserPlaybackState.objects.select_related('track__transcript', 'playlist')
+        UserPlaybackState.objects.select_related('track__transcript', 'playlist').defer('track__transcript__content')
         .filter(user=user).first()
     )
 
@@ -1371,7 +1428,9 @@ def _update_playback(request, legacy=False):
     track = get_object_or_404(Track.objects.accessible_by(user), pk=track_id)
     playlist = None
     if playlist_id is not None:
-        playlist = get_object_or_404(Playlist.objects.accessible_by(user), pk=playlist_id)
+        # Deleted or no longer shared while it was playing: the track still
+        # plays, so its progress is saved without the playlist.
+        playlist = Playlist.objects.accessible_by(user).filter(pk=playlist_id).first()
 
     with transaction.atomic():
         applied_state = False
@@ -1488,10 +1547,8 @@ def bookmarks(request):
         playlist_id = _optional_id(data, 'playlist_id')
         bookmark.track = get_object_or_404(Track.objects.accessible_by(user), pk=track_id)
         bookmark.position = position
-        bookmark.playlist = (
-            get_object_or_404(Playlist.objects.accessible_by(user), pk=playlist_id)
-            if playlist_id is not None else None
-        )
+        # None too once it is deleted or no longer shared (as in _update_playback).
+        bookmark.playlist = Playlist.objects.accessible_by(user).filter(pk=playlist_id).first()
         bookmark.shuffle = _bool(data.get('shuffle', False))
     else:
         state = UserPlaybackState.objects.select_related('track', 'playlist').filter(user=user).first()

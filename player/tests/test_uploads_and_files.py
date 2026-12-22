@@ -232,3 +232,68 @@ class StoredFileCleanupTests(ApiTestCase):
             })
             self.assertEqual(response.status_code, 400)
             self.assertIn('source_file', response.json()['errors'])
+
+
+class BigFormsTests(ApiTestCase):
+    def setUp(self):
+        self.user = self.make_user()
+        self.client.force_login(self.user)
+
+    def test_a_folder_of_hundreds_of_files(self):
+        response = self.client.post('/api/playlists/upload/', {
+            'name': 'Lectures', 'default_track_type': 'podcast',
+            'tracks': [SimpleUploadedFile(f'{i}.mp3', b'x') for i in range(150)],
+        })
+        self.assertEqual(response.status_code, 201, response.content)
+        self.assertEqual(response.json()['playlist']['track_count'], 150)
+
+    def test_a_playlist_of_over_a_thousand_tracks(self):
+        tracks = Track.objects.bulk_create([Track(name=str(i), owner=self.user, file='tracks/x.mp3') for i in range(1100)])
+        response = self.client.post('/api/playlists/', {'name': 'All', 'tracks': [t.pk for t in tracks]})
+        self.assertEqual(response.status_code, 201, response.content)
+
+
+class ReplacedCoverTests(ApiTestCase):
+    def test_the_old_cover_is_deleted(self):
+        user = self.make_user()
+        self.client.force_login(user)
+        playlist = Playlist.objects.create(name='P', owner=user, image=SimpleUploadedFile('a.png', png_bytes()))
+        old = playlist.image.name
+        for picture in (png_bytes((9, 9, 9)), png_bytes((9, 9, 9))):  # the same one twice is kept
+            with self.captureOnCommitCallbacks(execute=True):
+                self.client.post(f'/api/playlists/{playlist.pk}/', {'image': SimpleUploadedFile('b.png', picture)})
+            playlist.refresh_from_db()
+            self.assertFalse(stored(old))
+            self.assertTrue(stored(playlist.image))
+
+
+class TrackAccessTests(ApiTestCase):
+    """Which of the tracks saved in a browser the user may play."""
+
+    def setUp(self):
+        self.owner = self.make_user('owner')
+        self.friend = self.make_user('friend')
+        self.shared, self.private = (
+            Track.objects.create(name=n, type='song', owner=self.owner, file=f'{n}.mp3', duration=1) for n in 'ab')
+        self.playlist = Playlist.objects.create(name='P', owner=self.owner)
+        PlaylistItem.objects.create(playlist=self.playlist, track=self.shared, order=0)
+
+    def ask(self, user, ids):
+        self.client.force_login(user)
+        return self.client.post('/api/tracks/access/', {'track_ids': ids}, content_type='application/json')
+
+    def test_owned_and_shared_tracks(self):
+        ids = [self.shared.pk, self.private.pk, 99999]
+        self.assertEqual(self.ask(self.owner, ids).json(), {'user_id': self.owner.pk, 'track_ids': ids[:2]})
+        self.assertEqual(self.ask(self.friend, ids).json()['track_ids'], [])
+        self.playlist.accessors.add(self.friend)
+        self.assertEqual(self.ask(self.friend, ids).json()['track_ids'], [self.shared.pk])
+        self.playlist.accessors.remove(self.friend)
+        self.assertEqual(self.ask(self.friend, ids).json()['track_ids'], [])
+
+    def test_needs_a_user_and_a_list(self):
+        self.assertEqual(self.ask(self.owner, 'x').status_code, 400)
+        self.assertEqual(self.ask(self.owner, [1] * 5001).status_code, 400)
+        self.client.logout()
+        response = self.client.post('/api/tracks/access/', {'track_ids': [1]}, content_type='application/json')
+        self.assertEqual(response.status_code, 401)

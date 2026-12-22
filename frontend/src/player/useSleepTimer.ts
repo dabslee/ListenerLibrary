@@ -10,6 +10,9 @@ const END_KEY = 'sleepTimerEndTime';
 const PAUSED_KEY = 'isSleepTimerPaused';
 const REMAINING_KEY = 'sleepTimerRemainingPausedTime';
 
+/** Running out this much too late means that the page wasn't running. */
+const SUSPENDED_MS = 60_000;
+
 export const NO_TIMER: SleepTimerState = { endsAt: null, paused: false, remainingMs: 0 };
 
 type Store = Pick<Storage, 'getItem'>;
@@ -87,10 +90,13 @@ export function useSleepTimer(onExpire: () => void, toast: (message: string, kin
   useEffect(() => {
     if (endsAt == null || paused) return;
     const id = setInterval(() => {
-      const r = tickSleepTimer({ endsAt, paused: false, remainingMs: 0 }, Date.now());
+      const now = Date.now();
+      const r = tickSleepTimer({ endsAt, paused: false, remainingMs: 0 }, now);
       if (r.expired) {
         clearSaved();
-        onExpireRef.current();
+        // It ran out while the device had the page suspended (a phone locked
+        // overnight): as after a reload, that is over, not a reason to pause now.
+        if (now - endsAt < SUSPENDED_MS) onExpireRef.current();
       }
       setTimer(r.state);
     }, 1000);

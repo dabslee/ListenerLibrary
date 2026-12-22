@@ -195,7 +195,7 @@ interface HomeFeed {         // at most 12 per shelf
   }>;
   recent_playlists: PlaylistSummary[];
   audiobooks: PlaylistSummary[]; // playlists with audiobook tracks
-  new_episodes: Track[];     // podcasts never played
+  new_episodes: Track[];     // podcasts never played or marked as played
   recent_songs: Track[];
   new_playlists: PlaylistSummary[];
 }
@@ -214,7 +214,7 @@ interface StorageInfo { usage: number; limit: number; percentage: number; }
 | `POST /api/profile/avatar/` | multipart `picture` (an image under 10 MB; stored like covers, at most 512 px) | `{user: User}` |
 | `DELETE /api/profile/avatar/` | | `{user: User}` |
 | `POST`, `DELETE /api/profile/background/` | as for the avatar, but kept larger | `{user: User}` |
-| `PUT /api/profile/appearance/` | `{appearance}` | `{success: true}` |
+| `PUT /api/profile/appearance/` | `{appearance}`: the options that changed; the others stay | `{success: true}` |
 | `GET /api/profile/` | | `{user: User, storage: StorageInfo, track_count, playlist_count}` |
 
 ### Tracks
@@ -233,6 +233,7 @@ interface StorageInfo { usage: number; limit: number; percentage: number; }
 | `POST /api/tracks/<id>/transcript/cancel/` | | `{transcript}`; `400` unless pending/processing |
 | `GET /api/tracks/<id>/transcript/segments/` | | `{status: 'success', transcript: [{start, end, text}]}` or `{status: 'unavailable'}` |
 | `GET /api/transcripts/` | `?page=N` (20 per page) | `Paginated<{track: Track, transcript: Transcript}>` newest first |
+| `POST /api/tracks/access/` | `{track_ids}` (at most 5000) | `{user_id, track_ids}`: those the user may play (owned, or in a playlist shared with them). For the downloads, below |
 | `GET /api/transcripts/search/` | `?q=<2+ chars>&playlist_id=` | `[{track: Track, start_time, start_time_formatted, text}]` max 20 |
 
 Storage limits, mutagen duration detection and SRT validation behave as in
@@ -282,7 +283,8 @@ the old views, plus:
 | `POST /api/playlists/<id>/tracks/` | `{track_id, action?: 'add'\|'remove'}`; without `action` it toggles | `{status, action: 'added'\|'removed', message}` |
 | `DELETE /api/playlists/<id>/tracks/<track_id>/` | | `{status, message}` |
 
-`tracks` and `track_ids` take at most 5000 ids (`400` above that).
+`tracks` and `track_ids` take at most 5000 ids (`400` above that), and a
+playlist upload at most 500 files.
 
 `.m4b` audiobooks in `POST /api/playlists/upload/` (`player/m4b.py`, needs
 ffprobe/ffmpeg on the server): each one is split at its chapter markers
@@ -316,6 +318,10 @@ build its queue (`items` in order, with each podcast's or chapter's `position`).
 | `GET /api/playback/` | | `{state: PlaybackState \| null, server_time_ms}` |
 | `POST /api/playback/` | `{track_id, position, playlist_id?, shuffle?, is_playing?, device_id?, device_name?, recorded_at? (ms), podcast_only?, mark_only?, seen_recorded_at_ms?}` | `{status, applied_state, applied_podcast, state, server_time_ms}` |
 | `POST /api/update_playback_state/` | same, `application/json` only (`415` otherwise); `is_playing`, `device_id`, `device_name` and `seen_recorded_at_ms` are ignored | same (legacy alias for clients cached before the port) |
+
+A `playlist_id` that was deleted, or is no longer shared with the user, is
+recorded as no playlist (bookmarks do the same); an unreachable track is a
+`404`.
 
 The legacy alias stays CSRF-exempt for pages cached by the old service
 worker, which may post without a valid token. Requiring a JSON body takes
@@ -408,12 +414,16 @@ Client rules (PlayerProvider):
     "Playing on <device_name>" while the other device is playing, and
     pressing play takes over.
 
+Another window of this browser is the same device, so nothing says it is
+playing there; an idle window still adopts its newer state when it polls.
+
 Player rules on this device (not synced):
 
 - Speed (one for music, one for podcasts and audiobooks), volume and repeat
   are kept in `localStorage` (`ll-playback-prefs`).
 - "Next in queue" is a list of its own, played before the playlist goes on.
-  It lasts until the page is closed.
+  It lasts until the page is closed. The local capture remembers which track
+  of the playlist to go on from (`waiting`).
 - Repeat applies to songs only. "End of track" in the sleep timer pauses
   with the next track loaded.
 
@@ -456,7 +466,7 @@ text size) belongs to the account:
 
 ## Offline (PWA)
 
-Unchanged in behavior from the template version:
+As in the template version, except for who sees the downloads:
 
 - `OfflineDB` (IndexedDB `listenerlibrary-offline`, version 2: `tracks`,
   `audio`, `sync` stores) is ported as-is to `src/offline/db.ts`, so
@@ -480,8 +490,21 @@ Unchanged in behavior from the template version:
   one, and a late API answer still refreshes the cache. With nothing cached
   they keep waiting. The session probe gets 6 s in the worker and 8 s in
   `AuthContext` (for pages no worker controls), after which the app starts
-  with the user it remembered, or as an offline guest who can open
-  Downloads and play saved tracks. A failed probe is retried on `online`.
+  with the user it remembered, or at the login page if there was none. A
+  failed probe is retried on `online`.
+- Logging in always needs the server. Offline, the app trusts the user it
+  remembered (`ll-user`), who logged in here before. Logging out works
+  offline: the remembered user is dropped at once, and `ll-logout` makes the
+  next probe that gets through end the server's session.
+- A saved copy belongs to the browser, and its `users` lists the user ids
+  known to have access to the track. Downloads, the "saved" marks and the
+  worker (which reads the signed-in user from the `viewer` record in `sync`)
+  use only copies with the signed-in user in that list; signed out, none.
+  `checkAccess` in `store.ts` asks `POST /api/tracks/access/` on sign-in, on
+  `online`, and on returning to the app; offline, the last answer holds. A
+  copy is deleted when its last user loses access. Copies saved before
+  `users` existed stay hidden until the server was asked. This hides copies,
+  it does not encrypt them.
 - Only the content-hashed files under `/static/assets/` are cache-first.
   `/static/admin/` is not intercepted; other `/static/` files and
   `/manifest.webmanifest` are network-first with the precached copy as the
@@ -489,7 +512,11 @@ Unchanged in behavior from the template version:
 - A download is saved only when the response is audio: a redirect, or an
   HTML, text, JSON or XML body (the login page after the session expired),
   fails the download. The worker also skips any such record saved before
-  this check and goes to the network instead.
+  this check and goes to the network instead. Downloads are requested with
+  `cache: 'reload'`, which makes the worker pass them to the server; that is
+  how a track that got new audio replaces its saved copy.
+- A `502`, `503` or `504` (nginx without the app behind it) counts as being
+  offline wherever there is a cached copy.
 - Django serves `/sw.js` with `Service-Worker-Allowed: /` and
   `Cache-Control: no-cache`, and stamps a version (hash of `index.html`) into
   it. Only a frontend deploy (new bundle hashes) changes that version and

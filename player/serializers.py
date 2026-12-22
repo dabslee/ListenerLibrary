@@ -193,6 +193,12 @@ def serialize_tracks(tracks, user, with_playlist_ids=False):
     return [track_dto(t, user, progress_map, last_played_map, memberships) for t in tracks]
 
 
+def with_transcript_status(queryset):
+    """Tracks with what track_dto needs of their transcripts, without the
+    text (often 100 KB each)."""
+    return queryset.select_related('transcript').defer('transcript__content')
+
+
 def matches(search, *fields):
     """Every word of `search`, in any order, in one of `fields`."""
     query = Q()
@@ -276,7 +282,7 @@ def playlist_summary_dto(playlist, user):
 def playlist_detail(playlist, user, search=None):
     """Summary plus the ordered items (filtered by name/artist when `search`
     is given) and every track id in order (never filtered)."""
-    items = playlist.playlistitem_set.select_related('track', 'track__transcript').order_by('order', 'id')
+    items = playlist.playlistitem_set.select_related('track', 'track__transcript').defer('track__transcript__content').order_by('order', 'id')
     track_ids = list(items.values_list('track_id', flat=True))
     if search:
         items = items.filter(matches(search, 'track__name', 'track__artist'))

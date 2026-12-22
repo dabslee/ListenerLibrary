@@ -6,7 +6,7 @@ import { onUnauthorized } from '../api/client';
 import * as endpoints from '../api/endpoints';
 import type { User } from '../api/types';
 import { flushLook, forgetLook, lookVersion, syncLook } from '../lib/look';
-import { useOnlineStatus } from '../offline';
+import { setDownloadsViewer, useOnlineStatus } from '../offline';
 
 interface AuthState {
   /** undefined while the first session probe is in flight */
@@ -26,6 +26,8 @@ interface AuthState {
 const AuthContext = createContext<AuthState | null>(null);
 
 const CACHED_USER_KEY = 'll-user';
+/** Set while the server doesn't know yet that the user logged out here. */
+const LOGOUT_KEY = 'll-logout';
 const LOOK_REFRESH_MS = 60_000;
 
 /**
@@ -49,6 +51,23 @@ function writeCachedUser(user: User | null) {
   try {
     if (user) localStorage.setItem(CACHED_USER_KEY, JSON.stringify(user));
     else localStorage.removeItem(CACHED_USER_KEY);
+  } catch {
+    /* ignore */
+  }
+}
+
+function readPendingLogout(): boolean {
+  try {
+    return localStorage.getItem(LOGOUT_KEY) !== null;
+  } catch {
+    return false;
+  }
+}
+
+function writePendingLogout(pending: boolean) {
+  try {
+    if (pending) localStorage.setItem(LOGOUT_KEY, '1');
+    else localStorage.removeItem(LOGOUT_KEY);
   } catch {
     /* ignore */
   }
@@ -81,13 +100,23 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const timer = setTimeout(() => controller.abort(), SESSION_PROBE_TIMEOUT_MS);
     const since = lookVersion();
     try {
-      const s = await endpoints.getSession({ signal: controller.signal });
+      let s = await endpoints.getSession({ signal: controller.signal });
+      if (readPendingLogout()) {
+        // Logged out while the server couldn't be reached: its session is
+        // still open, and must not log the user back in.
+        if (s.authenticated) {
+          await endpoints.logout({ signal: controller.signal });
+          s = await endpoints.getSession({ signal: controller.signal });
+        }
+        writePendingLogout(false);
+      }
       setOffline(false);
       applySession(s.authenticated ? s.user : null, since);
     } catch {
       // Network failure or no answer in time (offline PWA launch): keep the
       // last known user so downloads and locally-saved playback still work.
       setOffline(true);
+      if (!signedIn.current && !readCachedUser()) syncLook(null, since);
       setUser((current) => (current === undefined ? readCachedUser() : current));
     } finally {
       clearTimeout(timer);
@@ -98,27 +127,48 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     void refresh();
   }, [refresh]);
 
-  // A failed probe is retried when the browser reports it is back online,
-  // so an app started offline picks up the real session state.
+  // A failed probe is retried when the browser reports it is back online or
+  // the user returns to the app, so an app started offline picks up the real session state.
   useEffect(() => {
     if (!offline) return;
-    const retry = () => void refresh();
+    const retry = () => {
+      if (document.visibilityState === 'visible') void refresh();
+    };
     window.addEventListener('online', retry);
-    return () => window.removeEventListener('online', retry);
+    document.addEventListener('visibilitychange', retry);
+    return () => {
+      window.removeEventListener('online', retry);
+      document.removeEventListener('visibilitychange', retry);
+    };
   }, [offline, refresh]);
 
   useEffect(
     () =>
       onUnauthorized(() => {
         if (signedIn.current) setEnded('expired');
+        setOffline(false);
         applySession(null, lookVersion());
       }),
     [applySession],
   );
 
+  useEffect(() => {
+    if (user !== undefined) setDownloadsViewer(user?.id ?? null);
+  }, [user]);
+
+  // Signing in or out in one tab does it in all of them: they share a session.
+  const userId = user?.id;
+  useEffect(() => {
+    if (user === undefined) return;
+    const onStorage = (e: StorageEvent) => {
+      if (e.key === CACHED_USER_KEY && readCachedUser()?.id !== userId) void refresh();
+    };
+    window.addEventListener('storage', onStorage);
+    return () => window.removeEventListener('storage', onStorage);
+  }, [user, userId, refresh]);
+
   // An app left open picks up a look changed on another device when the user
   // comes back to it.
-  const userId = user?.id;
   useEffect(() => {
     if (userId === undefined) return;
     let last = Date.now();
@@ -130,12 +180,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         .getSession()
         .then((s) => {
           if (s.user?.id === userId) syncLook(s.user, since);
+          else applySession(s.user, since);
         })
         .catch(() => {});
     };
     document.addEventListener('visibilitychange', onVisible);
     return () => document.removeEventListener('visibilitychange', onVisible);
-  }, [userId]);
+  }, [userId, applySession]);
 
   const value = useMemo<AuthState>(
     () => ({
@@ -146,18 +197,25 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       updateUser: applyUser,
       async login(username, password) {
         const r = await endpoints.login(username, password);
+        writePendingLogout(false);
         setOffline(false);
         applySession(r.user, lookVersion());
       },
       async register(username, p1, p2) {
         const r = await endpoints.register(username, p1, p2);
+        writePendingLogout(false);
         setOffline(false);
         applySession(r.user, lookVersion());
       },
       async logout() {
         await flushLook();
+        writePendingLogout(true);
         try {
           await endpoints.logout();
+          writePendingLogout(false);
+        } catch (err) {
+          setOffline(true); // retried like a failed probe
+          throw err;
         } finally {
           forgetLook();
           setEnded('logout');
@@ -179,13 +237,8 @@ export function useAuth(): AuthState {
   return ctx;
 }
 
-/**
- * Logged out (or the session expired) and offline: there is no way to log in
- * right now, but the tracks saved on this device are still playable, so the
- * Downloads page and the player stay available (the old service worker
- * served the precached Downloads page whatever the session state).
- */
-export function useOfflineGuest(): boolean {
+/** Logged out, and the server can't be reached to log in. */
+export function useCannotLogIn(): boolean {
   const { user, offline } = useAuth();
   const online = useOnlineStatus();
   return user === null && (offline || !online);

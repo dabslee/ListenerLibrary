@@ -129,6 +129,11 @@ class AppearanceTests(ApiTestCase):
         self.client.force_login(self.make_user('other'))
         self.assertIsNone(self.saved())
 
+    def test_only_the_options_sent_change(self):
+        self.put({'mode': 'dark', 'accent': '#ff0000'})
+        self.put({'accent': None, 'font': 'inter'})
+        self.assertEqual(self.saved(), {'mode': 'dark', 'accent': None, 'font': 'inter'})
+
     def test_rejects_other_shapes(self):
         for look in (None, [], 'dark', {'a': {}}, {'a': 'x' * 41}, {'a' * 41: 1}, {f'k{i}': 1 for i in range(41)}, {'a': float('nan')}):
             self.assertEqual(self.put(look).status_code, 400, look)

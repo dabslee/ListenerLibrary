@@ -4,11 +4,13 @@
 //   (.offline-download-warning in style.css pins it to the top of the
 //   viewport above toasts).
 
+import { useAuth } from '../auth/AuthContext';
 import { useOfflineSnapshot, useOnlineStatus } from '.';
 import { downloadWarningText } from './store';
 
 export default function OfflineBanner() {
   const online = useOnlineStatus();
+  const { user } = useAuth();
   const warning = downloadWarningText(useOfflineSnapshot());
 
   return (
@@ -16,7 +18,7 @@ export default function OfflineBanner() {
       {!online && (
         <div className="offline-bar" role="status">
           <i className="fas fa-plane me-2" aria-hidden="true"></i>
-          You're offline. Tracks saved on this device still play.
+          You're offline.{user && ' Tracks saved on this device still play.'}
         </div>
       )}
       {warning && (

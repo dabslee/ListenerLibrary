@@ -1,7 +1,8 @@
 /* Layout and components. Colors come from the tokens in themes.css. */
 
 :root {
-  --ll-sidebar-w: 248px;
+  /* As wide as it was dragged (lib/look.ts), where there is room. */
+  --ll-sidebar-w: min(var(--ll-sidebar-set, 248px), 33.333vw);
   /* Heights of the bars fixed to the bottom; Layout sets which are shown. */
   --ll-player-h: 0px;
   --ll-tabs-h: 0px;
@@ -138,8 +139,35 @@ a.plain-link:hover {
     z-index: 1020;
   }
 }
+.sidebar-resizer {
+  position: absolute;
+  inset: 0 -5px 0 auto;
+  width: 10px;
+  cursor: col-resize;
+  touch-action: none;
+  -webkit-user-select: none;
+  user-select: none;
+}
+.sidebar-resizer::after {
+  content: '';
+  position: absolute;
+  inset: 0 4px;
+  background: var(--ll-accent);
+  opacity: 0;
+  transition: opacity 0.15s;
+}
+.sidebar-resizer:hover::after,
+.sidebar-resizer:active::after,
+.sidebar-resizer:focus-visible::after {
+  opacity: 1;
+}
+.sidebar-resizer:focus-visible {
+  outline: none;
+}
 .sidebar .brand {
   padding: 0 0.5rem;
+  overflow: hidden;
+  white-space: nowrap;
 }
 .side-nav {
   display: flex;
@@ -1337,6 +1365,15 @@ div.playlist-menu {
   gap: 0.5rem;
   padding: 0.5rem 0;
   text-align: center;
+  /* Dragged down to close the player (useDragDown.ts). */
+  touch-action: none;
+  -webkit-user-select: none;
+  user-select: none;
+}
+.focus.dragging {
+  border-radius: calc(20px * var(--ll-r)) calc(20px * var(--ll-r)) 0 0;
+  box-shadow: 0 0 24px rgba(0, 0, 0, 0.25);
+  will-change: transform;
 }
 .focus-top .icon-btn {
   color: var(--ll-text);

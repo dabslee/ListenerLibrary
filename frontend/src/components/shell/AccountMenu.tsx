@@ -19,9 +19,9 @@ export default function AccountMenu({ compact = false }: { compact?: boolean }) 
     try {
       await logout();
     } catch {
-      // AuthContext has already logged this device out; the server session
-      // could not be ended (offline, or the server is down).
-      toast("Couldn't reach the server. You're logged out on this device only.", 'warning');
+      // AuthContext has already logged this device out, and ends the session
+      // on the server once it can be reached.
+      toast("You're logged out. To log in again, you need to be online.", 'warning');
     } finally {
       navigate('/login/');
     }

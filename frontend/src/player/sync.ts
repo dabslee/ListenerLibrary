@@ -21,6 +21,8 @@ export interface Capture {
   shuffle: boolean;
   isPlaying: boolean;
   recordedAt: number;
+  /** While a track queued by hand plays: the one of the playlist to go on from. */
+  waiting?: number;
 }
 
 export interface DeviceInfo {
@@ -40,6 +42,7 @@ export function playbackRecord(userId: string, c: Capture): PlaybackSyncRecord {
     shuffle: c.shuffle,
     playlist: c.playlist ? { id: c.playlist.id, name: c.playlist.name } : null,
     isPlaying: c.isPlaying,
+    waiting: c.waiting,
     track: {
       id: c.track.id,
       name: c.track.name,

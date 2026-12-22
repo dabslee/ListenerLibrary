@@ -12,7 +12,7 @@ from django.core.files.base import ContentFile
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.core.management import call_command
 
-from player import transcode
+from player import api, transcode
 from player.models import Track
 
 from .test_m4b_upload import make_m4b
@@ -51,6 +51,22 @@ class UploadsAreFlaggedTest(ApiTestCase):
         self.client.post(f'/api/tracks/{track.pk}/', {'file': SimpleUploadedFile('new.wav', wav_bytes())})
         track.refresh_from_db()
         self.assertTrue(track.needs_transcode)
+
+    def test_an_edit_during_a_conversion_keeps_the_converted_audio(self):
+        track = self.make_track(self.user, needs_transcode=True)
+        converted = self.make_track(self.user, name='converted').file.name
+        real = api._owned_track
+
+        def read_then_convert(*args):
+            row = real(*args)
+            Track.objects.filter(pk=track.pk).update(file=converted, needs_transcode=False)
+            return row
+
+        with mock.patch.object(api, '_owned_track', read_then_convert):
+            response = self.client.post(f'/api/tracks/{track.pk}/', {'name': 'Renamed'})
+        self.assertEqual(response.status_code, 200)
+        track.refresh_from_db()
+        self.assertEqual((track.name, track.file.name, track.needs_transcode), ('Renamed', converted, False))
 
     def test_playlist_upload_tracks_are_flagged(self):
         response = self.client.post('/api/playlists/upload/', {
