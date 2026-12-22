@@ -16,7 +16,9 @@ import { isSpoken } from '../lib/media';
 import type { AudioErrorInfo, PlayableTrack, PlayerTime, PlayOptions, RemoteDevice } from './context';
 import { getDeviceId, getDeviceName, setDeviceName as saveDeviceName } from './device';
 import * as L from './logic';
-import { refreshMediaHandlers, setMediaHandlers, setMediaPlaybackState, updateMediaMetadata } from './mediaSession';
+import {
+  keepMediaHandlers, refreshMediaHandlers, setMediaHandlers, setMediaPlaybackState, updateMediaMetadata,
+} from './mediaSession';
 import { loadPrefs, rateKey, savePrefs, type PlaybackPrefs } from './prefs';
 import * as S from './sync';
 import { setPlayingTitle } from '../lib/pageTitle';
@@ -198,12 +200,14 @@ export class PlayerEngine {
       [audio, 'ended', this.handleEnded],
       [audio, 'timeupdate', this.handleTimeUpdate],
       [audio, 'loadedmetadata', this.handleDuration],
+      [audio, 'loadedmetadata', this.handleNewSource],
       [audio, 'durationchange', this.handleDuration],
       [audio, 'canplay', this.handleCanPlay],
       [audio, 'error', this.handleError],
       [window, 'online', this.handleOnline],
       [window, 'focus', this.handleFocus],
       [window, 'pagehide', this.handlePageHide as EventListener],
+      [window, 'pageshow', this.handlePageShow],
       [document, 'visibilitychange', this.handleVisibility],
       [document, 'keydown', this.handleKeyDown as EventListener],
     ];
@@ -862,6 +866,16 @@ export class PlayerEngine {
     refreshMediaHandlers();
   };
 
+  // A new source restarts iOS's Now Playing session, which drops the handlers.
+  private handleNewSource = (): void => {
+    refreshMediaHandlers();
+  };
+
+  // So may coming back from the background or the back/forward cache.
+  private handlePageShow = (): void => {
+    refreshMediaHandlers();
+  };
+
   private handlePause = (): void => {
     // Not playing as far as we know: a quiet pause (pauseQuietly) already
     // accounted for this one.
@@ -907,6 +921,8 @@ export class PlayerEngine {
   };
 
   private handleTimeUpdate = (): void => {
+    // Heals lock-screen buttons iOS dropped, within a few seconds.
+    keepMediaHandlers();
     const audio = this.audio;
     if (!audio || this.pending || this.remoteBase) return;
     this.emitTime(audio.currentTime);
@@ -1516,7 +1532,9 @@ export class PlayerEngine {
   // Coming back to the page also adopts newer same-user state ("pause on
   // the phone, open the laptop").
   private handleVisibility = (): void => {
-    if (document.visibilityState === 'visible') void this.poll(true);
+    if (document.visibilityState !== 'visible') return;
+    refreshMediaHandlers();
+    void this.poll(true);
   };
 
   private handlePageHide = (event: PageTransitionEvent): void => {
