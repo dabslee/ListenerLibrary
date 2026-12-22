@@ -11,6 +11,8 @@ import OfflineBanner from '../offline/OfflineBanner';
 import PlayerBar from '../player/PlayerBar';
 import { usePlayer } from '../player/context';
 import { PageErrorBoundary } from './ErrorBoundary';
+import AppBackground from './AppBackground';
+import PageAnnouncer from './PageAnnouncer';
 import ScrollToTop from './ScrollToTop';
 import { Sidebar, TabBar, TopBar } from './shell/Sidebar';
 
@@ -40,11 +42,18 @@ export default function Layout() {
 
   return (
     <div className={['app', nav && 'has-sidebar', tabs && 'has-tabs', player && 'has-player'].filter(Boolean).join(' ')}>
+      <AppBackground />
       <ScrollToTop />
+      <PageAnnouncer />
+      {nav && (
+        <button type="button" className="skip-link btn btn-primary" onClick={() => document.querySelector('main')?.focus()}>
+          Skip to the page
+        </button>
+      )}
       {nav && <Sidebar />}
       {nav && <TopBar />}
       <OfflineBanner />
-      {focus ? page : <main className="app-main">{page}</main>}
+      {focus ? page : <main className="app-main" tabIndex={-1}>{page}</main>}
       {player && <PlayerBar />}
       {tabs && <TabBar />}
     </div>

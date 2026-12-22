@@ -2,7 +2,7 @@
 // management (status + actions, upload an SRT, request auto-transcription),
 // with the status polled while a transcription is pending or processing.
 
-import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { Link, useParams } from 'react-router';
 import { ApiError } from '../api/client';
 import { getTrack, requestTranscript, updateTrack, uploadTranscript } from '../api/endpoints';
@@ -13,7 +13,9 @@ import TrackFields, { summaryErrors, type TrackFieldValues } from '../components
 import { isTranscriptActive, TranscriptActionsDropdown } from '../components/tracks/TranscriptActions';
 import TranscriptStatusBadge from '../components/tracks/TranscriptStatusBadge';
 import { useGoBack } from '../lib/useGoBack';
+import { useLeaveWarning } from '../lib/useLeaveWarning';
 import { usePolling } from '../lib/usePolling';
+import { useShowErrors } from '../lib/useShowErrors';
 
 const POLL_INTERVAL_MS = 5000;
 
@@ -67,6 +69,7 @@ function TranscriptCard({
 
   const onRequest = async (e: FormEvent) => {
     e.preventDefault();
+    if (status === 'completed' && !window.confirm('Replace the transcript this track has with an automatic one?')) return;
     setBusy(true);
     try {
       const { transcript: t } = await requestTranscript(trackId);
@@ -201,6 +204,12 @@ export default function EditTrackPage() {
     }
   };
 
+  const formRef = useRef<HTMLFormElement>(null);
+  useShowErrors(formRef, errors);
+  const changed =
+    !!track && (!!file || !!icon || values.name !== track.name || values.artist !== (track.artist ?? '') || values.type !== track.type);
+  useLeaveWarning(changed ? 'Leave without saving your changes?' : null);
+
   if (loadError) {
     return (
       <EmptyState
@@ -231,13 +240,14 @@ export default function EditTrackPage() {
         <h1>Edit track</h1>
       </div>
       <section className="panel">
-        <form onSubmit={(e) => void onSubmit(e)}>
+        <form ref={formRef} onSubmit={(e) => void onSubmit(e)}>
           <TrackFields
             values={values}
             onChange={setValues}
             onFile={setFile}
             onIcon={setIcon}
             editing
+            currentIcon={track.icon_url}
             errors={errors}
             disabled={saving}
           />

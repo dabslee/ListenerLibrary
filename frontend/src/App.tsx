@@ -2,6 +2,7 @@ import { Navigate, Route, Routes, useLocation } from 'react-router';
 import type { ReactNode } from 'react';
 import { useAuth, useOfflineGuest } from './auth/AuthContext';
 import Layout from './components/Layout';
+import AppearancePage from './pages/AppearancePage';
 import DownloadsPage from './pages/DownloadsPage';
 import EditTrackPage from './pages/EditTrackPage';
 import FocusPlayerPage from './pages/FocusPlayerPage';
@@ -26,12 +27,14 @@ import UploadTrackPage from './pages/UploadTrackPage';
  * render for that offline guest.
  */
 function RequireAuth({ children, offlineOk = false }: { children: ReactNode; offlineOk?: boolean }) {
-  const { user } = useAuth();
+  const { user, ended } = useAuth();
   const offlineGuest = useOfflineGuest();
   const location = useLocation();
   if (user === undefined) return null; // first session probe in flight
   if (!user) {
     if (offlineGuest) return offlineOk ? <>{children}</> : <Navigate to="/downloads/" replace />;
+    // Whoever logs in after a logout starts on their own home page.
+    if (ended === 'logout') return <Navigate to="/login/" replace />;
     return <Navigate to={`/login/?next=${encodeURIComponent(location.pathname + location.search)}`} replace />;
   }
   return <>{children}</>;
@@ -71,6 +74,7 @@ export default function App() {
             </RequireAuth>
           }
         />
+        <Route path="/appearance/" element={authed(<AppearancePage />)} />
         <Route path="/profile/" element={authed(<ProfilePage />)} />
         <Route path="/login/" element={<LoginPage />} />
         <Route path="/register/" element={<RegisterPage />} />

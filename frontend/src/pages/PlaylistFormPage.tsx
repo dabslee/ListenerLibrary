@@ -1,16 +1,18 @@
 // Create (/playlists/create/) and edit (/playlists/:id/edit/) a playlist:
 // name, image and which of the user's tracks it contains.
 
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
 import { ApiError } from '../api/client';
 import { createPlaylist, getPlaylist, getTrackOptions, updatePlaylist } from '../api/endpoints';
 import type { PlaylistDetail, TrackOption } from '../api/types';
-import FieldErrors from '../components/FieldErrors';
+import FieldErrors, { errorProps } from '../components/FieldErrors';
 import { RowsSkeleton } from '../components/PageParts';
 import TrackPicker from '../components/playlists/TrackPicker';
 import { useToast } from '../components/Toasts';
 import { useGoBack } from '../lib/useGoBack';
+import { useLeaveWarning } from '../lib/useLeaveWarning';
+import { useShowErrors } from '../lib/useShowErrors';
 
 type Errors = Record<string, string[]>;
 
@@ -93,6 +95,12 @@ export default function PlaylistFormPage({ mode }: { mode: 'create' | 'edit' }) 
     }
   };
 
+  const formRef = useRef<HTMLFormElement>(null);
+  useShowErrors(formRef, errors);
+  const changed =
+    !!image || name !== (existing?.name ?? '') || selected.join() !== (existing?.track_ids ?? []).join();
+  useLeaveWarning(options !== null && changed ? 'Leave without saving this playlist?' : null);
+
   const title = id !== null ? 'Edit playlist' : 'New playlist';
 
   let body;
@@ -119,7 +127,7 @@ export default function PlaylistFormPage({ mode }: { mode: 'create' | 'edit' }) 
       .filter(([field]) => !['name', 'image', 'tracks'].includes(field))
       .flatMap(([, msgs]) => msgs);
     body = (
-      <form onSubmit={onSubmit}>
+      <form ref={formRef} onSubmit={onSubmit}>
         {otherErrors.length > 0 && (
           <div className="alert alert-danger" role="alert">
             {otherErrors.map((m) => (
@@ -135,12 +143,13 @@ export default function PlaylistFormPage({ mode }: { mode: 'create' | 'edit' }) 
             type="text"
             id="id_name"
             className={`form-control${errors.name ? ' is-invalid' : ''}`}
+            {...errorProps('id_name', errors.name)}
             maxLength={255}
             required
             value={name}
             onChange={(e) => setName(e.target.value)}
           />
-          <FieldErrors messages={errors.name} />
+          <FieldErrors id="id_name" messages={errors.name} />
         </div>
         <div className="mb-3">
           <label htmlFor="id_image" className="form-label">
@@ -156,9 +165,10 @@ export default function PlaylistFormPage({ mode }: { mode: 'create' | 'edit' }) 
             id="id_image"
             accept="image/*"
             className={`form-control${errors.image ? ' is-invalid' : ''}`}
+            {...errorProps('id_image', errors.image)}
             onChange={(e) => setImage(e.target.files?.[0] ?? null)}
           />
-          <FieldErrors messages={errors.image} />
+          <FieldErrors id="id_image" messages={errors.image} />
         </div>
         <div className="mb-3">
           <label htmlFor="id_tracks" className="form-label">
@@ -175,7 +185,7 @@ export default function PlaylistFormPage({ mode }: { mode: 'create' | 'edit' }) 
           />
           <FieldErrors messages={errors.tracks} />
         </div>
-        <button type="submit" className="btn btn-primary me-1" disabled={submitting}>
+        <button type="submit" className="btn btn-primary me-2" disabled={submitting}>
           {submitting && <i className="fas fa-spinner fa-spin me-2"></i>}
           {id !== null ? 'Save changes' : 'Create playlist'}
         </button>

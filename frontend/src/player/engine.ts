@@ -19,6 +19,7 @@ import * as L from './logic';
 import { refreshMediaHandlers, setMediaHandlers, setMediaPlaybackState, updateMediaMetadata } from './mediaSession';
 import { loadPrefs, rateKey, savePrefs, type PlaybackPrefs } from './prefs';
 import * as S from './sync';
+import { setPlayingTitle } from '../lib/pageTitle';
 
 export interface EngineSnapshot {
   track: PlayableTrack | null;
@@ -26,6 +27,10 @@ export interface EngineSnapshot {
   queue: PlayableTrack[];
   index: number;
   upNext: PlayableTrack[];
+  /** The current track was queued by hand: `index` stays at the playlist track to go on from. */
+  playingQueued: boolean;
+  /** Everything was played: the current track is at its end, with nothing after it. */
+  ended: boolean;
   shuffle: boolean;
   repeat: L.RepeatMode;
   isPlaying: boolean;
@@ -40,6 +45,8 @@ export interface EngineSnapshot {
   /** Bumped whenever getPodcastPosition() may answer differently for a track other than the live one. */
   positionsVersion: number;
 }
+
+const hasEnded = (position: number, duration: number) => L.restartIfEnded(position, duration) !== position;
 
 type Toast = (message: string, kind?: ToastKind) => void;
 
@@ -80,6 +87,8 @@ export class PlayerEngine {
     queue: L.EMPTY_QUEUE.queue,
     index: -1,
     upNext: [],
+    playingQueued: false,
+    ended: false,
     shuffle: false,
     repeat: this.prefs.repeat,
     isPlaying: false,
@@ -98,10 +107,11 @@ export class PlayerEngine {
   private toast: Toast = () => {};
 
   private audio: HTMLAudioElement | null = null;
+  private tabs: BroadcastChannel | null = null;
   private userId: string | null = null;
   private q: L.Queue = L.EMPTY_QUEUE;
-  /** The current track came from `upNext`: q.index stays at the playlist track to go on from. */
-  private playingQueued = false;
+  /** See claimStart. */
+  private startClaim = 0;
   /**
    * Podcast positions captured on this device (live playback, unsynced
    * offline progress) or adopted from another device: usually fresher than
@@ -141,6 +151,8 @@ export class PlayerEngine {
   private sessionExpired = false;
   /** Bumped by every track load; a restore that finds it changed lets the user's choice stand. */
   private loadToken = 0;
+  /** Playing this source was asked for; not one only loaded to be ready. */
+  private wanted = false;
   /** Bumped whenever the queue is replaced; stale playlist fetches are dropped. */
   private queueToken = 0;
 
@@ -189,6 +201,10 @@ export class PlayerEngine {
       [document, 'keydown', this.handleKeyDown as EventListener],
     ];
     for (const [target, type, fn] of listeners) target.addEventListener(type, fn);
+    if (typeof BroadcastChannel !== 'undefined') {
+      this.tabs = new BroadcastChannel('ll-player');
+      this.tabs.onmessage = this.handleOtherTab;
+    }
     setMediaHandlers({
       seekBy: (delta) => this.skip(delta),
       seekTo: (seconds, fast) => this.seek(seconds, fast),
@@ -198,6 +214,8 @@ export class PlayerEngine {
     const tick = setInterval(this.tick, L.LOCAL_SAVE_INTERVAL_MS);
     return () => {
       for (const [target, type, fn] of listeners) target.removeEventListener(type, fn);
+      this.tabs?.close();
+      this.tabs = null;
       setMediaHandlers(null);
       clearInterval(tick);
       if (this.audio === audio) this.audio = null;
@@ -216,6 +234,16 @@ export class PlayerEngine {
   // ===================================================================
   // Public actions (arrow fields: passed around unbound by the provider)
   // ===================================================================
+
+  /**
+   * For callers that fetch something before they can start it. Returns a
+   * check that turns false once the user started anything else, so that the
+   * slower of two answers doesn't replace what they picked last.
+   */
+  claimStart = (): (() => boolean) => {
+    const claim = ++this.startClaim;
+    return () => claim === this.startClaim;
+  };
 
   playTrack = (track: PlayableTrack, opts: PlayOptions = {}): void => {
     this.saveOutgoing();
@@ -237,8 +265,8 @@ export class PlayerEngine {
     const start = opts.shuffle ? Math.floor(Math.random() * tracks.length) : startIndex;
     const first = tracks[start] ?? tracks[0];
     // Shuffle stays as the user left it when starting a playlist, except
-    // that a book always plays in order.
-    const shuffle = opts.shuffle ?? (first.type !== 'audiobook' && this.snap.shuffle);
+    // that podcasts and books play in order: they have no shuffle button.
+    const shuffle = opts.shuffle ?? (!isSpoken(first.type) && this.snap.shuffle);
     const q = L.buildQueue(tracks, shuffle, first.id, (items) => L.startWith(shuffleArray(items), first.id));
     this.replaceQueue(q.index === -1 ? { ...q, index: 0 } : q);
     this.update({ playlist: { id: playlist.id, name: playlist.name }, shuffle });
@@ -298,6 +326,7 @@ export class PlayerEngine {
     this.markAction();
     // The user picked a position: stop showing the remote device's.
     this.remoteBase = null;
+    this.update({ ended: false });
     const position = L.clampPosition(seconds, this.duration());
     if (fastSeek && !this.pending && typeof audio.fastSeek === 'function') {
       audio.fastSeek(position);
@@ -330,9 +359,10 @@ export class PlayerEngine {
     // As music players do: a few seconds in, "previous" first goes back to
     // the start of the song.
     if (track && !isSpoken(track.type) && this.time.position > RESTART_SONG_AFTER_SECONDS) this.seek(0);
-    else if (this.playingQueued) {
+    else if (this.snap.playingQueued) {
       if (this.q.queue[this.q.index]) this.stepTo(this.q.index);
     } else if (L.hasPrev(this.q.queue.length, this.q.index)) this.stepTo(this.q.index - 1);
+    else if (track && !isSpoken(track.type)) this.seek(0);
   };
 
   jumpTo = (index: number, list: 'queue' | 'upNext' = 'queue'): void => {
@@ -351,6 +381,48 @@ export class PlayerEngine {
     this.update({ upNext: where === 'next' ? [track, ...upNext] : [...upNext, track] });
   };
 
+  /**
+   * A page has just loaded this playlist (or it was changed): tracks in the
+   * player take on their new names and type, and if it is the one playing,
+   * so does the queue its new contents and order.
+   */
+  syncPlaylist = (playlist: PlaylistRef, items: readonly PlayableTrack[]): void => {
+    const byId = new Map(items.map((t) => [t.id, t]));
+    const renew = (t: PlayableTrack) => byId.get(t.id) ?? t;
+    const { track, upNext } = this.snap;
+    if (this.snap.playlist?.id === playlist.id && this.q.original.length) {
+      const old = this.q;
+      const known = new Set(old.original.map((t) => t.id));
+      const added = items.filter((t) => !known.has(t.id));
+      const shuffled = [...old.shuffled.filter((t) => byId.has(t.id)).map(renew), ...added];
+      const original = [...items];
+      const shuffle = this.snap.shuffle && !isSpoken(original[0]?.type);
+      const queue = shuffle ? shuffled : original;
+      // The one playing or, if it was taken out, the last before it that is left.
+      let at = old.index;
+      while (at >= 0 && !byId.has(old.queue[at].id)) at--;
+      const index = at >= 0 ? queue.findIndex((t) => t.id === old.queue[at].id) : -1;
+      this.q = { original, shuffled, queue, index };
+      this.update({
+        playlist: this.snap.playlist.name === playlist.name ? this.snap.playlist : { id: playlist.id, name: playlist.name },
+        queue,
+        index,
+        shuffle,
+        playingQueued: this.snap.playingQueued || (index >= 0 && queue[index].id !== track?.id),
+      });
+    }
+    if (upNext.some((t) => byId.has(t.id))) this.update({ upNext: upNext.map(renew) });
+    const current = track && byId.get(track.id);
+    if (!current) return;
+    if (current.type === track.type && current.name === track.name && current.artist === track.artist && current.icon_url === track.icon_url) return;
+    this.update({ track: { ...track, type: current.type, name: current.name, artist: current.artist, icon_url: current.icon_url } });
+    if (current.type !== track.type) {
+      this.applyRateFor(current);
+      // Now that its position counts, keep the one it is at.
+      this.schedulePost();
+    }
+  };
+
   removeFromUpNext = (index: number): void => {
     this.update({ upNext: this.snap.upNext.filter((_, i) => i !== index) });
   };
@@ -363,8 +435,7 @@ export class PlayerEngine {
   private playUpNext(index: number, autoplay = true): void {
     const track = this.snap.upNext[index];
     this.saveOutgoing();
-    this.playingQueued = true;
-    this.update({ upNext: this.snap.upNext.slice(index + 1) });
+    this.update({ playingQueued: true, upNext: this.snap.upNext.slice(index + 1) });
     this.startTrack(track, this.startPositionFor(track), autoplay);
   }
 
@@ -397,9 +468,11 @@ export class PlayerEngine {
   };
 
   toggleShuffle = (): void => {
+    // A podcast or book waiting behind a song queued by hand stays in order.
+    if (isSpoken(this.q.original[0]?.type)) return;
     const shuffle = !this.snap.shuffle;
     // While a hand-queued track plays, the playlist goes on from q.index.
-    const current = this.playingQueued ? this.q.queue[this.q.index]?.id : this.snap.track?.id;
+    const current = this.snap.playingQueued ? this.q.queue[this.q.index]?.id : this.snap.track?.id;
     // A fresh order that starts from the current track, so everything else
     // in the playlist is still to come.
     if (shuffle) this.q = { ...this.q, shuffled: L.startWith(shuffleArray(this.q.original), current) };
@@ -488,8 +561,8 @@ export class PlayerEngine {
     this.snap = next;
     if (next.track !== prev.track || next.playlist !== prev.playlist) {
       updateMediaMetadata(next.track, next.playlist);
-      document.title = L.documentTitleFor(next.track);
     }
+    setPlayingTitle(next.isPlaying ? L.documentTitleFor(next.track) : null);
     this.onSnapshot?.(next);
   }
 
@@ -500,8 +573,7 @@ export class PlayerEngine {
   private replaceQueue(q: L.Queue): void {
     this.queueToken++;
     this.q = q;
-    this.playingQueued = false;
-    this.update({ queue: q.queue, index: q.index });
+    this.update({ queue: q.queue, index: q.index, playingQueued: false });
   }
 
   private emitTime(position: number, duration = this.duration()): void {
@@ -586,15 +658,15 @@ export class PlayerEngine {
 
   private stepTo(index: number, autoplay = true): void {
     this.saveOutgoing();
-    this.playingQueued = false;
     this.q = { ...this.q, index };
-    this.update({ index });
+    this.update({ index, playingQueued: false });
     const track = this.q.queue[index];
     this.startTrack(track, this.startPositionFor(track), autoplay);
   }
 
   /** A user-chosen track: take over from any remote device and play it. */
   private startTrack(track: PlayableTrack, startPosition: number, autoplay = true): void {
+    this.startClaim++;
     this.markAction();
     this.takeOver(false);
     this.loadSource(track, startPosition, autoplay);
@@ -611,8 +683,9 @@ export class PlayerEngine {
     const audio = this.audio;
     if (!audio) return;
     this.loadToken++;
+    this.wanted = false;
     this.pending = { position: startPosition, mode: autoplay ? 'afterPlay' : 'onReady' };
-    this.update({ track });
+    this.update({ track, ended: false });
     this.applyRateFor(track);
     // Stop any current playback and fully disassociate the old source
     // before setting the new one.
@@ -629,6 +702,8 @@ export class PlayerEngine {
   private startPlayback(): void {
     const audio = this.audio;
     if (!audio) return;
+    this.wanted = true;
+    this.update({ ended: false });
     const token = this.loadToken;
     if (this.pending) this.pending.mode = 'afterPlay';
     // Older engines return undefined (or throw) instead of a promise.
@@ -714,6 +789,18 @@ export class PlayerEngine {
     this.markAction();
     this.takeOver(true);
     this.schedulePost();
+    this.tabs?.postMessage({ playing: this.userId });
+  };
+
+  /** Another tab of this browser (the same device to the server) started playing. */
+  private handleOtherTab = (event: MessageEvent<{ playing?: string }>): void => {
+    if (!this.snap.isPlaying || event.data?.playing !== this.userId) return;
+    void this.persist('podcast', { isPlaying: false });
+    this.cancelScheduledPost();
+    this.pauseQuietly();
+    // The shared state is the other tab's now.
+    this.activeUntil = 0;
+    this.toast('Playing in another tab');
   };
 
   // Lock-screen controls only take once the audio is iOS's Now Playing item.
@@ -760,6 +847,7 @@ export class PlayerEngine {
       this.update({ stopAtEnd: false });
       this.toast('Playback stopped by sleep timer.');
     }
+    if (!L.canGoNext(this.snap)) this.update({ ended: true });
     // With stopAtEnd the next one is only made ready, so play goes on from there.
     this.goNext(!stopAtEnd);
   };
@@ -784,6 +872,8 @@ export class PlayerEngine {
     const audio = this.audio;
     if (!audio) return;
     console.error('Audio Player Error:', audio.error);
+    // Restored on opening the app: say so when the user wants to hear it.
+    if (!this.wanted) return;
     const buffered: Array<[number, number]> = [];
     for (let i = 0; i < audio.buffered.length; i++) buffered.push([audio.buffered.start(i), audio.buffered.end(i)]);
     const details = L.formatAudioDiagnostics({
@@ -811,7 +901,9 @@ export class PlayerEngine {
     // A focused row/handle/badge that handles keys itself (it may also have
     // called preventDefault): Space there must not also toggle playback.
     const inWidget = !!active?.closest?.(L.SHORTCUT_EXCLUDED_SELECTOR);
-    if (!L.shouldHandleShortcut(event, active ? active.tagName : null, !!active?.isContentEditable, inWidget)) return;
+    // The seek and volume bars have a use for the arrow keys, not for Space.
+    const free = event.key === ' ' && active instanceof HTMLInputElement && active.type === 'range';
+    if (!L.shouldHandleShortcut(event, active && !free ? active.tagName : null, !!active?.isContentEditable, inWidget)) return;
     switch (event.key) {
       case ' ':
         event.preventDefault();
@@ -1083,6 +1175,7 @@ export class PlayerEngine {
       reuseSource: true,
       seek: !this.remoteBase,
     });
+    this.update({ ended: shown !== position });
     // Keep the current object when nothing changed (adoption repeats every few seconds).
     const current = this.snap.remoteDevice;
     const name = deviceLabel(state);
@@ -1133,13 +1226,12 @@ export class PlayerEngine {
     if (!audio) return;
     const sameSource = s.reuseSource && this.snap.track?.id === s.track.id && !!audio.getAttribute('src');
     if (!sameSource) this.saveOutgoing();
-    this.playingQueued = false;
-    this.setQueueFor(s.playlist, s.shuffle, s.track.id);
+    const playingQueued = this.setQueueFor(s.playlist, s.shuffle, s.track.id);
     // Keep the current object for an unchanged playlist (adoption repeats every few seconds).
     const current = this.snap.playlist;
     const playlist =
       s.playlist && current && current.id === s.playlist.id && current.name === s.playlist.name ? current : s.playlist;
-    this.update({ playlist, shuffle: s.shuffle, queue: this.q.queue, index: this.q.index });
+    this.update({ playlist, shuffle: s.shuffle, queue: this.q.queue, index: this.q.index, playingQueued });
     if (!sameSource) {
       this.loadSource(s.track, s.position, s.autoplay);
       return;
@@ -1148,23 +1240,36 @@ export class PlayerEngine {
     if (s.autoplay) this.startPlayback();
   }
 
-  /** Point the queue at `playlist`, reusing the loaded one when it is the same playlist. */
-  private setQueueFor(playlist: PlaylistRef | null, shuffle: boolean, trackId: number): void {
+  /**
+   * Point the queue at `playlist`, reusing the loaded one when it is the same
+   * playlist. True when the track isn't in it, so was queued by hand.
+   */
+  private setQueueFor(playlist: PlaylistRef | null, shuffle: boolean, trackId: number): boolean {
     if (playlist && this.snap.playlist?.id === playlist.id && this.q.original.length) {
+      const waiting = this.q.queue[this.q.index]?.id;
       this.q = L.toggleQueueOrder(this.q, shuffle, trackId);
-      return;
+      if (this.q.index >= 0) return false;
+      this.q = L.toggleQueueOrder(this.q, shuffle, waiting ?? null);
+      return waiting !== undefined;
     }
     this.queueToken++;
     this.q = L.EMPTY_QUEUE;
     if (playlist) void this.loadQueue(playlist, this.queueToken);
+    return false;
   }
 
   private async loadQueue(playlist: PlaylistRef, token: number): Promise<void> {
     try {
       const detail = await getPlaylist(playlist.id);
       if (token !== this.queueToken) return;
-      this.q = L.buildQueue(detail.items, this.snap.shuffle, this.snap.track?.id ?? null, shuffleArray);
-      this.update({ queue: this.q.queue, index: this.q.index });
+      const { items } = detail;
+      const shuffle = this.snap.shuffle && !isSpoken(items[0]?.type);
+      this.q = L.buildQueue(items, shuffle, this.snap.track?.id ?? null, shuffleArray);
+      // A track that isn't in the playlist was queued by hand during it: go
+      // on after the one played last instead of starting over.
+      const last = this.q.index < 0 ? items[L.lastPlayedIndex(items)] : undefined;
+      if (last) this.q = L.toggleQueueOrder(this.q, shuffle, last.id);
+      this.update({ shuffle, queue: this.q.queue, index: this.q.index, playingQueued: !!last });
     } catch (err) {
       if (token !== this.queueToken) return;
       console.error('Failed to load playlist tracks:', err);
@@ -1216,6 +1321,7 @@ export class PlayerEngine {
           autoplay: false,
           reuseSource: false,
         });
+        this.update({ ended: hasEnded(s.position, s.track.duration) });
       } else if (source === 'cloud' && cloud && cloudState?.track) {
         if (L.isOtherDevice(cloudState, this.deviceId)) {
           this.adopt(cloudState, cloud.server_time_ms);
@@ -1232,6 +1338,7 @@ export class PlayerEngine {
             autoplay: false,
             reuseSource: false,
           });
+          this.update({ ended: hasEnded(cloudState.position, cloudState.track.duration) });
         }
       }
     } finally {
@@ -1281,7 +1388,7 @@ export class PlayerEngine {
     this.pending = null;
     this.remoteBase = null;
     this.q = L.EMPTY_QUEUE;
-    this.playingQueued = false;
+    this.startClaim++;
     this.overrides.clear();
     this.otherDeviceActivityMs = 0;
     this.replayPending = false;
@@ -1297,6 +1404,8 @@ export class PlayerEngine {
       playlist: null,
       queue: L.EMPTY_QUEUE.queue,
       index: -1,
+      playingQueued: false,
+      ended: false,
       upNext: [],
       shuffle: false,
       isPlaying: false,

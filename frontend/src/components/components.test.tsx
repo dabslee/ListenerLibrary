@@ -100,6 +100,36 @@ describe('ScrollToTop', () => {
     expect(scrollTo).not.toHaveBeenCalled();
   });
 
+  it('goes back to where the user left a page, once it is long enough', () => {
+    let grow = () => {};
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        constructor(cb: () => void) {
+          grow = cb;
+        }
+        observe() {}
+        disconnect() {}
+      },
+    );
+    let height = 2000;
+    const at = (y: number) => vi.stubGlobal('scrollY', Math.min(y, height));
+    scrollTo.mockImplementation((_x: number, y: number) => at(y));
+    setup();
+    at(900);
+    window.dispatchEvent(new Event('scroll'));
+    act(() => void go('/playlists/'));
+    expect(window.scrollY).toBe(0);
+    height = 100; // the list is loading again
+    act(() => void go(-1));
+    expect(window.scrollY).toBe(100);
+    window.dispatchEvent(new Event('scroll'));
+    height = 2000;
+    grow();
+    expect(window.scrollY).toBe(900);
+    vi.unstubAllGlobals();
+  });
+
   it('scrolls on a redirect to another page', () => {
     setup();
     act(() => void go('/downloads/', { replace: true }));

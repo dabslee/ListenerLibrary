@@ -47,6 +47,10 @@ export function onUnauthorized(fn: () => void): () => void {
   return () => unauthorizedListeners.delete(fn);
 }
 
+export function notifyUnauthorized(): void {
+  unauthorizedListeners.forEach((fn) => fn());
+}
+
 export interface RequestOptions {
   signal?: AbortSignal;
   /** Send with keepalive so the request survives page unload. */
@@ -89,7 +93,7 @@ export async function request<T>(method: string, url: string, body?: Body, opts:
   }
 
   if (!res.ok) {
-    if (res.status === 401 && !opts.quiet401) unauthorizedListeners.forEach((fn) => fn());
+    if (res.status === 401 && !opts.quiet401) notifyUnauthorized();
     const obj = (data && typeof data === 'object' ? data : {}) as { error?: string; message?: string; errors?: Record<string, string[]> };
     const message = obj.error || obj.message || `Request failed (${res.status})`;
     throw new ApiError(res.status, message, obj.errors || {}, data);
@@ -100,6 +104,7 @@ export async function request<T>(method: string, url: string, body?: Body, opts:
 export const api = {
   get: <T>(url: string, opts?: RequestOptions) => request<T>('GET', url, undefined, opts),
   post: <T>(url: string, body?: Body, opts?: RequestOptions) => request<T>('POST', url, body, opts),
+  put: <T>(url: string, body: Body, opts?: RequestOptions) => request<T>('PUT', url, body, opts),
   del: <T>(url: string, opts?: RequestOptions) => request<T>('DELETE', url, undefined, opts),
 };
 

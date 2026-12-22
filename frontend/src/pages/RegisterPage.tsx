@@ -2,11 +2,12 @@
 // UserCreationForm). Registering logs the user in; the redirect below then
 // goes home, as the old view did.
 
-import { useState, type FormEvent } from 'react';
+import { useRef, useState, type FormEvent } from 'react';
 import { Link, Navigate } from 'react-router';
 import { ApiError } from '../api/client';
 import { useAuth } from '../auth/AuthContext';
-import FieldErrors from '../components/FieldErrors';
+import { useShowErrors } from '../lib/useShowErrors';
+import FieldErrors, { errorProps } from '../components/FieldErrors';
 import { BrandMark } from '../components/shell/Brand';
 
 type FieldName = 'username' | 'password1' | 'password2';
@@ -59,6 +60,8 @@ export default function RegisterPage() {
   // (the old template never rendered these).
   const [formErrors, setFormErrors] = useState<string[]>([]);
   const [submitting, setSubmitting] = useState(false);
+  const formRef = useRef<HTMLFormElement>(null);
+  useShowErrors(formRef, fieldErrors);
 
   if (user === undefined) return null; // session probe in flight
   if (user) return <Navigate to="/" replace />;
@@ -95,10 +98,10 @@ export default function RegisterPage() {
         ListenerLibrary
       </div>
       <div className="panel">
-        <h1 className="h4 mb-3">Sign Up</h1>
-        <form onSubmit={onSubmit}>
+        <h1 className="h4 fw-bold mb-3">Sign up</h1>
+        <form ref={formRef} onSubmit={onSubmit}>
           {formErrors.length > 0 && (
-            <div className="alert alert-danger">
+            <div className="alert alert-danger" role="alert">
               {formErrors.map((m) => (
                 <p key={m} className="mb-0">
                   {m}
@@ -119,6 +122,7 @@ export default function RegisterPage() {
                   type={f.type}
                   id={id}
                   className={`form-control${errs.length ? ' is-invalid' : ''}`}
+                  {...errorProps(id, errs)}
                   autoComplete={f.autoComplete}
                   autoCapitalize={f.type === 'text' ? 'none' : undefined}
                   value={values[f.name]}
@@ -137,7 +141,7 @@ export default function RegisterPage() {
                     f.help[0]
                   )}
                 </div>
-                <FieldErrors messages={errs} />
+                <FieldErrors id={id} messages={errs} />
               </div>
             );
           })}

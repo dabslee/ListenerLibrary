@@ -3,10 +3,10 @@
 import type { TranscriptStatus } from '../../api/types';
 
 const badgeClass: Record<Exclude<TranscriptStatus, 'none'>, string> = {
-  completed: 'bg-success',
-  failed: 'bg-danger',
-  pending: 'bg-secondary',
-  processing: 'bg-warning text-dark',
+  completed: 'text-success',
+  failed: 'text-danger',
+  pending: 'text-muted',
+  processing: 'text-warning',
 };
 
 export default function TranscriptStatusBadge({
@@ -16,10 +16,12 @@ export default function TranscriptStatusBadge({
   status: Exclude<TranscriptStatus, 'none'>;
   errorMessage?: string | null;
 }) {
+  // Stopped on request is not an error.
+  if (status === 'failed' && /^cancel/i.test(errorMessage ?? '')) return <span className="badge status-badge text-muted">Canceled</span>;
   const label = status.charAt(0).toUpperCase() + status.slice(1);
   return (
     <>
-      <span className={`badge ${badgeClass[status]}`}>
+      <span className={`badge status-badge ${badgeClass[status]}`}>
         {label}
         {status === 'processing' && '...'}
       </span>

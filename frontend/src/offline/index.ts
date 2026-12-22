@@ -80,6 +80,9 @@ export function useOfflineSnapshot(): OfflineSnapshot {
   return useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot);
 }
 
+/** Bring the copies saved on this device in line with what the server says about these tracks. */
+export const updateSavedTracks = (tracks: readonly PlayableTrack[]): Promise<void> => store.updateSaved(tracks.map(toDownloadTrack));
+
 // ---- Hooks ------------------------------------------------------------------
 
 /** Offline status + actions for one track (live-updates across tabs). */

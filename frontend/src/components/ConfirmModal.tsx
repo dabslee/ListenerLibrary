@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import { useId, type ReactNode } from 'react';
 import { Button, Modal } from 'react-bootstrap';
 
 interface Props {
@@ -12,6 +12,8 @@ interface Props {
   busy?: boolean;
   onConfirm(): void;
   onHide(): void;
+  /** The dialog is gone. */
+  onExited?(): void;
 }
 
 /** Centered yes/no dialog for destructive actions (deleting a track or playlist, removing a playlist item). */
@@ -24,11 +26,13 @@ export default function ConfirmModal({
   busy = false,
   onConfirm,
   onHide,
+  onExited,
 }: Props) {
+  const titleId = useId();
   return (
-    <Modal show={show} onHide={busy ? undefined : onHide} centered>
+    <Modal show={show} onHide={busy ? undefined : onHide} onExited={onExited} centered aria-labelledby={titleId}>
       <Modal.Header closeButton={!busy}>
-        <Modal.Title as="h5">{title}</Modal.Title>
+        <Modal.Title as="h5" id={titleId}>{title}</Modal.Title>
       </Modal.Header>
       <Modal.Body>{children}</Modal.Body>
       <Modal.Footer>

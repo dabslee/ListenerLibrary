@@ -33,6 +33,16 @@ export const logout = () => api.post<{ status: string }>('/api/auth/logout/');
 export const register = (username: string, password1: string, password2: string) =>
   api.post<{ user: User }>('/api/auth/register/', { username, password1, password2 }, { quiet401: true });
 export const getProfile = () => api.get<ProfileInfo>('/api/profile/');
+const pictureForm = (picture: Blob) => {
+  const form = new FormData();
+  form.append('picture', picture, picture instanceof File ? picture.name : 'picture.jpg');
+  return form;
+};
+export const uploadAvatar = (picture: Blob) => api.post<{ user: User }>('/api/profile/avatar/', pictureForm(picture));
+export const deleteAvatar = () => api.del<{ user: User }>('/api/profile/avatar/');
+export const uploadBackground = (picture: Blob) => api.post<{ user: User }>('/api/profile/background/', pictureForm(picture));
+export const deleteBackground = () => api.del<{ user: User }>('/api/profile/background/');
+export const putAppearance = (appearance: object) => api.put<{ success: true }>('/api/profile/appearance/', { appearance });
 
 // --- Tracks ---
 export type TrackSort = 'name' | 'last_played' | 'last_modified';
@@ -127,9 +137,10 @@ export const updatePlaylist = (id: number, form: FormData) =>
 export const deletePlaylist = (id: number) => api.del<{ status: string }>(`/api/playlists/${id}/`);
 export const reorderPlaylist = (id: number, trackIds: number[]) =>
   api.post<{ status: string }>(`/api/playlists/${id}/reorder/`, { track_ids: trackIds });
-export const togglePlaylistTrack = (playlistId: number, trackId: number) =>
+export const togglePlaylistTrack = (playlistId: number, trackId: number, action: 'add' | 'remove') =>
   api.post<{ status: string; action: 'added' | 'removed'; message: string }>(`/api/playlists/${playlistId}/tracks/`, {
     track_id: trackId,
+    action,
   });
 export const removePlaylistTrack = (playlistId: number, trackId: number) =>
   api.del<{ status: string; message: string }>(`/api/playlists/${playlistId}/tracks/${trackId}/`);

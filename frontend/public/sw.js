@@ -188,6 +188,18 @@ self.addEventListener('activate', function (event) {
         // Drops the previous shell versions and the old template frontend's
         // caches; artwork and API data are kept.
         const keys = await caches.keys();
+        // The font picked on the Appearance page was cached when it was first
+        // used: take it along, since an open page won't ask for it again.
+        const shell = await caches.open(SHELL_CACHE);
+        await Promise.all(keys.filter(function (key) {
+            return key.startsWith('ll-shell-') && key !== SHELL_CACHE;
+        }).map(async function (key) {
+            const old = await caches.open(key);
+            const fonts = (await old.keys()).filter(function (r) { return /\/static\/assets\/[^/]+\.woff2$/.test(r.url); });
+            await Promise.all(fonts.map(async function (r) {
+                if (!(await shell.match(r))) await shell.put(r, await old.match(r));
+            }));
+        }).map(function (p) { return p.catch(function () { /* ignore */ }); }));
         await Promise.all(keys.map(function (key) {
             if (key !== SHELL_CACHE && key !== MEDIA_CACHE && key !== API_CACHE) {
                 return caches.delete(key);

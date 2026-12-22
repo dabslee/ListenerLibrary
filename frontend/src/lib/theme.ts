@@ -1,97 +1,44 @@
-// Color theme (themes.css keys off html[data-theme]). The choice is kept in
-// localStorage 'theme'; index.html applies it before first paint, and this
-// module keeps the page and every theme control in sync with it. "System"
-// (also what applies until a choice is made) follows the device's light or
-// dark setting.
-
-import { useSyncExternalStore } from 'react';
+// Color themes: the palettes in themes.css, which keys off html[data-theme].
+// Which one is chosen is part of the look (lib/look.ts); this module knows
+// the palettes and puts one on the page. index.html does the same before the
+// first paint.
 
 export const THEMES = [
   { value: 'system', label: 'System' },
   { value: 'light', label: 'Light' },
-  { value: 'dark', label: 'Dark' },
   { value: 'light-blue', label: 'Light blue' },
+  { value: 'sepia', label: 'Sepia' },
+  { value: 'dark', label: 'Dark' },
   { value: 'dark-blue', label: 'Dark blue' },
+  { value: 'black', label: 'Black' },
 ] as const;
 
 export type Theme = (typeof THEMES)[number]['value'];
+export type Palette = Exclude<Theme, 'system'>;
 
-const STORAGE_KEY = 'theme';
-const DEFAULT_THEME: Theme = 'system';
+const DARK: readonly Theme[] = ['dark', 'dark-blue', 'black'];
 
-function isTheme(value: unknown): value is Theme {
-  return THEMES.some((t) => t.value === value);
-}
-
-function readStoredTheme(): Theme {
-  try {
-    const saved = localStorage.getItem(STORAGE_KEY);
-    return isTheme(saved) ? saved : DEFAULT_THEME;
-  } catch {
-    return DEFAULT_THEME;
-  }
-}
+export const isDark = (theme: Theme): boolean => DARK.includes(theme);
 
 const darkQuery = typeof window !== 'undefined' && window.matchMedia ? window.matchMedia('(prefers-color-scheme: dark)') : null;
 
-/** The palette a choice shows right now. */
-function resolveTheme(theme: Theme): Exclude<Theme, 'system'> {
-  if (theme !== 'system') return theme;
-  return darkQuery?.matches ? 'dark' : 'light';
+/** Light or dark, as the device is set right now. */
+export const deviceTheme = (): 'light' | 'dark' => (darkQuery?.matches ? 'dark' : 'light');
+
+/** Called when the device switches between light and dark. */
+export function onDeviceTheme(fn: () => void): void {
+  darkQuery?.addEventListener?.('change', fn);
 }
 
-let current: Theme = readStoredTheme();
-const listeners = new Set<() => void>();
+/** The palette a choice shows right now. */
+export const resolveTheme = (theme: Theme): Palette => (theme === 'system' ? deviceTheme() : theme);
 
 // The same three steps as the inline script in index.html.
-function paint() {
+export function paintTheme(theme: Theme): void {
   const root = document.documentElement;
-  const resolved = resolveTheme(current);
-  root.setAttribute('data-theme', resolved);
-  root.setAttribute('data-bs-theme', resolved.startsWith('dark') ? 'dark' : 'light');
+  const palette = resolveTheme(theme);
+  root.setAttribute('data-theme', palette);
+  root.setAttribute('data-bs-theme', isDark(palette) ? 'dark' : 'light');
   const color = getComputedStyle(root).getPropertyValue('--ll-bg').trim();
   if (color) document.querySelector('meta[name="theme-color"]')?.setAttribute('content', color);
-}
-
-function apply(theme: Theme) {
-  current = theme;
-  paint();
-  listeners.forEach((fn) => fn());
-}
-
-// The device switched between light and dark.
-darkQuery?.addEventListener?.('change', () => {
-  if (current === 'system') paint();
-});
-
-export function getTheme(): Theme {
-  return current;
-}
-
-export function setTheme(theme: Theme): void {
-  try {
-    localStorage.setItem(STORAGE_KEY, theme);
-  } catch {
-    /* storage unavailable (private mode): still switch for this page */
-  }
-  apply(theme);
-}
-
-// Follow theme changes made in other tabs (one listener while anyone subscribes).
-function onStorage(e: StorageEvent) {
-  if (e.key === STORAGE_KEY) apply(readStoredTheme());
-}
-
-function subscribe(fn: () => void): () => void {
-  if (listeners.size === 0) window.addEventListener('storage', onStorage);
-  listeners.add(fn);
-  return () => {
-    listeners.delete(fn);
-    if (listeners.size === 0) window.removeEventListener('storage', onStorage);
-  };
-}
-
-/** The chosen theme plus a setter that persists and applies it. */
-export function useTheme(): [Theme, (theme: Theme) => void] {
-  return [useSyncExternalStore(subscribe, getTheme), setTheme];
 }

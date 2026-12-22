@@ -24,7 +24,7 @@ interface Props {
 
 export default function TranscriptSearch({ playlistId, inPlaylists, onPick, pill }: Props) {
   const [query, setQuery] = useState('');
-  const [results, setResults] = useState<TranscriptSearchHit[] | null>(null);
+  const [results, setResults] = useState<TranscriptSearchHit[] | 'failed' | null>(null);
   const [open, setOpen] = useState(false);
   const boxRef = useRef<HTMLDivElement>(null);
 
@@ -44,6 +44,8 @@ export default function TranscriptSearch({ playlistId, inPlaylists, onPick, pill
         .catch((err: unknown) => {
           if (err instanceof DOMException && err.name === 'AbortError') return;
           console.error('Error fetching transcripts:', err);
+          setResults('failed');
+          setOpen(true);
         });
     }, SEARCH_DEBOUNCE_MS);
     return () => {
@@ -86,7 +88,9 @@ export default function TranscriptSearch({ playlistId, inPlaylists, onPick, pill
       </div>
       {open && results && (
         <div className="dropdown-menu show p-2 end-0" style={{ width: 'max(100%, min(420px, 92vw))', left: 'auto', maxHeight: 360, overflowY: 'auto' }}>
-          {results.length === 0 ? (
+          {results === 'failed' ? (
+            <div className="text-muted p-2">The search didn't work. Check your connection and try again.</div>
+          ) : results.length === 0 ? (
             <div className="text-muted p-2">No transcript has those words.</div>
           ) : (
             <TranscriptHits

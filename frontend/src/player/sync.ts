@@ -101,7 +101,10 @@ export async function writeCapture(userId: string, c: Capture): Promise<boolean>
 /** Queue a "mark as played/unplayed" on-device; resolves false if IndexedDB is unavailable. */
 export async function writeMark(userId: string, trackId: number, position: number, recordedAt: number): Promise<boolean> {
   try {
-    await db.putSync({ key: podcastKey(trackId), userId, trackId, position, recordedAt, synced: false, markOnly: true });
+    // Listening that wasn't reported yet still has to count as listening.
+    const queued = await db.getSync(podcastKey(trackId));
+    const markOnly = !(queued && queued.userId === userId && !queued.synced && !(queued as PodcastSyncRecord).markOnly);
+    await db.putSync({ key: podcastKey(trackId), userId, trackId, position, recordedAt, synced: false, markOnly });
     return true;
   } catch {
     return false;

@@ -98,7 +98,7 @@ export function TranscriptActionsDropdown({ trackId, status, exportUrl, showEdit
         )}
         {canExport && (
           <Dropdown.Item href={exportUrl || transcriptExportUrl(trackId)}>
-            <i className="fas fa-file-export me-2"></i>Export transcript SRT
+            <i className="fas fa-file-export me-2"></i>Download transcript (.srt)
           </Dropdown.Item>
         )}
         {canCancel && (
@@ -137,7 +137,7 @@ export function TranscriptMenuItems({
   if (status === 'completed') {
     return (
       <a className="list-group-item list-group-item-action" href={transcriptExportUrl(trackId)} onClick={onNavigate}>
-        <i className="fas fa-file-export me-2"></i> Export transcript SRT
+        <i className="fas fa-file-export me-2"></i> Download transcript (.srt)
       </a>
     );
   }

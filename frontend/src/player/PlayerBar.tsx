@@ -38,9 +38,10 @@ export default function PlayerBar() {
             ) : (
               <>
                 <div id="player-track-artist">
-                  <ArtistLink artist={track.artist} />
+                  <ArtistLink artist={track.artist} linked={track.is_owner !== false} />
                 </div>
-                {playlist && (
+                {/* A podcast's artist is often the show itself. */}
+                {playlist && playlist.name !== track.artist && (
                   <div id="player-playlist-info" className="wide-only">
                     <Link id="player-playlist-name" className="plain-link" to={`/playlists/${playlist.id}/`} title="Go to playlist">
                       {playlist.name}

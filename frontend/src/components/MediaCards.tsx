@@ -5,7 +5,7 @@ import { Link } from 'react-router';
 import type { ContinueItem, PlaylistSummary, Track } from '../api/types';
 import { formatLong } from '../lib/format';
 import { countLabel, isSpoken, kindLabel } from '../lib/media';
-import { usePlayer, usePlayerTime } from '../player/context';
+import { usePlayer, usePlayerTime, type PlayableTrack } from '../player/context';
 import { usePlaylistPlayback } from '../player/usePlaylistPlayback';
 import CoverArt from './CoverArt';
 import { Meter } from './PageParts';
@@ -93,18 +93,27 @@ function LiveContinueProgress({ item }: { item: ContinueItem }) {
   return <ContinueProgress item={item} position={usePlayerTime().position} />;
 }
 
+/** The same book at the chapter in the player, which moves on while the page is open. */
+function atChapter(item: ContinueItem, queue: readonly PlayableTrack[], index: number): ContinueItem {
+  const sum = (tracks: readonly PlayableTrack[]) => tracks.reduce((total, t) => total + (t.duration || 0), 0);
+  const track = { ...item.track, id: queue[index].id, position: 0 };
+  return { ...item, track, book: { chapter: index + 1, chapter_count: queue.length, elapsed: sum(queue.slice(0, index)), duration: sum(queue) } };
+}
+
 /** Something part-way through: one tap carries on. */
-export function ContinueCard({ item }: { item: ContinueItem }) {
-  const { track, playlist, book } = item;
-  const { currentTrack, isPlaying, getPodcastPosition, toggleIfCurrent, playTrack } = usePlayer();
+export function ContinueCard({ item: saved }: { item: ContinueItem }) {
+  const { currentTrack, isPlaying, ended, getPodcastPosition, toggleIfCurrent, playTrack, queue, queueIndex, playingQueued } = usePlayer();
   const playback = usePlaylistPlayback();
+  const bookLoaded = saved.book && playback.isCurrent(saved.playlist?.id) && !playingQueued && queue[queueIndex];
+  const item = bookLoaded ? atChapter(saved, queue, queueIndex) : saved;
+  const { track, playlist, book } = item;
   const current = currentTrack?.id === track.id;
   const title = book && playlist ? playlist.name : track.name;
   let subtitle: ReactNode = track.artist;
   if (!book && playlist) subtitle = playlist.name;
 
   const activate = () => {
-    if (toggleIfCurrent(track.id)) return;
+    if (!(book && ended) && toggleIfCurrent(track.id)) return;
     if (playlist) void playback.toggle(playlist, track.id);
     else playTrack(track);
   };

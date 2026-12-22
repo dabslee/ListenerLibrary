@@ -180,7 +180,7 @@ export default function PlaylistsPage() {
       </div>
 
       <FilterBar
-        search={<SearchBox id="playlist-search-input" label="Search by name" value={searchInput} onChange={setSearchInput} />}
+        search={<SearchBox id="playlist-search-input" label="Search by name or artist" value={searchInput} onChange={setSearchInput} />}
         type={<TypeChips value={kind} onChange={(k) => updateParams({ kind: k })} />}
         activeCount={[owner, artist, sort !== DEFAULT_SORT].filter(Boolean).length}
       >

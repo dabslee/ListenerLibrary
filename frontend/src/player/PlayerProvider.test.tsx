@@ -141,11 +141,13 @@ describe('PlayerProvider', () => {
     expect(screen.getByText('Mix')).toBeTruthy();
     const next = document.getElementById('next-track-btn') as HTMLButtonElement;
     const prev = document.getElementById('prev-track-btn') as HTMLButtonElement;
-    expect(prev.disabled).toBe(true);
+    // On the first song it goes back to its start.
+    expect(prev.disabled).toBe(false);
     act(() => next.click());
     expect(screen.getByText('Second Song')).toBeTruthy();
     expect(next.disabled).toBe(true);
-    expect(prev.disabled).toBe(false);
+    act(() => prev.click());
+    expect(screen.getByText('First Song')).toBeTruthy();
   });
 
   it('pauses on the play/pause button and renders the full-screen page', async () => {

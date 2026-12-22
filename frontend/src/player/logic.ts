@@ -233,22 +233,35 @@ export function startWith(items: readonly PlayableTrack[], id: number | null | u
   return first ? [first, ...items.filter((t) => t !== first)] : [...items];
 }
 
-/**
- * Where to pick a podcast or audiobook playlist up again: the track played
- * last or, once that is finished, the one after it. Null when nothing has
- * been played yet, or the last track is finished.
- */
-export function resumeIndex(
-  items: ReadonlyArray<{ last_played: string | null; duration: number }>,
-  positionOf: (index: number) => number,
-): number | null {
+/** The track of a playlist that was played last, or -1. */
+export function lastPlayedIndex(items: ReadonlyArray<{ last_played?: string | null }>): number {
   let latest = -1;
   items.forEach((t, i) => {
     if (t.last_played && (latest < 0 || t.last_played > items[latest].last_played!)) latest = i;
   });
+  return latest;
+}
+
+/**
+ * Where to pick a podcast or audiobook playlist up again: the track played
+ * last or, once that is finished, the next one. Tracks marked as played
+ * without having been played are skipped; ones heard before aren't, so a
+ * book can be listened to again. Null when nothing has been played yet, or
+ * nothing is left. `latest` is for when more is known than `items` say: the
+ * track in the player. (The server's _next_chapter follows the same rule.)
+ */
+export function resumeIndex(
+  items: ReadonlyArray<{ last_played: string | null; duration: number }>,
+  positionOf: (index: number) => number,
+  latest = lastPlayedIndex(items),
+): number | null {
   if (latest < 0) return null;
-  if (!isFinished(positionOf(latest), items[latest].duration)) return latest;
-  return latest + 1 < items.length ? latest + 1 : null;
+  const finished = (i: number) => isFinished(positionOf(i), items[i].duration);
+  if (!finished(latest)) return latest;
+  for (let i = latest + 1; i < items.length; i++) {
+    if (items[i].last_played || !finished(i)) return i;
+  }
+  return null;
 }
 
 // --- cross-device sync ---

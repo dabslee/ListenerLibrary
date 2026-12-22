@@ -8,6 +8,7 @@ import { usePlayer, useSleepTimerControls } from './context';
 import { formatCountdown } from './logic';
 
 const PRESETS = [5, 10, 15, 30, 45, 60];
+const MAX_MINUTES = 24 * 60;
 const EXTEND_MINUTES = 5;
 
 export default function SleepTimerModal({ show, onHide }: { show: boolean; onHide: () => void }) {
@@ -19,8 +20,8 @@ export default function SleepTimerModal({ show, onHide }: { show: boolean; onHid
   const endLabel = currentTrack?.type === 'audiobook' ? 'End of chapter' : currentTrack?.type === 'podcast' ? 'End of episode' : 'End of track';
 
   const begin = (value: number) => {
-    if (isNaN(value) || value <= 0) {
-      toast('Please enter a valid number of minutes.', 'error');
+    if (!Number.isInteger(value) || value < 1 || value > MAX_MINUTES) {
+      toast(`Enter a whole number of minutes, up to ${MAX_MINUTES}.`, 'error');
       return;
     }
     start(value);
@@ -43,13 +44,15 @@ export default function SleepTimerModal({ show, onHide }: { show: boolean; onHid
               {formatCountdown(state.remainingMs)}
             </p>
             <div className="d-flex flex-wrap justify-content-center gap-2">
-              <button
-                type="button"
-                className="btn btn-secondary"
-                onClick={() => start(Math.ceil(state.remainingMs / 60_000) + EXTEND_MINUTES)}
-              >
-                Add {EXTEND_MINUTES} min
-              </button>
+              {!state.paused && (
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  onClick={() => start(Math.ceil(state.remainingMs / 60_000) + EXTEND_MINUTES)}
+                >
+                  Add {EXTEND_MINUTES} min
+                </button>
+              )}
               <button type="button" className="btn btn-secondary" id="pause-resume-sleep-timer" onClick={togglePause}>
                 {state.paused ? 'Resume' : 'Pause'}
               </button>
@@ -94,7 +97,7 @@ export default function SleepTimerModal({ show, onHide }: { show: boolean; onHid
               noValidate
               onSubmit={(e) => {
                 e.preventDefault();
-                begin(parseInt(minutes, 10));
+                begin(Number(minutes));
               }}
             >
               <input
@@ -104,6 +107,7 @@ export default function SleepTimerModal({ show, onHide }: { show: boolean; onHid
                 className="form-control"
                 placeholder="Other number of minutes"
                 min="1"
+                max={MAX_MINUTES}
                 value={minutes}
                 onChange={(e) => setMinutes(e.target.value)}
                 aria-label="Minutes"

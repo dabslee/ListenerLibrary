@@ -20,6 +20,8 @@ export type PlayableTrack = Pick<Track, 'id' | 'name' | 'artist' | 'type' | 'dur
    * progress; without it the player falls back to heuristics.
    */
   position_recorded_at_ms?: number | null;
+  /** False for a track someone shared. */
+  is_owner?: boolean;
 };
 
 export interface PlayOptions {
@@ -83,6 +85,12 @@ export interface PlayerApi {
   volume: number;
   muted: boolean;
   hasPrev: boolean;
+  /** False for podcasts and books, which play in order. */
+  canShuffle: boolean;
+  /** The current track was queued by hand; `queue` goes on after `queueIndex`. */
+  playingQueued: boolean;
+  /** Everything was played, up to the end of the last track: starting again starts over. */
+  ended: boolean;
   hasNext: boolean;
   /** Set while the state shown came from another device and this one hasn't taken over. */
   remoteDevice: RemoteDevice | null;
@@ -91,6 +99,8 @@ export interface PlayerApi {
   deviceName: string;
 
   // --- playback actions ---
+  /** Call before fetching something to play; the check it returns is false once something else was started. */
+  claimStart(): () => boolean;
   playTrack(track: PlayableTrack, opts?: PlayOptions): void;
   /** If the track is the one in the player, play/pause it; false when it isn't. */
   toggleIfCurrent(trackId: number): boolean;
@@ -117,6 +127,8 @@ export interface PlayerApi {
   jumpTo(index: number, list?: 'queue' | 'upNext'): void;
   /** Queue a track right after the current one, or after the others queued by hand. */
   enqueue(track: PlayableTrack, where: 'next' | 'last'): void;
+  /** Tell the player what is in a playlist now, in case it is playing it. */
+  syncPlaylist(playlist: PlaylistRef, items: readonly PlayableTrack[]): void;
   removeFromUpNext(index: number): void;
   clearUpNext(): void;
   /** Mark a podcast episode or chapter as played (or not started). */
@@ -136,6 +148,7 @@ export interface PlayerApi {
 /** The playback actions alone. All stable: the value never changes. */
 export type PlayerActions = Pick<
   PlayerApi,
+  | 'claimStart'
   | 'playTrack'
   | 'toggleIfCurrent'
   | 'playPlaylist'
@@ -155,6 +168,7 @@ export type PlayerActions = Pick<
   | 'jumpTo'
   | 'enqueue'
   | 'removeFromUpNext'
+  | 'syncPlaylist'
   | 'clearUpNext'
   | 'markPlayed'
 >;

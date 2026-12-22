@@ -40,6 +40,40 @@ class LibraryCase(ApiTestCase):
 
 
 class HomeTest(LibraryCase):
+    def test_a_chapter_in_another_playlist_too_stays_with_its_book(self):
+        chapters = [self.track(f'Chapter {i}', type='audiobook') for i in range(1, 5)]
+        self.playlist('Favorites', [self.track('Song'), chapters[2]])
+        self.playlist('Best chapter', [chapters[2]])
+        book = self.playlist('Book', chapters)
+        self.listened(chapters[2], 1, position=600)
+        entry = self.client.get('/api/home/').json()['continue_listening'][0]
+        self.assertEqual(entry['playlist']['id'], book.id)
+        self.assertEqual(entry['book']['chapter'], 4)
+
+    def test_a_long_book_does_not_hide_what_was_played_before_it(self):
+        chapters = [self.track(f'Chapter {i}', type='audiobook') for i in range(130)]
+        self.playlist('Long book', chapters)
+        for i, chapter in enumerate(chapters):
+            self.listened(chapter, 200 - i, position=600)
+        episode = self.track('Episode', type='podcast')
+        self.listened(episode, 500, position=100)
+        entries = self.client.get('/api/home/').json()['continue_listening']
+        self.assertEqual([e['track']['id'] for e in entries], [episode.id])
+
+    def test_a_book_skips_chapters_marked_as_played_but_can_be_heard_again(self):
+        chapters = [self.track(f'Chapter {i}', type='audiobook') for i in range(1, 5)]
+        self.playlist('Book', chapters)
+        self.listened(chapters[0], 1, position=600)
+        for marked in chapters[1:3]:
+            PodcastProgress.objects.create(user=self.user, track=marked, position=600, recorded_at=self.now)
+
+        def chapter():
+            return self.client.get('/api/home/').json()['continue_listening'][0]['book']['chapter']
+
+        self.assertEqual(chapter(), 4)
+        UserTrackLastPlayed.objects.create(user=self.user, track=chapters[1], last_played=self.now - timedelta(days=90))
+        self.assertEqual(chapter(), 2)
+
     def test_requires_login(self):
         self.client.logout()
         self.assertEqual(self.client.get('/api/home/').status_code, 401)

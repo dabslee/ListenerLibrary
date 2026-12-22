@@ -75,7 +75,7 @@ describe('offline guest (no cached user)', () => {
   it('still sends a logged-out user to /login/ while online', async () => {
     getSession.mockResolvedValue({ authenticated: false, user: null });
     renderAt('/downloads/');
-    expect(await screen.findByRole('heading', { name: 'Log In' })).toBeTruthy();
+    expect(await screen.findByRole('heading', { name: 'Log in' })).toBeTruthy();
   });
 
   it('keeps the cached user on an offline launch', async () => {

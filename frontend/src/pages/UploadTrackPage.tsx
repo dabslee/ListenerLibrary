@@ -13,11 +13,15 @@ import { useToast } from '../components/Toasts';
 import FieldErrors from '../components/FieldErrors';
 import TrackFields, { summaryErrors, type TrackFieldValues } from '../components/tracks/TrackFields';
 import { sortPlaylists } from '../components/tracks/playlistSort';
+import { useGoBack } from '../lib/useGoBack';
+import { CANCELS_UPLOAD, useLeaveWarning } from '../lib/useLeaveWarning';
+import { useShowErrors } from '../lib/useShowErrors';
 import { uploadWithProgress } from '../lib/upload';
 
 export default function UploadTrackPage() {
   const navigate = useNavigate();
   const toast = useToast();
+  const goBack = useGoBack('/tracks/');
   const [searchParams] = useSearchParams();
   const fromPlaylistParam = searchParams.get('playlist');
   const fromPlaylistId = fromPlaylistParam && /^\d+$/.test(fromPlaylistParam) ? Number(fromPlaylistParam) : null;
@@ -62,18 +66,10 @@ export default function UploadTrackPage() {
       return next;
     });
 
-  // Leaving the page cancels the upload (as a full page unload did before);
-  // warn before closing or reloading the tab mid-upload.
   useEffect(() => () => abortRef.current?.abort(), []);
-  useEffect(() => {
-    if (!uploading) return;
-    const onBeforeUnload = (e: BeforeUnloadEvent) => {
-      e.preventDefault();
-      e.returnValue = '';
-    };
-    window.addEventListener('beforeunload', onBeforeUnload);
-    return () => window.removeEventListener('beforeunload', onBeforeUnload);
-  }, [uploading]);
+  useLeaveWarning(uploading ? CANCELS_UPLOAD : file ? 'Leave without uploading this track?' : null);
+  const formRef = useRef<HTMLFormElement>(null);
+  useShowErrors(formRef, errors);
 
   const onFile = (f: File | null) => {
     setFile(f);
@@ -112,7 +108,7 @@ export default function UploadTrackPage() {
       toast('Track uploaded.', 'success');
       // Back to the playlist we came from if the track went into it.
       const backToPlaylist = fromPlaylistId != null && res?.track?.playlist_ids?.includes(fromPlaylistId);
-      navigate(backToPlaylist ? `/playlists/${fromPlaylistId}/` : '/tracks/?sort=last_modified');
+      navigate(backToPlaylist ? `/playlists/${fromPlaylistId}/` : '/tracks/?sort=last_modified', { replace: true });
     } catch (err) {
       if (controller.signal.aborted) return; // navigated away
       if (err instanceof ApiError) {
@@ -131,6 +127,12 @@ export default function UploadTrackPage() {
     }
   };
 
+  /** Stops the upload; the form stays as it is. */
+  const cancelUpload = () => {
+    abortRef.current?.abort();
+    setUploading(false);
+  };
+
   const showPlaylists = !!playlists?.length;
   // Playlist errors show under the checklist, or in the summary without it.
   const summary = useMemo(() => {
@@ -145,7 +147,7 @@ export default function UploadTrackPage() {
         <h1>Upload a track</h1>
         <Link to="/playlists/upload/">Upload an album or audiobook instead</Link>
       </div>
-      <form id="upload-form" onSubmit={(e) => void onSubmit(e)}>
+      <form id="upload-form" ref={formRef} onSubmit={(e) => void onSubmit(e)}>
         <div className="panel">
           <TrackFields
             values={values}
@@ -240,8 +242,11 @@ export default function UploadTrackPage() {
           </div>
         )}
 
-        <button type="submit" id="upload-button" className="btn btn-primary btn-lg fs-6" disabled={uploading}>
+        <button type="submit" id="upload-button" className="btn btn-primary btn-lg fs-6 me-2" disabled={uploading}>
           {uploading ? 'Uploading…' : 'Upload track'}
+        </button>
+        <button type="button" className="btn btn-secondary btn-lg fs-6" onClick={uploading ? cancelUpload : goBack}>
+          Cancel
         </button>
       </form>
     </div>

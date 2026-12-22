@@ -39,7 +39,7 @@ function LiveProgress({ track }: { track: ProgressTrack }) {
 
 export default function TrackProgress({ track }: { track: ProgressTrack }) {
   const player = usePlayer();
-  if (player.currentTrack?.id === track.id) return <LiveProgress track={track} />;
+  if (player.currentTrack?.id === track.id && !player.ended) return <LiveProgress track={track} />;
   return (
     <ProgressView
       position={player.getPodcastPosition(track.id, track.position, track.position_recorded_at_ms)}

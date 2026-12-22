@@ -21,7 +21,7 @@ function AfterLogin({ target }: { target: NextTarget }) {
 }
 
 export default function LoginPage() {
-  const { user, login } = useAuth();
+  const { user, ended, login } = useAuth();
   const offlineGuest = useOfflineGuest();
   const [params] = useSearchParams();
   const [username, setUsername] = useState('');
@@ -56,7 +56,10 @@ export default function LoginPage() {
         ListenerLibrary
       </div>
       <div className="panel">
-        <h1 className="h4 mb-3">Log In</h1>
+        <h1 className="h4 fw-bold mb-3">Log in</h1>
+        {ended === 'expired' && !offlineGuest && !errors.length && (
+          <div className="alert alert-warning" role="status">Your session ended. Log in to continue.</div>
+        )}
         {offlineGuest && (
           <div className="alert alert-warning">
             The server can't be reached right now, so logging in may not work. Tracks saved on this device are still available in{' '}
@@ -65,7 +68,7 @@ export default function LoginPage() {
         )}
         <form onSubmit={onSubmit}>
           {errors.length > 0 && (
-            <div className="alert alert-danger">
+            <div className="alert alert-danger" role="alert">
               {errors.map((m) => (
                 <p key={m} className="mb-0">
                   {m}

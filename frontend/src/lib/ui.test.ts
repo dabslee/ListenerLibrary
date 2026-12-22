@@ -48,7 +48,14 @@ describe('resumeIndex', () => {
   const items = [at('2026-01-01T00:00:00Z'), at('2026-01-02T00:00:00Z'), at(null)];
   it('goes to the track played last, or the one after it once finished', () => {
     expect(resumeIndex(items, () => 50)).toBe(1);
-    expect(resumeIndex(items, () => 100)).toBe(2);
+    expect(resumeIndex(items, (i) => (i < 2 ? 100 : 0))).toBe(2);
+  });
+  it('skips what was only marked as played, but not what is being listened to again', () => {
+    const next = [at('2026-01-02T00:00:00Z'), at(null), at(null)];
+    expect(resumeIndex(next, (i) => (i < 2 ? 100 : 0))).toBe(2);
+    expect(resumeIndex(next, () => 100)).toBeNull();
+    const again = [at('2026-01-09T00:00:00Z'), at('2026-01-02T00:00:00Z'), at('2026-01-03T00:00:00Z')];
+    expect(resumeIndex(again, () => 100)).toBe(1);
   });
   it('is null when nothing was played, or all of it was', () => {
     expect(resumeIndex([at(null)], () => 0)).toBeNull();

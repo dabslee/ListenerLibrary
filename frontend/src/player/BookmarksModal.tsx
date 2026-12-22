@@ -6,6 +6,7 @@ import { Modal } from 'react-bootstrap';
 import { ApiError } from '../api/client';
 import { createBookmark, deleteBookmark, listBookmarks, playBookmark } from '../api/endpoints';
 import type { Bookmark } from '../api/types';
+import { ErrorAlert } from '../components/PageParts';
 import { useToast } from '../components/Toasts';
 import { formatTime } from '../lib/format';
 import { usePlayer, usePlayerTime } from './context';
@@ -35,8 +36,8 @@ function CreateBookmarkForm({ onCreated }: { onCreated: (b: Bookmark) => void })
       // to the stored playback state.
       const { bookmark } = await createBookmark(
         currentTrack
-          ? { name, track_id: currentTrack.id, position, playlist_id: playlist ? playlist.id : null, shuffle }
-          : { name },
+          ? { name: name.trim() || currentTrack.name, track_id: currentTrack.id, position, playlist_id: playlist ? playlist.id : null, shuffle }
+          : { name: name.trim() || 'Bookmark' },
       );
       toast('Bookmark created.', 'success');
       onCreated(bookmark);
@@ -67,7 +68,7 @@ function CreateBookmarkForm({ onCreated }: { onCreated: (b: Bookmark) => void })
           name="name"
           type="text"
           className="form-control"
-          placeholder="Name"
+          placeholder="Name (optional)"
           maxLength={255}
           value={name}
           onChange={(e) => setName(e.target.value)}
@@ -84,6 +85,8 @@ export default function BookmarksModal({ show, onHide }: { show: boolean; onHide
   const player = usePlayer();
   const toast = useToast();
   const [bookmarks, setBookmarks] = useState<Bookmark[] | null>(null);
+  const [failed, setFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
   // The bookmark being started: further play clicks are ignored until it has loaded.
   const playingRef = useRef<number | null>(null);
   const [playingId, setPlayingId] = useState<number | null>(null);
@@ -92,6 +95,7 @@ export default function BookmarksModal({ show, onHide }: { show: boolean; onHide
   useEffect(() => {
     if (!show) return;
     let cancelled = false;
+    setFailed(false);
     listBookmarks()
       .then((list) => {
         if (!cancelled) setBookmarks(list);
@@ -99,13 +103,12 @@ export default function BookmarksModal({ show, onHide }: { show: boolean; onHide
       .catch((err) => {
         if (cancelled) return;
         console.error('Error:', err);
-        toast(errorMessage(err), 'error');
-        setBookmarks([]);
+        setFailed(true);
       });
     return () => {
       cancelled = true;
     };
-  }, [show, toast]);
+  }, [show, attempt]);
 
   const play = async (bookmark: Bookmark) => {
     if (playingRef.current !== null) return;
@@ -130,6 +133,7 @@ export default function BookmarksModal({ show, onHide }: { show: boolean; onHide
       const res = await deleteBookmark(bookmark.id);
       toast(res.message, 'success');
       setBookmarks((list) => (list ? list.filter((b) => b.id !== bookmark.id) : list));
+      document.getElementById('bookmark-name')?.focus();
     } catch (err) {
       console.error('Error:', err);
       toast(errorMessage(err), 'error');
@@ -146,7 +150,9 @@ export default function BookmarksModal({ show, onHide }: { show: boolean; onHide
       <Modal.Body>
         <CreateBookmarkForm onCreated={(b) => setBookmarks((list) => [...(list ?? []), b])} />
         <div id="bookmark-list">
-          {bookmarks === null ? (
+          {failed ? (
+            <ErrorAlert message="Your bookmarks could not be loaded." onRetry={() => setAttempt((n) => n + 1)} />
+          ) : bookmarks === null ? (
             <p className="text-muted">Loading…</p>
           ) : bookmarks.length === 0 ? (
             <p className="text-muted mb-0">No bookmarks yet. Save one to come back to a passage later.</p>

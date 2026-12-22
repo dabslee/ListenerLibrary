@@ -16,14 +16,16 @@
       // Apply the saved theme before first paint (lib/theme.ts takes over from
       // here). No choice, or "system", follows the device.
       (function () {
-        var colors = { light: '#f3f5f8', dark: '#121519', 'light-blue': '#dcebf9', 'dark-blue': '#0b1826' };
+        var colors = { light: '#f3f5f8', dark: '#121519', 'light-blue': '#dcebf9', sepia: '#f4ead7', 'dark-blue': '#0b1826', black: '#000000' };
+        var dark = ['dark', 'dark-blue', 'black'];
         var theme = null;
-        try { theme = localStorage.getItem('theme'); } catch (e) { /* storage blocked */ }
+        // 'theme' is where it was kept before lib/look.ts.
+        try { theme = (JSON.parse(localStorage.getItem('ll-look')) || { theme: localStorage.getItem('theme') }).theme; } catch (e) { /* storage blocked */ }
         if (!Object.prototype.hasOwnProperty.call(colors, theme)) {
           theme = window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
         }
         document.documentElement.setAttribute('data-theme', theme);
-        document.documentElement.setAttribute('data-bs-theme', theme.indexOf('dark') === 0 ? 'dark' : 'light');
+        document.documentElement.setAttribute('data-bs-theme', dark.indexOf(theme) >= 0 ? 'dark' : 'light');
         document.querySelector('meta[name="theme-color"]').setAttribute('content', colors[theme]);
       })();
       // iOS Safari ignores user-scalable=no, so block pinch-zoom directly.

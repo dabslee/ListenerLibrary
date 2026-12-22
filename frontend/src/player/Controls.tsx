@@ -145,8 +145,8 @@ export function RepeatButton() {
     <button
       type="button"
       id="repeat-btn"
-      className="icon-btn"
-      aria-pressed={repeat !== 'off'}
+      // The label says which of the three it is, so no aria-pressed.
+      className={`icon-btn${repeat !== 'off' ? ' on' : ''}`}
       title={REPEAT_LABEL[repeat]}
       aria-label={REPEAT_LABEL[repeat]}
       onClick={cycleRepeat}
@@ -162,7 +162,7 @@ export function RepeatButton() {
 }
 
 export function ShuffleButton() {
-  const { shuffle, toggleShuffle } = usePlayer();
+  const { shuffle, toggleShuffle, canShuffle } = usePlayer();
   return (
     <button
       type="button"
@@ -171,6 +171,7 @@ export function ShuffleButton() {
       aria-pressed={shuffle}
       title={shuffle ? 'Shuffle is on' : 'Shuffle is off'}
       aria-label="Shuffle"
+      disabled={!canShuffle}
       onClick={toggleShuffle}
     >
       <i className="fas fa-shuffle" aria-hidden="true"></i>
@@ -191,7 +192,9 @@ export function Transport({ compact = false }: { compact?: boolean }) {
   const steps = !!playlist || upNext.length > 0;
   const skips = spoken || !steps;
   return (
-    <div className="transport">
+    // After a click with the mouse Space plays and pauses, rather than pressing
+    // the same button again (a click from the keyboard has detail 0).
+    <div className="transport" onClick={(e) => e.detail > 0 && (document.activeElement as HTMLElement | null)?.blur()}>
       {!skips && (
         <span className={wide}>
           <ShuffleButton />

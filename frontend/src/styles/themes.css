@@ -1,6 +1,7 @@
 /* Color themes. Each one only sets the tokens below; everything else (our own
    components in style.css and Bootstrap's, mapped further down) reads them,
-   so a theme is one block and no component needs per-theme rules.
+   so a theme is one block and no component needs per-theme rules. The other
+   looks (surfaces, buttons, corners...) are tokens of their own: look.css.
    data-theme and data-bs-theme (Bootstrap's own light/dark switch) are set on
    <html> by index.html before first paint and by lib/theme.ts afterwards. */
 
@@ -13,8 +14,9 @@
   --ll-surface-3: #dbe1ea;
   --ll-text: #151a22;
   --ll-muted: #566072;
+  --ll-muted-strong: #3b4454;
   --ll-border: #dae0e8;
-  --ll-accent: #2b5fd9;
+  --ll-accent: #295bd0;
   --ll-accent-strong: #1f4bb3;
   --ll-on-accent: #ffffff;
   --ll-accent-soft: #e1eafc;
@@ -32,6 +34,7 @@
   --ll-surface-3: #343b45;
   --ll-text: #f0f2f5;
   --ll-muted: #a3acb9;
+  --ll-muted-strong: #c9d0da;
   --ll-border: #2c323b;
   --ll-accent: #85aeff;
   --ll-accent-strong: #a6c4ff;
@@ -51,6 +54,7 @@
   --ll-surface-3: #b5d1ec;
   --ll-text: #0c2746;
   --ll-muted: #3d5a7c;
+  --ll-muted-strong: #27425f;
   --ll-border: #b7d2eb;
   --ll-accent: #0d59b0;
   --ll-accent-strong: #094485;
@@ -70,6 +74,7 @@
   --ll-surface-3: #294766;
   --ll-text: #e8eff6;
   --ll-muted: #9db3ca;
+  --ll-muted-strong: #c5d5e6;
   --ll-border: #223c57;
   --ll-accent: #7cc4ff;
   --ll-accent-strong: #a3d6ff;
@@ -79,6 +84,46 @@
   --ll-success: #66d3a0;
   --ll-warning: #f2ba68;
   --ll-shadow: 0 10px 32px rgba(0, 8, 18, 0.55);
+}
+
+[data-theme='sepia'] {
+  color-scheme: light;
+  --ll-bg: #f4ead7;
+  --ll-surface: #fcf6ea;
+  --ll-surface-2: #e9dcc3;
+  --ll-surface-3: #dccba9;
+  --ll-text: #35291a;
+  --ll-muted: #6b5a42;
+  --ll-muted-strong: #4f402c;
+  --ll-border: #dfd0b3;
+  --ll-accent: #95480f;
+  --ll-accent-strong: #74370a;
+  --ll-on-accent: #ffffff;
+  --ll-accent-soft: #f1dfc2;
+  --ll-danger: #ab2a2a;
+  --ll-success: #3d6b2c;
+  --ll-warning: #865000;
+  --ll-shadow: 0 8px 28px rgba(77, 52, 18, 0.18);
+}
+
+[data-theme='black'] {
+  color-scheme: dark;
+  --ll-bg: #000000;
+  --ll-surface: #101113;
+  --ll-surface-2: #1d1f22;
+  --ll-surface-3: #2c2f34;
+  --ll-text: #f2f3f5;
+  --ll-muted: #a2a8b0;
+  --ll-muted-strong: #c9cdd3;
+  --ll-border: #24262a;
+  --ll-accent: #85aeff;
+  --ll-accent-strong: #a6c4ff;
+  --ll-on-accent: #0c1833;
+  --ll-accent-soft: #1b2744;
+  --ll-danger: #ff8a8f;
+  --ll-success: #62cf99;
+  --ll-warning: #f0b45c;
+  --ll-shadow: 0 10px 32px rgba(0, 0, 0, 0.7);
 }
 
 /* --- Bootstrap on the same tokens --------------------------------------- */
@@ -92,9 +137,9 @@ html[data-theme] {
   --bs-tertiary-bg: var(--ll-surface-2);
   --bs-border-color: var(--ll-border);
   --bs-border-color-translucent: var(--ll-border);
-  --bs-border-radius: 0.625rem;
-  --bs-border-radius-sm: 0.5rem;
-  --bs-border-radius-lg: 0.875rem;
+  --bs-border-radius: calc(0.625rem * var(--ll-r));
+  --bs-border-radius-sm: calc(0.5rem * var(--ll-r));
+  --bs-border-radius-lg: calc(0.875rem * var(--ll-r));
   --bs-primary: var(--ll-accent);
   --bs-link-color: var(--ll-accent);
   --bs-link-hover-color: var(--ll-accent-strong);
@@ -114,54 +159,74 @@ a:hover {
 .text-danger {
   color: var(--ll-danger) !important;
 }
+.text-warning {
+  color: var(--ll-warning) !important;
+}
+.status-badge {
+  background: color-mix(in srgb, currentColor 14%, transparent);
+}
 .text-success {
   color: var(--ll-success) !important;
 }
 
 .btn {
-  --bs-btn-border-radius: 999px;
+  --bs-btn-border-radius: var(--ll-btn-radius);
   --bs-btn-font-weight: 600;
   --bs-btn-padding-x: 1.1rem;
 }
 .btn-sm {
-  --bs-btn-border-radius: 999px;
+  --bs-btn-border-radius: var(--ll-btn-radius);
   --bs-btn-padding-x: 0.8rem;
 }
 .btn-primary {
-  --bs-btn-color: var(--ll-on-accent);
-  --bs-btn-bg: var(--ll-accent);
-  --bs-btn-border-color: var(--ll-accent);
-  --bs-btn-hover-color: var(--ll-on-accent);
-  --bs-btn-hover-bg: var(--ll-accent-strong);
-  --bs-btn-hover-border-color: var(--ll-accent-strong);
-  --bs-btn-active-color: var(--ll-on-accent);
-  --bs-btn-active-bg: var(--ll-accent-strong);
-  --bs-btn-active-border-color: var(--ll-accent-strong);
-  --bs-btn-disabled-color: var(--ll-on-accent);
-  --bs-btn-disabled-bg: var(--ll-accent);
-  --bs-btn-disabled-border-color: var(--ll-accent);
+  --bs-btn-color: var(--btn-fg);
+  --bs-btn-bg: var(--btn-bg);
+  --bs-btn-border-color: var(--btn-edge);
+  --bs-btn-hover-color: var(--btn-hover-fg);
+  --bs-btn-hover-bg: var(--btn-hover);
+  --bs-btn-hover-border-color: var(--btn-edge);
+  --bs-btn-active-color: var(--btn-hover-fg);
+  --bs-btn-active-bg: var(--btn-hover);
+  --bs-btn-active-border-color: var(--btn-edge);
+  --bs-btn-disabled-color: var(--btn-fg);
+  --bs-btn-disabled-bg: var(--btn-bg);
+  --bs-btn-disabled-border-color: var(--btn-edge);
 }
 .btn-secondary,
 .btn-outline-secondary {
   --bs-btn-color: var(--ll-text);
-  --bs-btn-bg: var(--ll-surface-2);
-  --bs-btn-border-color: transparent;
+  --bs-btn-bg: var(--btn2-bg);
+  --bs-btn-border-color: var(--btn2-edge);
   --bs-btn-hover-color: var(--ll-text);
-  --bs-btn-hover-bg: var(--ll-surface-3);
-  --bs-btn-hover-border-color: transparent;
+  --bs-btn-hover-bg: var(--btn2-hover);
+  --bs-btn-hover-border-color: var(--btn2-edge);
   --bs-btn-active-color: var(--ll-text);
-  --bs-btn-active-bg: var(--ll-surface-3);
-  --bs-btn-active-border-color: transparent;
+  --bs-btn-active-bg: var(--btn2-hover);
+  --bs-btn-active-border-color: var(--btn2-edge);
   --bs-btn-disabled-color: var(--ll-text);
-  --bs-btn-disabled-bg: var(--ll-surface-2);
-  --bs-btn-disabled-border-color: transparent;
+  --bs-btn-disabled-bg: var(--btn2-bg);
+  --bs-btn-disabled-border-color: var(--btn2-edge);
 }
 .btn-outline-secondary {
   --bs-btn-bg: transparent;
-  --bs-btn-border-color: var(--ll-border);
-  --bs-btn-hover-bg: var(--ll-surface-2);
   --bs-btn-disabled-bg: transparent;
-  --bs-btn-disabled-border-color: var(--ll-border);
+  --bs-btn-border-color: var(--ll-edge);
+  --bs-btn-hover-border-color: var(--ll-edge);
+  --bs-btn-active-border-color: var(--ll-edge);
+  --bs-btn-disabled-border-color: var(--ll-edge);
+}
+/* A tap leaves the hover state behind on a touch screen. */
+@media (hover: none) {
+  .btn-primary {
+    --bs-btn-hover-color: var(--btn-fg);
+    --bs-btn-hover-bg: var(--btn-bg);
+  }
+  .btn-secondary {
+    --bs-btn-hover-bg: var(--btn2-bg);
+  }
+  .btn-outline-secondary {
+    --bs-btn-hover-bg: transparent;
+  }
 }
 .btn-outline-primary {
   --bs-btn-color: var(--ll-accent);
@@ -172,6 +237,21 @@ a:hover {
   --bs-btn-active-color: var(--ll-on-accent);
   --bs-btn-active-bg: var(--ll-accent);
   --bs-btn-active-border-color: var(--ll-accent);
+}
+.btn-danger {
+  --bs-btn-color: var(--ll-surface);
+  --bs-btn-bg: var(--ll-danger);
+  --bs-btn-border-color: var(--ll-danger);
+  --bs-btn-hover-color: var(--ll-surface);
+  --bs-btn-hover-bg: color-mix(in srgb, var(--ll-danger) 85%, var(--ll-text));
+  --bs-btn-hover-border-color: transparent;
+  --bs-btn-active-color: var(--ll-surface);
+  --bs-btn-active-bg: color-mix(in srgb, var(--ll-danger) 80%, var(--ll-text));
+  --bs-btn-active-border-color: transparent;
+  --bs-btn-disabled-color: var(--ll-surface);
+  --bs-btn-disabled-bg: var(--ll-danger);
+  --bs-btn-disabled-border-color: var(--ll-danger);
+  background-image: var(--btn-image);
 }
 .btn-outline-danger {
   --bs-btn-color: var(--ll-danger);
@@ -184,26 +264,26 @@ a:hover {
 }
 
 .card {
-  --bs-card-bg: var(--ll-surface);
+  --bs-card-bg: var(--ll-panel);
   --bs-card-border-color: var(--ll-border);
   --bs-card-cap-bg: transparent;
 }
 .modal,
 .offcanvas {
-  --bs-modal-bg: var(--ll-surface);
+  --bs-modal-bg: var(--ll-sheet);
   --bs-modal-border-color: var(--ll-border);
   --bs-modal-header-border-color: var(--ll-border);
   --bs-modal-footer-border-color: var(--ll-border);
-  --bs-offcanvas-bg: var(--ll-surface);
+  --bs-offcanvas-bg: var(--ll-sheet);
   --bs-offcanvas-border-color: var(--ll-border);
 }
 .dropdown-menu {
-  --bs-dropdown-bg: var(--ll-surface);
+  --bs-dropdown-bg: var(--ll-menu);
   --bs-dropdown-border-color: var(--ll-border);
   --bs-dropdown-divider-bg: var(--ll-border);
   --bs-dropdown-link-color: var(--ll-text);
   --bs-dropdown-link-hover-color: var(--ll-text);
-  --bs-dropdown-link-hover-bg: var(--ll-surface-2);
+  --bs-dropdown-link-hover-bg: var(--ll-fill);
   --bs-dropdown-link-active-color: var(--ll-text);
   --bs-dropdown-link-active-bg: var(--ll-surface-3);
   --bs-dropdown-box-shadow: var(--ll-shadow);
@@ -215,7 +295,7 @@ a:hover {
   --bs-list-group-border-color: var(--ll-border);
   --bs-list-group-action-color: var(--ll-text);
   --bs-list-group-action-hover-color: var(--ll-text);
-  --bs-list-group-action-hover-bg: var(--ll-surface-2);
+  --bs-list-group-action-hover-bg: var(--ll-fill);
   --bs-list-group-action-active-color: var(--ll-text);
   --bs-list-group-action-active-bg: var(--ll-surface-3);
   --bs-list-group-disabled-bg: transparent;
@@ -239,6 +319,9 @@ a:hover {
   --bs-pagination-disabled-bg: transparent;
   --bs-pagination-disabled-color: var(--ll-muted);
   --bs-pagination-disabled-border-color: transparent;
+}
+.pagination .page-link {
+  border-radius: var(--ll-btn-radius);
 }
 .table {
   --bs-table-bg: transparent;

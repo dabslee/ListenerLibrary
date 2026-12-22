@@ -17,7 +17,7 @@ vi.mock('../api/endpoints', () => ({
   getPlaylist: vi.fn(),
 }));
 
-import { getPlayback, postPlayback } from '../api/endpoints';
+import { getPlayback, getPlaylist, postPlayback } from '../api/endpoints';
 
 const song = (id: number): PlayableTrack => ({
   id,
@@ -156,6 +156,57 @@ afterEach(() => {
 });
 
 describe('quiet pauses whose event never fires', () => {
+  it('says nothing about a broken track until the user wants to hear it', async () => {
+    await setup();
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    engine.loadPlaybackState(remoteState(song(1)), { autoplay: false });
+    audio.el.dispatchEvent(new Event('error'));
+    expect(snap.audioError).toBeNull();
+    engine.play();
+    audio.el.dispatchEvent(new Event('error'));
+    expect(snap.audioError).not.toBeNull();
+  });
+
+  it('knows when a playlist has been played to its end', async () => {
+    await setup();
+    engine.playPlaylist({ id: 5, name: 'Book' }, [song(1), song(2)], 1);
+    audio.flush();
+    expect(snap.ended).toBe(false);
+    audio.el.dispatchEvent(new Event('ended'));
+    expect(snap.ended).toBe(true);
+    engine.seek(3);
+    expect(snap.ended).toBe(false);
+  });
+
+  it('takes on changes to the playlist it is playing', async () => {
+    await setup();
+    const book = { id: 5, name: 'Mix' };
+    engine.playPlaylist(book, [song(1), song(2), song(3)], 1);
+    engine.syncPlaylist(book, [song(3), song(2), { ...song(4), name: 'New' }]);
+    expect(snap.queue.map((t) => t.id)).toEqual([3, 2, 4]);
+    expect(snap.index).toBe(1);
+    // The one playing is taken out: go on after the one before it.
+    engine.syncPlaylist({ ...book, name: 'Renamed' }, [song(3), song(4)]);
+    expect([snap.index, snap.playingQueued, snap.playlist?.name]).toEqual([0, true, 'Renamed']);
+    engine.next();
+    expect(snap.track?.id).toBe(4);
+    engine.syncPlaylist(book, [song(3), { ...song(4), type: 'podcast' }]);
+    expect(snap.track?.type).toBe('podcast');
+  });
+
+  it('pauses when another tab starts', async () => {
+    await setup();
+    engine.playTrack(song(1));
+    audio.flush();
+    const tab = new BroadcastChannel('ll-player');
+    tab.postMessage({ playing: 'someone else' });
+    await settle();
+    expect(snap.isPlaying).toBe(true);
+    tab.postMessage({ playing: `engine-test-${nextUser - 1}` });
+    await vi.waitFor(() => expect(snap.isPlaying).toBe(false));
+    tab.close();
+  });
+
   it('reports a user pause after switching tracks while playing', async () => {
     await setup();
     engine.playTrack(song(1));
@@ -506,5 +557,52 @@ describe('spoken audio', () => {
     engine.markPlayed(podcast(7), false);
     expect(engine.getPodcastPosition(7, 100)).toBe(0);
     expect(snap.track?.id).toBe(1);
+  });
+});
+
+describe('podcasts and books', () => {
+  const show = { id: 6, name: 'Show' };
+  const ids = () => snap.queue.map((t) => t.id);
+  const episodes = [1, 2, 3, 4, 5, 6, 7, 8].map((id) => podcast(id));
+
+  it('play in order whatever shuffle was set to', async () => {
+    await setup();
+    engine.playPlaylist({ id: 5, name: 'Mix' }, [song(11), song(12)]);
+    engine.toggleShuffle();
+    engine.playPlaylist(show, episodes);
+    expect([snap.shuffle, ids()]).toEqual([false, episodes.map((t) => t.id)]);
+    // Also while a song queued by hand, whose controls have shuffle, plays.
+    engine.enqueue(song(11), 'next');
+    engine.next();
+    engine.toggleShuffle();
+    expect([snap.track?.id, snap.shuffle]).toEqual([11, false]);
+    engine.next();
+    expect(snap.track?.id).toBe(2);
+  });
+
+  it('go on where they were after a reload during a track queued by hand', async () => {
+    const played = episodes.map((t, i) => ({ ...t, last_played: i === 3 ? '2026-01-02T00:00:00Z' : i === 0 ? '2026-01-01T00:00:00Z' : null }));
+    vi.mocked(getPlaylist).mockResolvedValue({ ...show, items: played } as never);
+    serverState = remoteState(song(11), { playlist: show, device_id: null as never, is_playing: false });
+    await setup();
+    await vi.waitFor(() => expect(snap.queue).toHaveLength(8));
+    expect([snap.track?.id, snap.index, snap.playingQueued]).toEqual([11, 3, true]);
+    // The same state again (a poll) changes nothing.
+    engine.loadPlaybackState(serverState!, { autoplay: false });
+    expect([snap.index, snap.playingQueued]).toEqual([3, true]);
+    engine.next();
+    expect(snap.track?.id).toBe(5);
+  });
+});
+
+describe('claimStart', () => {
+  it('is over once something else was started or asked for', async () => {
+    await setup();
+    const first = engine.claimStart();
+    expect(first()).toBe(true);
+    const second = engine.claimStart();
+    expect([first(), second()]).toEqual([false, true]);
+    engine.playTrack(song(1));
+    expect(second()).toBe(false);
   });
 });

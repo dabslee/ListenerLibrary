@@ -4,7 +4,7 @@
 // every 5 s so statuses and actions update without a reload.
 
 import { useCallback, useEffect, useState } from 'react';
-import { useSearchParams } from 'react-router';
+import { Link, useSearchParams } from 'react-router';
 import { listTranscripts } from '../api/endpoints';
 import type { Paginated, Transcript, TranscriptListItem } from '../api/types';
 import CoverArt from '../components/CoverArt';
@@ -80,7 +80,7 @@ export default function TranscriptsPage() {
       {!data ? (
         loading && <RowsSkeleton />
       ) : data.results.length === 0 ? (
-        <EmptyState icon="fa-align-left" title="No transcripts found.">
+        <EmptyState icon="fa-align-left" title="No transcripts yet">
           Add one when you upload or edit a track, then read along or search for something you heard.
         </EmptyState>
       ) : (
@@ -88,7 +88,7 @@ export default function TranscriptsPage() {
           <ul className={`track-list${loading ? ' is-refreshing' : ''}`}>
             {data.results.map(({ track, transcript }) => (
               <li key={track.id} className="track-row" data-track-id={track.id}>
-                <div className="track-body pe-2">
+                <Link to={`/track/${track.id}/edit/`} className="track-body pe-2 plain-link">
                   <CoverArt src={track.icon_url} kind={track.type} size={48} />
                   <div className="flex-grow-1 min-w-0">
                     <div className="track-name">{track.name}</div>
@@ -107,7 +107,7 @@ export default function TranscriptsPage() {
                       <span>{formatAgo(transcript.updated_at)}</span>
                     </div>
                   </div>
-                </div>
+                </Link>
                 <div className="actions-cell">
                   <TranscriptActionsDropdown
                     trackId={track.id}

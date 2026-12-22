@@ -46,6 +46,7 @@ export interface PlaylistSummary extends PlaylistRef {
   image_url: string | null;
   is_owner: boolean;
   owner_username: string;
+  owner_avatar_url?: string | null;
   track_count: number;
   total_duration: number;
   kind: PlaylistKind;
@@ -99,6 +100,11 @@ export interface StorageInfo {
 export interface User {
   id: number;
   username: string;
+  /** Profile picture; missing from a user cached before there were any. */
+  avatar_url?: string | null;
+  /** How the app looks for them (lib/look.ts); null until it was first saved. */
+  appearance?: Record<string, unknown> | null;
+  background_url?: string | null;
 }
 
 export interface SessionInfo {

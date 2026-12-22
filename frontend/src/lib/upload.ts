@@ -1,7 +1,7 @@
 // multipart upload with progress (fetch has no upload progress events).
 // Resolves with the parsed JSON body; rejects with ApiError like api.post.
 
-import { ApiError, getCsrfToken } from '../api/client';
+import { ApiError, getCsrfToken, notifyUnauthorized } from '../api/client';
 
 export interface UploadProgress {
   loaded: number;
@@ -38,11 +38,12 @@ export function uploadWithProgress<T>(
         resolve(data as T);
       } else {
         const obj = (data && typeof data === 'object' ? data : {}) as { error?: string; errors?: Record<string, string[]> };
+        if (xhr.status === 401) notifyUnauthorized();
         reject(new ApiError(xhr.status, obj.error || `Upload failed (${xhr.status})`, obj.errors || {}, data));
       }
     };
     xhr.onerror = () => reject(new ApiError(0, 'Network error during upload.'));
-    xhr.onabort = () => reject(new ApiError(0, 'Upload cancelled.'));
+    xhr.onabort = () => reject(new ApiError(0, 'Upload canceled.'));
     if (signal) signal.addEventListener('abort', () => xhr.abort(), { once: true });
     xhr.send(form);
   });

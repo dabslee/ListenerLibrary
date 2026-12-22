@@ -1,39 +1,80 @@
-// Settings: color theme, this device's name for playback handoff, and the
-// user's storage usage.
+// Settings: the user's picture, a way to the Appearance page, this device's
+// name for playback handoff, and the user's storage usage.
 
-import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ChangeEvent, type FormEvent, type ReactNode } from 'react';
 import { Link } from 'react-router';
 import { ApiError } from '../api/client';
-import { getProfile } from '../api/endpoints';
-import type { ProfileInfo } from '../api/types';
+import { deleteAvatar, getProfile, uploadAvatar } from '../api/endpoints';
+import type { ProfileInfo, User } from '../api/types';
 import { useAuth } from '../auth/AuthContext';
+import Avatar from '../components/Avatar';
 import { Meter } from '../components/PageParts';
 import { useToast } from '../components/Toasts';
 import { formatBytes } from '../lib/format';
-import { THEMES, useTheme } from '../lib/theme';
 import { usePlayer } from '../player/context';
 
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
 
-function ThemeSection() {
-  const [theme, setTheme] = useTheme();
+function ProfileSection({ user }: { user: User }) {
+  const { updateUser } = useAuth();
+  const toast = useToast();
+  const fileRef = useRef<HTMLInputElement>(null);
+  const [busy, setBusy] = useState(false);
+
+  const change = async (request: Promise<{ user: User }>, done: string) => {
+    setBusy(true);
+    try {
+      updateUser((await request).user);
+      toast(done, 'success');
+    } catch (err) {
+      toast(err instanceof ApiError ? err.message : "Couldn't reach the server. Your picture is unchanged.", 'error');
+    } finally {
+      setBusy(false);
+    }
+  };
+  const onFile = (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = ''; // so the same file can be picked again
+    if (file) void change(uploadAvatar(file), 'Profile picture saved.');
+  };
+
   return (
-    <section className="panel" aria-labelledby="theme-heading">
-      <h2 id="theme-heading">Theme</h2>
-      <div className="theme-grid" role="radiogroup" aria-labelledby="theme-heading">
-        {THEMES.map((t) => (
-          <button key={t.value} type="button" role="radio" aria-checked={theme === t.value} className="theme-option" onClick={() => setTheme(t.value)}>
-            {/* Each half is painted with its own theme's colors. */}
-            <span className="theme-swatch" aria-hidden="true">
-              {(t.value === 'system' ? ['light', 'dark'] : [t.value]).map((name) => (
-                <span key={name} data-theme={name}></span>
-              ))}
-            </span>
-            {t.label}
+    <section className="panel profile-row">
+      <Avatar name={user.username} url={user.avatar_url} size={72} />
+      <div className="min-w-0">
+        <h2 className="mb-2 text-truncate">{user.username}</h2>
+        <div className="photo-row">
+          <input ref={fileRef} id="id_avatar" type="file" accept="image/*" hidden onChange={onFile} />
+          <button type="button" className="btn btn-sm btn-secondary" disabled={busy} onClick={() => fileRef.current?.click()}>
+            {busy ? 'Saving…' : user.avatar_url ? 'Change picture' : 'Add a picture'}
           </button>
-        ))}
+          {user.avatar_url && (
+            <button
+              type="button"
+              className="btn btn-sm btn-outline-secondary"
+              disabled={busy}
+              onClick={() => void change(deleteAvatar(), 'Profile picture removed.')}
+            >
+              Remove
+            </button>
+          )}
+        </div>
+        <div className="form-text">People you share a playlist with see it too.</div>
       </div>
     </section>
+  );
+}
+
+function AppearanceLink() {
+  return (
+    <Link to="/appearance/" className="panel panel-link">
+      <i className="fas fa-palette fs-4 text-primary" aria-hidden="true"></i>
+      <div className="flex-grow-1">
+        <h2>Appearance</h2>
+        <span className="text-muted">Theme, background, buttons, font and more</span>
+      </div>
+      <i className="fas fa-chevron-right text-muted" aria-hidden="true"></i>
+    </Link>
   );
 }
 
@@ -60,7 +101,7 @@ function DeviceSection() {
         <label htmlFor="device-name" className="form-label">
           Device name
         </label>
-        <div className="input-group" style={{ maxWidth: 400 }}>
+        <div className="d-flex gap-2" style={{ maxWidth: 400 }}>
           <input
             id="device-name"
             type="text"
@@ -142,9 +183,9 @@ export default function ProfilePage() {
     <div className="page-narrow">
       <div className="page-head">
         <h1>Settings</h1>
-        <span className="text-muted">Signed in as {user?.username}</span>
       </div>
-      <ThemeSection />
+      {user && <ProfileSection user={user} />}
+      <AppearanceLink />
       <DeviceSection />
       <StorageSection />
     </div>

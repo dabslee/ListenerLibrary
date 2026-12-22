@@ -19,7 +19,7 @@ frontend/                 Vite + React + TypeScript SPA
   src/offline/            IndexedDB, downloads, offline hooks, SW registration
   src/pages/              one component per route
   src/components/         shared UI (shell/ = sidebar and tab bar, rows, cards, toasts, modals)
-  src/styles/             themes.css (color tokens per theme) + style.css
+  src/styles/             themes.css (color tokens per theme), look.css (tokens for surfaces, buttons, corners, backgrounds), style.css
 player/api.py             JSON API views
 player/serializers.py     model -> dict helpers shared by the API views
 player/spa.py             serves the SPA index.html, sw.js and manifest
@@ -57,7 +57,8 @@ working:
 | `/playlists/:id/` | Playlist detail |
 | `/playlists/:id/edit/` | Edit playlist |
 | `/downloads/` | Offline downloads |
-| `/profile/` | Settings: theme, this device's name, storage |
+| `/appearance/` | Theme, accent color, background, surfaces, buttons, corners and font |
+| `/profile/` | Settings: profile picture, this device's name, storage |
 | `/login/` | Login (`/accounts/login/` redirects here) |
 | `/register/` | Register |
 
@@ -98,6 +99,14 @@ built-in pages), `/track/<id>/stream/`, `/track/<id>/download/`,
 type TrackType = 'song' | 'podcast' | 'audiobook';
 type TranscriptStatus = 'none' | 'pending' | 'processing' | 'completed' | 'failed';
 
+interface User {
+  id: number;
+  username: string;
+  avatar_url: string | null;
+  background_url: string | null; // the picture behind the pages
+  appearance: object | null;     // the look, as lib/look.ts saves it
+}
+
 interface Track {
   id: number;
   name: string;
@@ -133,6 +142,7 @@ interface PlaylistSummary {
   image_url: string | null;
   is_owner: boolean;
   owner_username: string;
+  owner_avatar_url: string | null;
   track_count: number;
   total_duration: number;
   kind: TrackType | 'mixed' | null; // the type its tracks share; null when empty
@@ -197,11 +207,15 @@ interface StorageInfo { usage: number; limit: number; percentage: number; }
 
 | Method + path | Body | Response |
 |---|---|---|
-| `GET /api/session/` | | `{authenticated: bool, user: {id, username} \| null}`; sets the CSRF cookie |
+| `GET /api/session/` | | `{authenticated: bool, user: User \| null}`; sets the CSRF cookie |
 | `POST /api/auth/login/` | `{username, password}` | `{user}`; `400` on bad credentials |
 | `POST /api/auth/logout/` | | `{status: 'success'}` |
 | `POST /api/auth/register/` | `{username, password1, password2}` | `{user}` (logged in); `400` with field errors, or `__all__` when registration is closed by the storage cap |
-| `GET /api/profile/` | | `{user: {id, username}, storage: StorageInfo, track_count, playlist_count}` |
+| `POST /api/profile/avatar/` | multipart `picture` (an image under 10 MB; stored like covers, at most 512 px) | `{user: User}` |
+| `DELETE /api/profile/avatar/` | | `{user: User}` |
+| `POST`, `DELETE /api/profile/background/` | as for the avatar, but kept larger | `{user: User}` |
+| `PUT /api/profile/appearance/` | `{appearance}` | `{success: true}` |
+| `GET /api/profile/` | | `{user: User, storage: StorageInfo, track_count, playlist_count}` |
 
 ### Tracks
 
@@ -265,7 +279,7 @@ the old views, plus:
 | `POST /api/playlists/<id>/` | multipart `name?, image?, tracks?` (when `tracks` present it replaces the set, keeping order of tracks that stay), `track_type?` (sets the type of every track of mine in it) | `{playlist: PlaylistSummary}` (owner only) |
 | `DELETE /api/playlists/<id>/` | | `{status: 'success'}` |
 | `POST /api/playlists/<id>/reorder/` | `{track_ids: number[]}` | `{status: 'success'}` |
-| `POST /api/playlists/<id>/tracks/` | `{track_id}` toggles membership | `{status, action: 'added'\|'removed', message}` |
+| `POST /api/playlists/<id>/tracks/` | `{track_id, action?: 'add'\|'remove'}`; without `action` it toggles | `{status, action: 'added'\|'removed', message}` |
 | `DELETE /api/playlists/<id>/tracks/<track_id>/` | | `{status, message}` |
 
 `tracks` and `track_ids` take at most 5000 ids (`400` above that).
@@ -417,6 +431,28 @@ reports `is_playing` itself once audio actually starts. Recording it as
 playing up front would make the device that is really playing hand off even
 if the caller's `play()` is then refused (autoplay policy), leaving nothing
 playing anywhere.
+
+## Themes and looks
+
+The look (theme, accent, background, surfaces, buttons, corners, font, text
+size) belongs to the account:
+
+- `lib/look.ts` holds it, saves changes with `PUT /api/profile/appearance/`
+  and takes over what the server has when the session loads. `localStorage`
+  (`ll-look`) keeps a copy, for the first paint and for changes made offline,
+  which are sent when the connection returns.
+- A new account is set to Light or Dark, whichever the device used at the
+  time. Signed-out pages always follow the device.
+- `theme` (`lib/theme.ts`) is a color theme from `themes.css`, or `system`.
+  `index.html` sets it before the first paint, so it has its own copy of the
+  background colors and the list of dark themes: keep them in step.
+- Each other option is a data attribute on `<html>` whose tokens are in
+  `look.css`, so components use tokens such as `--ll-panel`, `--ll-fill` and
+  `--btn-bg` instead of looking at the options. An accent color is adjusted
+  until text in it is readable on what is behind it (`lib/accent.ts`).
+- The optional fonts (`lib/fonts.ts`) are declared from JavaScript. In a
+  stylesheet, the service worker would download all of them on every
+  install.
 
 ## Offline (PWA)
 

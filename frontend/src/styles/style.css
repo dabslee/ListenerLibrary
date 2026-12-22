@@ -6,7 +6,6 @@
   --ll-player-h: 0px;
   --ll-tabs-h: 0px;
   --ll-safe-b: env(safe-area-inset-bottom, 0px);
-  --ll-bottom: calc(var(--ll-player-h) + var(--ll-tabs-h) + var(--ll-safe-b));
   --ll-gutter: 1rem;
 }
 @media (min-width: 992px) {
@@ -15,6 +14,12 @@
   }
 }
 
+/* Bootstrap glides everywhere; a page should open where it belongs. */
+:root {
+  scroll-behavior: auto;
+  /* A row reached with Tab isn't left behind the bars. */
+  scroll-padding: 76px 0 150px;
+}
 html {
   /* No double-tap zoom on mobile (pinch is blocked in index.html). */
   touch-action: manipulation;
@@ -60,7 +65,9 @@ a.plain-link:hover {
 /* --- App shell ----------------------------------------------------------- */
 
 .app-main {
-  padding: 1rem var(--ll-gutter) calc(var(--ll-bottom) + 2.5rem);
+  /* Clear of the bars over the bottom. Added up here rather than in a token on
+     :root, where the heights .app sets don't count yet. */
+  padding: 1rem var(--ll-gutter) calc(var(--ll-player-h) + var(--ll-tabs-h) + var(--ll-safe-b) + 2.5rem);
   max-width: 1440px;
   margin: 0 auto;
 }
@@ -101,7 +108,7 @@ a.plain-link:hover {
 .brand-mark {
   width: 32px;
   height: 32px;
-  border-radius: 9px;
+  border-radius: calc(9px * var(--ll-r));
   background: #1f4bb3;
   display: grid;
   place-items: center;
@@ -124,8 +131,10 @@ a.plain-link:hover {
     flex-direction: column;
     gap: 1rem;
     padding: 1.25rem 0.75rem 0.75rem;
-    background: var(--ll-surface);
-    border-right: 1px solid var(--ll-border);
+    background: var(--ll-panel) var(--ll-panel-sheen);
+    -webkit-backdrop-filter: var(--ll-panel-filter);
+    backdrop-filter: var(--ll-panel-filter);
+    border-right: 1px solid var(--ll-panel-edge);
     z-index: 1020;
   }
 }
@@ -144,7 +153,7 @@ a.plain-link:hover {
   width: 100%;
   padding: 0.5rem 0.65rem;
   border: 0;
-  border-radius: 10px;
+  border-radius: calc(10px * var(--ll-r));
   background: none;
   color: var(--ll-muted);
   font-weight: 600;
@@ -157,11 +166,12 @@ a.plain-link:hover {
   text-align: center;
 }
 .side-link:hover {
-  background: var(--ll-surface-2);
+  background: var(--ll-fill);
   color: var(--ll-text);
 }
 .side-link.active {
   background: var(--ll-accent-soft);
+  background: color-mix(in srgb, var(--ll-accent) 16%, transparent);
   color: var(--ll-text);
 }
 .side-link.active i {
@@ -196,7 +206,17 @@ a.plain-link:hover {
   align-items: center;
   gap: 0.5rem;
   padding: calc(0.5rem + env(safe-area-inset-top, 0px)) var(--ll-gutter) 0.5rem;
-  background: var(--ll-bg);
+  background: var(--ll-topbar) var(--ll-bar-sheen);
+  -webkit-backdrop-filter: var(--ll-topbar-filter);
+  backdrop-filter: var(--ll-topbar-filter);
+}
+/* Its menu goes over the bars at the bottom, which can be close (a phone on its side). */
+.topbar:has(.dropdown-menu.show) {
+  z-index: 1035;
+}
+.topbar .dropdown-menu {
+  max-height: calc(100dvh - 72px);
+  overflow-y: auto;
 }
 @media (min-width: 992px) {
   .app.has-sidebar .topbar {
@@ -211,8 +231,10 @@ a.plain-link:hover {
   display: flex;
   height: calc(var(--ll-tabs-h) + var(--ll-safe-b));
   padding-bottom: var(--ll-safe-b);
-  background: var(--ll-surface);
-  border-top: 1px solid var(--ll-border);
+  background: var(--ll-panel) var(--ll-bar-sheen);
+  -webkit-backdrop-filter: var(--ll-panel-filter);
+  backdrop-filter: var(--ll-panel-filter);
+  border-top: 1px solid var(--ll-panel-edge);
 }
 @media (min-width: 992px) {
   .tabbar {
@@ -228,7 +250,8 @@ a.plain-link:hover {
   justify-content: center;
   gap: 3px;
   color: var(--ll-muted);
-  font-size: 0.6875rem;
+  /* Not with the text size: five labels have to fit. */
+  font-size: 11px;
   font-weight: 600;
   text-decoration: none;
 }
@@ -251,14 +274,14 @@ a.plain-link:hover {
   color: var(--ll-text);
   font-weight: 600;
   padding: 0.35rem;
-  border-radius: 10px;
+  border-radius: calc(10px * var(--ll-r));
   text-align: left;
 }
 .sidebar .account-toggle {
   width: 100%;
 }
 .sidebar .account-toggle:hover {
-  background: var(--ll-surface-2);
+  background: var(--ll-fill);
 }
 .avatar {
   width: 32px;
@@ -266,12 +289,19 @@ a.plain-link:hover {
   border-radius: 50%;
   background: var(--ll-accent-soft);
   color: var(--ll-accent);
-  display: grid;
+  display: inline-grid;
   place-items: center;
+  vertical-align: middle;
   font-size: 0.85rem;
   font-weight: 700;
   text-transform: uppercase;
   flex-shrink: 0;
+  overflow: hidden;
+}
+.avatar img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
 }
 .dropdown-item > i {
   width: 1.25rem;
@@ -290,7 +320,7 @@ a.plain-link:hover {
   align-items: center;
   gap: 0.4rem;
   border: 0;
-  border-radius: 999px;
+  border-radius: var(--ll-btn-radius);
   padding: 0.3rem 0.75rem;
   background: var(--ll-accent-soft);
   color: var(--ll-text);
@@ -352,22 +382,36 @@ a.plain-link:hover {
   padding: 3px;
   margin: -3px;
 }
+/* On a phone they scroll off the edge of the screen, not off an invisible one. */
+@media (max-width: 767.98px) {
+  .app-main > .chips,
+  .filters .chips {
+    margin-inline: calc(var(--ll-gutter) * -1);
+    padding-inline: var(--ll-gutter);
+  }
+}
 .chip {
   flex-shrink: 0;
-  border: 0;
-  border-radius: 999px;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  border: 1px solid var(--btn2-edge);
+  box-shadow: var(--btn2-shadow);
+  border-radius: var(--ll-btn-radius);
   padding: 0.4rem 0.9rem;
-  background: var(--ll-surface-2);
+  background: var(--btn2-bg) var(--btn2-image);
   color: var(--ll-text);
   font-size: 0.875rem;
   font-weight: 600;
   text-decoration: none;
 }
 .chip:hover {
-  background: var(--ll-surface-3);
+  background-color: var(--btn2-hover);
   color: var(--ll-text);
 }
 .chip[aria-pressed='true'] {
+  border-color: var(--ll-text);
   background: var(--ll-text);
   color: var(--ll-bg);
 }
@@ -386,7 +430,7 @@ a.plain-link:hover {
 }
 .search-box .form-control {
   padding-left: 2.6rem;
-  border-radius: 999px;
+  border-radius: var(--ll-btn-radius);
 }
 .search-box .form-control::-webkit-search-cancel-button {
   cursor: pointer;
@@ -459,7 +503,7 @@ a.plain-link:hover {
 }
 
 .skeleton {
-  border-radius: 8px;
+  border-radius: calc(8px * var(--ll-r));
   background: var(--ll-surface-2);
   animation: ll-pulse 1.4s ease-in-out infinite;
 }
@@ -498,7 +542,7 @@ a.plain-link:hover {
   height: 40px;
   padding: 0;
   border: 0;
-  border-radius: 50%;
+  border-radius: var(--ll-play-radius);
   background: none;
   color: var(--ll-muted);
   font-size: 1rem;
@@ -506,7 +550,9 @@ a.plain-link:hover {
   transition: background-color 0.12s, color 0.12s;
 }
 .icon-btn:hover:not(:disabled) {
-  background: var(--ll-surface-2);
+  background: var(--ll-fill);
+}
+.icon-btn:hover:not(:disabled, .on, [aria-pressed='true']) {
   color: var(--ll-text);
 }
 .icon-btn[aria-pressed='true'],
@@ -526,7 +572,7 @@ a.plain-link:hover {
   display: block;
   flex-shrink: 0;
   overflow: hidden;
-  border-radius: 6px;
+  border-radius: calc(6px * var(--ll-r));
   background: var(--ll-surface-3);
   color: var(--ll-muted);
 }
@@ -592,7 +638,7 @@ a.plain-link:hover {
 .media-card .cover {
   width: 100%;
   aspect-ratio: 1;
-  border-radius: 10px;
+  border-radius: calc(10px * var(--ll-r));
 }
 .media-card-text {
   margin-top: 0.6rem;
@@ -613,7 +659,7 @@ a.plain-link:hover {
   content: '';
   position: absolute;
   inset: 0;
-  border-radius: 10px;
+  border-radius: calc(10px * var(--ll-r));
 }
 .media-card-title:focus-visible {
   outline: 0;
@@ -640,14 +686,18 @@ a.plain-link:hover {
   flex-shrink: 0;
   width: 44px;
   height: 44px;
-  border: 0;
-  border-radius: 50%;
-  background: var(--ll-accent);
-  color: var(--ll-on-accent);
+  border: 1px solid var(--btn-edge);
+  border-radius: var(--ll-play-radius);
+  background: var(--btn-bg) var(--btn-image);
+  color: var(--btn-fg);
+  box-shadow: var(--btn-shadow);
   transition: background-color 0.12s, transform 0.12s, opacity 0.12s;
 }
-.play-fab:hover {
-  background: var(--ll-accent-strong);
+@media (hover: hover) {
+  .play-fab:hover {
+    background-color: var(--btn-hover);
+    color: var(--btn-hover-fg);
+  }
 }
 .play-fab:active {
   transform: scale(0.95);
@@ -661,7 +711,7 @@ a.plain-link:hover {
   right: 8px;
   /* Bottom corner of the square cover, whatever the text below it. */
   top: calc(100cqw - 52px);
-  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.35);
+  box-shadow: var(--btn-shadow), 0 4px 14px rgba(0, 0, 0, 0.35);
 }
 .media-card {
   container-type: inline-size;
@@ -692,13 +742,16 @@ a.plain-link:hover {
   gap: 0.9rem;
   min-width: 0;
   padding: 0.75rem;
-  border-radius: 14px;
-  background: var(--ll-surface);
+  border-radius: calc(14px * var(--ll-r));
+  background: var(--ll-panel) var(--ll-panel-sheen);
+  -webkit-backdrop-filter: var(--ll-panel-filter);
+  backdrop-filter: var(--ll-panel-filter);
+  box-shadow: var(--ll-panel-shadow);
 }
 .continue-card .cover {
   width: 84px;
   height: 84px;
-  border-radius: 8px;
+  border-radius: calc(8px * var(--ll-r));
 }
 .continue-title {
   overflow: hidden;
@@ -718,7 +771,7 @@ a.plain-link:hover {
   height: 4px;
   overflow: hidden;
   border-radius: 2px;
-  background: var(--ll-surface-3);
+  background: var(--ll-fill-2);
 }
 .meter > div {
   height: 100%;
@@ -739,11 +792,11 @@ a.plain-link:hover {
   align-items: center;
   gap: 0.25rem;
   padding: 0 0.25rem 0 0.5rem;
-  border-radius: 10px;
+  border-radius: calc(10px * var(--ll-r));
 }
 .track-row:hover,
 .track-row:focus-within {
-  background: var(--ll-surface-2);
+  background: var(--ll-fill);
 }
 .track-row:has(.eq) .track-name {
   color: var(--ll-accent);
@@ -755,7 +808,7 @@ a.plain-link:hover {
   align-items: center;
   gap: 0.85rem;
   padding: 0.45rem 0;
-  border-radius: 8px;
+  border-radius: calc(8px * var(--ll-r));
   cursor: pointer;
 }
 .track-lead {
@@ -802,7 +855,8 @@ a.plain-link:hover {
 }
 .drag-handle {
   flex-shrink: 0;
-  padding: 0.75rem 0.5rem 0.75rem 0;
+  padding: 0.75rem;
+  margin-left: -0.5rem;
   color: var(--ll-muted);
   cursor: grab;
   touch-action: none;
@@ -814,7 +868,7 @@ a.plain-link:hover {
   inset: 0;
   display: grid;
   place-items: center;
-  border-radius: 6px;
+  border-radius: calc(6px * var(--ll-r));
   background: rgba(8, 12, 20, 0.55);
   color: #fff;
   opacity: 0;
@@ -827,9 +881,18 @@ a.plain-link:hover {
     opacity: 1;
   }
 }
+/* In place of the number rather than over artwork. */
 .track-number .track-overlay {
-  background: var(--ll-surface-2);
+  background: none;
   color: var(--ll-accent);
+}
+.track-number:has(.track-overlay .eq) {
+  color: transparent;
+}
+@media (hover: hover) {
+  .track-row:hover .track-number {
+    color: transparent;
+  }
 }
 .eq {
   display: inline-flex;
@@ -872,7 +935,7 @@ a.plain-link:hover {
   z-index: 2;
   display: grid;
   place-items: center;
-  border-radius: 6px;
+  border-radius: calc(6px * var(--ll-r));
   background: rgba(0, 0, 0, 0.6);
   color: #fff;
   font-size: 0.7rem;
@@ -884,9 +947,17 @@ a.plain-link:hover {
 
 .hero {
   --tint: var(--ll-surface-3);
+  /* Gray text sits on the cover's color here. */
+  --ll-muted: var(--ll-muted-strong);
   margin: -1rem calc(var(--ll-gutter) * -1) 0;
   padding: 1.25rem var(--ll-gutter) 1.25rem;
-  background: linear-gradient(color-mix(in srgb, var(--tint) 55%, var(--ll-bg)), var(--ll-bg));
+  background: linear-gradient(color-mix(in srgb, var(--tint) 55%, transparent), transparent);
+}
+/* Below the top bar, the color would start with a hard edge. */
+@media (max-width: 991.98px) {
+  .hero {
+    background: linear-gradient(transparent, color-mix(in srgb, var(--tint) 55%, transparent) 40%, transparent);
+  }
 }
 .hero-inner {
   display: flex;
@@ -898,7 +969,7 @@ a.plain-link:hover {
 .hero .cover {
   width: min(56vw, 240px);
   aspect-ratio: 1;
-  border-radius: 12px;
+  border-radius: calc(12px * var(--ll-r));
   box-shadow: var(--ll-shadow);
 }
 .hero h1 {
@@ -929,6 +1000,10 @@ a.plain-link:hover {
     width: 220px;
   }
 }
+div.playlist-menu {
+  max-height: calc(100dvh - 210px);
+  overflow-y: auto;
+}
 .action-bar {
   display: flex;
   flex-wrap: wrap;
@@ -940,7 +1015,7 @@ a.plain-link:hover {
   --bs-btn-padding-y: 0.65rem;
   --bs-btn-padding-x: 1.6rem;
   --bs-btn-font-size: 1rem;
-  --bs-btn-border-radius: 999px;
+  --bs-btn-border-radius: var(--ll-btn-radius);
 }
 @media (max-width: 767.98px) {
   .action-bar {
@@ -995,8 +1070,10 @@ a.plain-link:hover {
   align-items: center;
   gap: 0.25rem;
   padding: 0 0.5rem 0 0.75rem;
-  background: var(--ll-surface);
-  border-top: 1px solid var(--ll-border);
+  background: var(--ll-panel) var(--ll-bar-sheen);
+  -webkit-backdrop-filter: var(--ll-panel-filter);
+  backdrop-filter: var(--ll-panel-filter);
+  border-top: 1px solid var(--ll-panel-edge);
 }
 .player-now {
   position: relative;
@@ -1014,6 +1091,9 @@ a.plain-link:hover {
   min-width: 0;
   font-size: 0.8375rem;
   color: var(--ll-muted);
+}
+.player-text a:focus-visible {
+  outline-offset: -2px; /* the line clips what is outside it */
 }
 .player-text > div {
   overflow: hidden;
@@ -1038,7 +1118,7 @@ a.plain-link:hover {
   position: absolute;
   inset: -1px 0 auto;
   height: 2px;
-  background: var(--ll-surface-3);
+  background: var(--ll-fill-2);
 }
 .player-line > div {
   height: 100%;
@@ -1056,14 +1136,18 @@ a.plain-link:hover {
   flex-shrink: 0;
   width: 42px;
   height: 42px;
-  border: 0;
-  border-radius: 50%;
-  background: var(--ll-accent);
-  color: var(--ll-on-accent);
+  border: 1px solid var(--btn-edge);
+  border-radius: var(--ll-play-radius);
+  background: var(--btn-bg) var(--btn-image);
+  color: var(--btn-fg);
+  box-shadow: var(--btn-shadow);
   transition: background-color 0.12s, transform 0.12s;
 }
-.play-btn:hover {
-  background: var(--ll-accent-strong);
+@media (hover: hover) {
+  .play-btn:hover {
+    background-color: var(--btn-hover);
+    color: var(--btn-hover-fg);
+  }
 }
 .play-btn:active {
   transform: scale(0.95);
@@ -1080,7 +1164,7 @@ a.plain-link:hover {
   .player-bar {
     bottom: 0;
     display: grid;
-    grid-template-columns: minmax(0, 1fr) minmax(360px, 640px) minmax(0, 1fr);
+    grid-template-columns: minmax(180px, 1fr) minmax(260px, 640px) minmax(max-content, 1fr);
     gap: 1.5rem;
     padding: 0 1rem;
   }
@@ -1136,7 +1220,7 @@ a.plain-link:hover {
   width: auto;
   height: 32px;
   border: 0;
-  border-radius: 999px;
+  border-radius: var(--ll-btn-radius);
   padding: 0 0.6rem;
   background: transparent;
   color: var(--ll-muted);
@@ -1148,7 +1232,7 @@ a.plain-link:hover {
   cursor: pointer;
 }
 .speed-select:hover {
-  background: var(--ll-surface-2);
+  background: var(--ll-fill);
   color: var(--ll-text);
 }
 .speed-select.changed {
@@ -1162,7 +1246,7 @@ a.plain-link:hover {
 /* Range inputs with the part before the thumb filled (--fill, set inline). */
 .slider {
   --fill: 0%;
-  --track: linear-gradient(to right, var(--ll-accent) var(--fill), var(--ll-surface-3) var(--fill));
+  --track: linear-gradient(to right, var(--ll-accent) var(--fill), var(--ll-fill-2) var(--fill));
   flex: 1;
   min-width: 0;
   height: 20px;
@@ -1233,11 +1317,12 @@ a.plain-link:hover {
 
 .focus {
   --tint: var(--ll-surface-3);
+  --ll-muted: var(--ll-muted-strong);
   min-height: 100dvh;
   display: flex;
   flex-direction: column;
   padding: env(safe-area-inset-top, 0px) 1.25rem calc(1rem + var(--ll-safe-b));
-  background: linear-gradient(color-mix(in srgb, var(--tint) 60%, var(--ll-bg)), var(--ll-bg) 75%);
+  background: linear-gradient(color-mix(in srgb, var(--tint) 60%, transparent), transparent 75%);
 }
 .focus-top {
   display: grid;
@@ -1277,7 +1362,7 @@ a.plain-link:hover {
   aspect-ratio: 1;
   margin: 0.25rem auto 0.25rem;
   overflow: hidden;
-  border-radius: 14px;
+  border-radius: calc(14px * var(--ll-r));
   background: var(--ll-surface-2);
   box-shadow: var(--ll-shadow);
   display: grid;
@@ -1370,14 +1455,14 @@ a.plain-link:hover {
   gap: 0.2rem;
   padding: 0.4rem 0;
   border: 0;
-  border-radius: 10px;
+  border-radius: calc(10px * var(--ll-r));
   background: none;
   color: var(--ll-muted);
   font-size: 0.75rem;
   font-weight: 600;
 }
 .focus-tool:hover {
-  background: var(--ll-surface-2);
+  background: var(--ll-fill);
   color: var(--ll-text);
 }
 .focus-tool.on {
@@ -1399,8 +1484,11 @@ a.plain-link:hover {
   flex-direction: column;
   min-width: 0;
   overflow: hidden;
-  border-radius: 16px;
-  background: var(--ll-surface);
+  border-radius: calc(16px * var(--ll-r));
+  background: var(--ll-panel) var(--ll-panel-sheen);
+  -webkit-backdrop-filter: var(--ll-panel-filter);
+  backdrop-filter: var(--ll-panel-filter);
+  box-shadow: var(--ll-panel-shadow);
 }
 .focus-panel-head {
   display: flex;
@@ -1459,10 +1547,13 @@ a.plain-link:hover {
   min-height: 0;
   overflow-y: auto;
   padding: 0.75rem 1rem 3.5rem;
+  /* Lines fade out below the search box rather than being cut in half. */
+  -webkit-mask-image: linear-gradient(transparent, #000 16px);
+  mask-image: linear-gradient(transparent, #000 16px);
 }
 .transcript-line {
   padding: 0.35rem 0.6rem;
-  border-radius: 8px;
+  border-radius: calc(8px * var(--ll-r));
   color: var(--ll-muted);
   font-size: 1.05rem;
   line-height: 1.5;
@@ -1470,7 +1561,7 @@ a.plain-link:hover {
   transition: color 0.2s;
 }
 .transcript-line:hover {
-  background: var(--ll-surface-2);
+  background: var(--ll-fill);
   color: var(--ll-text);
 }
 .transcript-line.active {
@@ -1503,11 +1594,11 @@ mark,
 .queue-row {
   display: flex;
   align-items: center;
-  border-radius: 10px;
+  border-radius: calc(10px * var(--ll-r));
 }
 .queue-row:hover,
 .queue-row.current {
-  background: var(--ll-surface-2);
+  background: var(--ll-fill);
 }
 .queue-row > button:first-child {
   flex: 1;
@@ -1517,7 +1608,7 @@ mark,
   gap: 0.75rem;
   padding: 0.45rem 0.5rem;
   border: 0;
-  border-radius: 10px;
+  border-radius: calc(10px * var(--ll-r));
   background: none;
   color: inherit;
   text-align: left;
@@ -1525,6 +1616,7 @@ mark,
 .queue-row.done .track-name {
   color: var(--ll-muted);
 }
+.queue-row.current .eq,
 .queue-row.current .track-name {
   color: var(--ll-accent);
 }
@@ -1542,8 +1634,10 @@ mark,
 /* --- Menus, sheets, toasts ----------------------------------------------- */
 
 .modal-content {
-  border-radius: 16px;
+  border-radius: calc(16px * var(--ll-r));
   box-shadow: var(--ll-shadow);
+  -webkit-backdrop-filter: var(--ll-panel-filter);
+  backdrop-filter: var(--ll-panel-filter);
 }
 .modal-header {
   gap: 0.75rem;
@@ -1594,7 +1688,7 @@ mark,
   }
   .modal-content {
     border-width: 0;
-    border-radius: 20px 20px 0 0;
+    border-radius: calc(20px * var(--ll-r)) calc(20px * var(--ll-r)) 0 0;
     padding-bottom: var(--ll-safe-b);
   }
   .modal.fade .modal-dialog {
@@ -1606,6 +1700,8 @@ mark,
 }
 .queue-panel.offcanvas-end {
   width: min(420px, 100vw);
+  -webkit-backdrop-filter: var(--ll-panel-filter);
+  backdrop-filter: var(--ll-panel-filter);
 }
 
 .toast-container {
@@ -1623,12 +1719,19 @@ mark,
   gap: 0.75rem;
   padding: 0.7rem 0.5rem 0.7rem 1rem;
   border: 0;
-  border-radius: 12px;
+  border-radius: calc(12px * var(--ll-r));
   /* Reversed colors, so it stands out over any page. */
   background: var(--ll-text);
   color: var(--ll-bg);
   box-shadow: var(--ll-shadow);
   pointer-events: auto;
+}
+/* Clear of a sheet that covers the lower part of a phone's screen. */
+@media (max-width: 575.98px) {
+  body:has(.modal.show, .offcanvas.show) .toast-container {
+    top: calc(0.75rem + env(safe-area-inset-top, 0px));
+    bottom: auto;
+  }
 }
 .toast .icon-btn {
   color: inherit;
@@ -1659,8 +1762,11 @@ mark,
 .panel {
   padding: 1.25rem;
   margin-bottom: 1rem;
-  border-radius: 16px;
-  background: var(--ll-surface);
+  border-radius: calc(16px * var(--ll-r));
+  background: var(--ll-panel) var(--ll-panel-sheen);
+  -webkit-backdrop-filter: var(--ll-panel-filter);
+  backdrop-filter: var(--ll-panel-filter);
+  box-shadow: var(--ll-panel-shadow);
 }
 .panel h2 {
   margin-bottom: 0.9rem;
@@ -1668,52 +1774,6 @@ mark,
 }
 .meter-high > div {
   background: var(--ll-danger);
-}
-.theme-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(120px, 1fr));
-  gap: 0.75rem;
-}
-.theme-option {
-  padding: 0.4rem 0.4rem 0.6rem;
-  border: 2px solid var(--ll-border);
-  border-radius: 14px;
-  background: none;
-  color: var(--ll-text);
-  font-size: 0.875rem;
-  font-weight: 600;
-}
-.theme-option[aria-checked='true'] {
-  border-color: var(--ll-accent);
-}
-.theme-swatch {
-  display: flex;
-  height: 60px;
-  margin-bottom: 0.5rem;
-  overflow: hidden;
-  border-radius: 9px;
-}
-.theme-swatch > span {
-  flex: 1;
-  display: flex;
-  align-items: flex-end;
-  gap: 5px;
-  padding: 8px;
-  background: var(--ll-bg);
-}
-.theme-swatch > span::before {
-  content: '';
-  flex: 1;
-  height: 100%;
-  border-radius: 5px;
-  background: var(--ll-surface);
-}
-.theme-swatch > span::after {
-  content: '';
-  width: 14px;
-  height: 14px;
-  border-radius: 50%;
-  background: var(--ll-accent);
 }
 .auth {
   max-width: 420px;
@@ -1730,7 +1790,7 @@ mark,
 .auth .brand-mark {
   width: 64px;
   height: 64px;
-  border-radius: 18px;
+  border-radius: calc(18px * var(--ll-r));
 }
 .auth .brand-mark img {
   width: 44px;
@@ -1743,7 +1803,64 @@ mark,
   *::after {
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
-    transition-duration: 0.01ms !important;
+    /* Not a very short time: each transition's end would bubble up to a dialog
+       that waits for its own, and leave it on the page, unseen. */
+    transition-duration: 0s !important;
+    transition-delay: 0s !important;
     scroll-behavior: auto !important;
+  }
+}
+
+/* --- Focus and forced colors --------------------------------------------- */
+
+main:focus {
+  outline: none;
+}
+.skip-link:not(:focus) {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+.skip-link:focus {
+  position: fixed;
+  top: 0.75rem;
+  left: 0.75rem;
+  z-index: 1040;
+}
+.modal-body {
+  overflow-wrap: anywhere;
+}
+.btn-close {
+  flex-shrink: 0;
+}
+
+/* High contrast mode drops backgrounds, which is all these are made of. */
+@media (forced-colors: active) {
+  .slider,
+  .meter,
+  .player-line {
+    forced-color-adjust: none;
+    --ll-accent: Highlight;
+    --ll-fill-2: GrayText;
+  }
+  .swatch,
+  .option-art {
+    forced-color-adjust: none;
+  }
+  .chip[aria-pressed='true'],
+  .side-link.active,
+  .tab.active,
+  .icon-btn[aria-pressed='true'],
+  .icon-btn.on,
+  .focus-tool.on {
+    forced-color-adjust: none;
+    background: Highlight;
+    color: HighlightText;
+  }
+  .side-link.active i,
+  .tab.active i {
+    color: inherit;
   }
 }

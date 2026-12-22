@@ -7,9 +7,13 @@ import unicodedata
 
 from django import forms
 from django.core.files.uploadedfile import UploadedFile
+from PIL import Image
 
 from .media_types import is_audio_filename, unsupported_audio_message
 from .models import Bookmark, Playlist, Track, Transcript
+
+# Largest profile or background picture accepted (they are stored much smaller).
+MAX_PICTURE_BYTES = 10 * 1024 * 1024
 
 
 def validate_audio_upload(upload):
@@ -19,7 +23,17 @@ def validate_audio_upload(upload):
         raise forms.ValidationError(unsupported_audio_message(upload.name))
 
 
-class TrackForm(forms.ModelForm):
+class LongFileNames:
+    """Accepts any length of file name: the storage shortens it to fit."""
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        for field in self.fields.values():
+            if isinstance(field, forms.FileField):
+                field.max_length = None
+
+
+class TrackForm(LongFileNames, forms.ModelForm):
     class Meta:
         model = Track
         fields = ['name', 'artist', 'type', 'file', 'icon']
@@ -60,13 +74,33 @@ class TrackUploadForm(TrackForm):
             self.fields['playlists'].queryset = Playlist.objects.filter(owner=user).order_by('name')
 
 
-class PlaylistForm(forms.ModelForm):
+class PlaylistForm(LongFileNames, forms.ModelForm):
     """Name and image. Track membership is ordered, so the API applies the
     submitted `tracks` ids itself (see api._parse_playlist_tracks)."""
 
     class Meta:
         model = Playlist
         fields = ['name', 'image']
+
+
+class PictureForm(forms.Form):
+    """A user's profile or background picture."""
+    picture = forms.ImageField()
+
+    def clean_picture(self):
+        picture = self.cleaned_data['picture']
+        if picture.size > MAX_PICTURE_BYTES:
+            raise forms.ValidationError('Choose a picture under 10 MB.')
+        # ImageField only checks the start of the file. A picture that can't be
+        # decoded would be stored as it is, with its metadata.
+        try:
+            picture.seek(0)
+            with Image.open(picture) as image:
+                image.load()
+        except Exception:
+            raise forms.ValidationError('This picture is damaged. Try another one.')
+        picture.seek(0)
+        return picture
 
 
 class PlaylistUploadForm(forms.Form):

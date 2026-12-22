@@ -11,16 +11,21 @@ import {
   PointerSensor,
   useSensor,
   useSensors,
+  type Announcements,
   type DragEndEvent,
+  type UniqueIdentifier,
 } from '@dnd-kit/core';
 import { arrayMove, SortableContext, sortableKeyboardCoordinates, verticalListSortingStrategy } from '@dnd-kit/sortable';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Dropdown } from 'react-bootstrap';
 import { Link, useNavigate, useParams } from 'react-router';
 import { ApiError } from '../api/client';
 import { getPlaylist, removePlaylistTrack, reorderPlaylist, updatePlaylist } from '../api/endpoints';
 import type { PlaylistDetail, PlaylistRef, Track, TrackType, TranscriptSearchHit } from '../api/types';
+import { focusIfLost } from '../lib/focus';
 import ConfirmModal from '../components/ConfirmModal';
+import Avatar from '../components/Avatar';
+import { updateSavedTracks } from '../offline';
 import CoverArt from '../components/CoverArt';
 import { EmptyState, ErrorAlert, Meter, RowsSkeleton, SearchBox } from '../components/PageParts';
 import DeletePlaylistModal from '../components/playlists/DeletePlaylistModal';
@@ -40,6 +45,16 @@ import { resumes, usePlaylistPlayback } from '../player/usePlaylistPlayback';
 
 /** A short list needs no title filter. */
 const FILTER_FROM = 8;
+
+// The bars at the bottom (and a phone's top bar) lie over the page: a menu
+// that would reach under them moves up instead.
+const menuRoom = { padding: { top: 64, bottom: 136, left: 8, right: 8 } };
+const MENU_POPPER = {
+  modifiers: [
+    { name: 'flip', options: menuRoom },
+    { name: 'preventOverflow', options: { ...menuRoom, altAxis: true } },
+  ],
+};
 
 export default function PlaylistDetailPage() {
   const { id } = useParams();
@@ -62,6 +77,7 @@ function PlaylistDetailView({ id }: { id: number }) {
   const [reloadKey, setReloadKey] = useState(0);
   const [reordering, setReordering] = useState(false);
   const [toRemove, setToRemove] = useState<Track | null>(null);
+  const removedFrom = useRef(0);
   const [removing, setRemoving] = useState(false);
   const [toDelete, setToDelete] = useState<PlaylistRef | null>(null);
   const tint = useCoverTint(playlist?.image_url);
@@ -77,6 +93,7 @@ function PlaylistDetailView({ id }: { id: number }) {
       .then((p) => {
         setPlaylist(p);
         setLoadError(null);
+        void updateSavedTracks(p.items).catch(() => {});
       })
       .catch((err: unknown) => {
         if (controller.signal.aborted) return;
@@ -88,7 +105,10 @@ function PlaylistDetailView({ id }: { id: number }) {
 
   // Stable row callbacks (the rows are memoized). A row always plays the
   // whole playlist from that track on, also while a filter hides the others.
-  const { playPlaylist, playTrack } = player;
+  const { playPlaylist, playTrack, syncPlaylist } = player;
+  useEffect(() => {
+    if (playlist) syncPlaylist(playlist, playlist.items);
+  }, [playlist, syncPlaylist]);
   const playRow = useCallback(
     (track: Track, at?: { position: number; exactPosition: boolean }) => {
       if (!playlist) return;
@@ -102,16 +122,26 @@ function PlaylistDetailView({ id }: { id: number }) {
   const playHit = (hit: TranscriptSearchHit) => playRow(hit.track, { position: hit.start_time, exactPosition: true });
 
   const dropTrack = useCallback((track: Track) => {
-    setPlaylist(
-      (p) =>
-        p && {
-          ...p,
-          items: p.items.filter((t) => t.id !== track.id),
-          track_ids: p.track_ids.filter((t) => t !== track.id),
-          track_count: Math.max(0, p.track_count - 1),
-          total_duration: Math.max(0, p.total_duration - (track.duration || 0)),
-        },
-    );
+    setPlaylist((p) => {
+      if (!p) return p;
+      const items = p.items.filter((t) => t.id !== track.id);
+      const track_ids = p.track_ids.filter((t) => t !== track.id);
+      const next = {
+        ...p,
+        items,
+        track_ids,
+        track_count: Math.max(0, p.track_count - 1),
+        total_duration: Math.max(0, p.total_duration - (track.duration || 0)),
+      };
+      // What is left may have one artist, or be all of one type (not known
+      // while a search shows only some of it).
+      if (items.length === track_ids.length) {
+        const only = <T,>(values: T[]): T | null => (new Set(values).size === 1 ? values[0] : null);
+        next.artist = only(items.map((t) => t.artist || null));
+        next.kind = items.length ? (only(items.map((t) => t.type)) ?? 'mixed') : null;
+      }
+      return next;
+    });
   }, []);
 
   const isOwner = playlist?.is_owner ?? false;
@@ -127,6 +157,7 @@ function PlaylistDetailView({ id }: { id: number }) {
               className="list-group-item list-group-item-action"
               onClick={() => {
                 close();
+                removedFrom.current = track.id;
                 setToRemove(track);
               }}
             >
@@ -197,6 +228,15 @@ function PlaylistDetailView({ id }: { id: number }) {
     });
   };
 
+  const titleOf = (dragged: UniqueIdentifier) => items.find((t) => t.id === dragged)?.name ?? 'Track';
+  const placeOf = (over: UniqueIdentifier) => `position ${items.findIndex((t) => t.id === over) + 1} of ${items.length}`;
+  const announcements: Announcements = {
+    onDragStart: ({ active }) => `Picked up ${titleOf(active.id)}, ${placeOf(active.id)}.`,
+    onDragOver: ({ active, over }) => (over ? `${titleOf(active.id)}, ${placeOf(over.id)}.` : undefined),
+    onDragEnd: ({ active, over }) => `${titleOf(active.id)} dropped${over ? `, ${placeOf(over.id)}` : ''}.`,
+    onDragCancel: ({ active }) => `${titleOf(active.id)} is back where it was.`,
+  };
+
   const confirmRemove = async () => {
     if (!toRemove) return;
     const track = toRemove;
@@ -235,15 +275,24 @@ function PlaylistDetailView({ id }: { id: number }) {
           <div className="min-w-0 flex-grow-1">
             <div className="small fw-semibold mb-1">
               {kindLabel(kind)}
-              {!isOwner && <span className="text-muted fw-normal"> shared by {playlist.owner_username}</span>}
+              {!isOwner && (
+                <span className="text-muted fw-normal">
+                  {' shared by '}
+                  <Avatar name={playlist.owner_username} url={playlist.owner_avatar_url} size={20} /> {playlist.owner_username}
+                </span>
+              )}
             </div>
             <h1>{playlist.name}</h1>
             <div className="hero-meta">
               {playlist.artist && playlist.artist !== playlist.name && (
                 <>
-                  <Link className="artist plain-link" to={artistTracksHref(playlist.artist)}>
-                    {playlist.artist}
-                  </Link>
+                  {isOwner ? (
+                    <Link className="artist plain-link" to={artistTracksHref(playlist.artist)}>
+                      {playlist.artist}
+                    </Link>
+                  ) : (
+                    <span className="artist">{playlist.artist}</span>
+                  )}
                   {' · '}
                 </>
               )}
@@ -274,10 +323,10 @@ function PlaylistDetailView({ id }: { id: number }) {
         <PlaylistOfflineButton tracks={items} />
         {isOwner && (
           <Dropdown>
-            <Dropdown.Toggle as="button" type="button" className="icon-btn" bsPrefix="playlist-menu" aria-label="Playlist options" title="Options">
+            <Dropdown.Toggle as="button" type="button" id="playlist-menu-btn" className="icon-btn" bsPrefix="playlist-menu" aria-label="Playlist options" title="Options">
               <i className="fas fa-ellipsis" aria-hidden="true"></i>
             </Dropdown.Toggle>
-            <Dropdown.Menu>
+            <Dropdown.Menu className="playlist-menu" popperConfig={MENU_POPPER}>
               {/* Opens the upload form with this playlist preselected; it comes back here after. */}
               <Dropdown.Item as={Link} to={`/upload/?playlist=${playlist.id}`}>
                 <i className="fas fa-arrow-up-from-bracket" aria-hidden="true"></i>Upload a track to it
@@ -300,9 +349,9 @@ function PlaylistDetailView({ id }: { id: number }) {
               {items.length > 0 && (
                 <>
                   <Dropdown.Divider />
-                  <Dropdown.Header>Play it as</Dropdown.Header>
+                  <Dropdown.Header as="div">Play it as</Dropdown.Header>
                   {TRACK_TYPES.map((t) => (
-                    <Dropdown.Item key={t.value} as="button" type="button" disabled={kind === t.value} onClick={() => void setType(t.value)}>
+                    <Dropdown.Item key={t.value} as="button" type="button" aria-current={kind === t.value ? 'true' : undefined} onClick={() => kind !== t.value && void setType(t.value)}>
                       <i className={`fas ${kind === t.value ? 'fa-check' : t.icon}`} aria-hidden="true"></i>
                       {t.value === 'song' ? 'Music' : t.label}
                     </Dropdown.Item>
@@ -332,15 +381,18 @@ function PlaylistDetailView({ id }: { id: number }) {
 
       {sorting && (
         <div className="d-flex align-items-center justify-content-between gap-3 mb-2">
-          <span className="text-muted">Drag tracks into place. The order is saved as you go.</span>
-          <button type="button" className="btn btn-primary" onClick={() => setReordering(false)}>
+          <span className="text-muted">Drag tracks into place, or move them with Space and the arrow keys. The order is saved as you go.</span>
+          <button type="button" className="btn btn-primary" onClick={() => {
+              setReordering(false);
+              document.getElementById('playlist-menu-btn')?.focus();
+            }}>
             Done
           </button>
         </div>
       )}
 
       {shown.length > 0 ? (
-        <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={onDragEnd}>
+        <DndContext sensors={sensors} collisionDetection={closestCenter} accessibility={{ announcements }} onDragEnd={onDragEnd}>
           <SortableContext items={shown.map((t) => t.id)} strategy={verticalListSortingStrategy}>
             <ul id="playlist-tracks" className="track-list">
               {shown.map((track) => (
@@ -385,6 +437,11 @@ function PlaylistDetailView({ id }: { id: number }) {
         busy={removing}
         onConfirm={confirmRemove}
         onHide={() => setToRemove(null)}
+        onExited={() => {
+          // Its row, or the playlist's own menu when that is gone.
+          focusIfLost(`[data-testid="kebab-menu-${removedFrom.current}"]`);
+          focusIfLost('#playlist-menu-btn');
+        }}
       >
         Remove "<strong>{toRemove?.name}</strong>" from this playlist? It stays in your library.
       </ConfirmModal>
@@ -403,13 +460,13 @@ interface BookProgressProps {
 
 /** How far into the whole book the listener is. */
 function BookProgress(props: BookProgressProps) {
-  const { currentTrack } = usePlayer();
+  const { currentTrack, ended } = usePlayer();
   const { items, resumeAt, positionOf } = props;
-  const live = currentTrack ? items.findIndex((t) => t.id === currentTrack.id) : -1;
+  const live = currentTrack && !ended ? items.findIndex((t) => t.id === currentTrack.id) : -1;
   if (live >= 0) return <LiveBookProgress {...props} index={live} />;
   if (resumeAt !== null) return <BookProgressView {...props} index={resumeAt} position={positionOf(items[resumeAt])} />;
   const last = items.at(-1);
-  if (last?.last_played && isFinished(positionOf(last), last.duration)) {
+  if (last && (last.last_played || last.id === currentTrack?.id) && isFinished(positionOf(last), last.duration)) {
     return (
       <div className="book-progress">
         <i className="fas fa-check me-1" aria-hidden="true"></i>Finished

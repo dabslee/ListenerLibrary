@@ -63,10 +63,12 @@ describe('TrackMenu playlist toggles', () => {
     fireEvent.click(button);
     fireEvent.click(button);
     expect(togglePlaylistTrack).toHaveBeenCalledTimes(1);
-    expect((button as HTMLButtonElement).disabled).toBe(true);
+    // Marked rather than disabled, so the keyboard focus stays on it.
+    expect(button.getAttribute('aria-disabled')).toBe('true');
 
     await act(async () => answer({ status: 'success', action: 'added', message: 'Added' }));
-    expect((button as HTMLButtonElement).disabled).toBe(false);
+    expect(button.getAttribute('aria-disabled')).toBeNull();
+    expect(button.getAttribute('aria-pressed')).toBe('true');
     expect(onTrackChange).toHaveBeenCalledWith(expect.objectContaining({ id: 5, playlist_ids: [9] }));
   });
 });

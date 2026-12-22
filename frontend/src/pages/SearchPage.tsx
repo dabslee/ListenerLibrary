@@ -193,7 +193,7 @@ export default function SearchPage() {
         <h1>Search</h1>
       </div>
       <form role="search" className="mb-4 d-flex" onSubmit={(e) => e.preventDefault()}>
-        <SearchBox id="global-search" label="Titles, artists, or words from a transcript" value={searchInput} onChange={setSearchInput} autoFocus={!query} />
+        <SearchBox id="global-search" label="Titles, artists or transcripts" value={searchInput} onChange={setSearchInput} autoFocus={!query} />
       </form>
       {body}
     </>

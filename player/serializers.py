@@ -5,6 +5,8 @@ URLs are root-relative. Functions that serialize many tracks take
 pre-fetched lookup maps so a page of tracks costs a fixed number of queries.
 """
 import math
+from functools import reduce
+from operator import or_
 
 from django.core.exceptions import ObjectDoesNotExist
 from django.db.models import Count, FloatField, Max, Min, Q, Sum, Value
@@ -60,8 +62,26 @@ def file_url(field):
     return field.url if field else None
 
 
+def avatar_url(user):
+    try:
+        return file_url(user.userprofile.avatar)
+    except ObjectDoesNotExist:
+        return None
+
+
 def user_dto(user):
-    return {'id': user.id, 'username': user.username}
+    """The signed-in user, for themselves: other people only get avatar_url."""
+    try:
+        profile = user.userprofile
+    except ObjectDoesNotExist:
+        profile = None
+    return {
+        'id': user.id,
+        'username': user.username,
+        'avatar_url': avatar_url(user),
+        'appearance': profile.appearance if profile else None,
+        'background_url': file_url(profile.background) if profile else None,
+    }
 
 
 def playlist_ref(playlist):
@@ -173,6 +193,14 @@ def serialize_tracks(tracks, user, with_playlist_ids=False):
     return [track_dto(t, user, progress_map, last_played_map, memberships) for t in tracks]
 
 
+def matches(search, *fields):
+    """Every word of `search`, in any order, in one of `fields`."""
+    query = Q()
+    for word in search.split():
+        query &= reduce(or_, (Q(**{f'{field}__icontains': word}) for field in fields))
+    return query
+
+
 def track_option_dto(track):
     return {'id': track.id, 'name': track.name, 'artist': track.artist}
 
@@ -199,13 +227,15 @@ def transcript_dto(transcript):
 def _playlist_stats(prefix=''):
     """The aggregates over a playlist's items behind playlist_summary_dto.
     `prefix` is the lookup path to PlaylistItem ('' when aggregating items)."""
+    # Tracks without an artist count too: one that has one doesn't name them all.
+    artist = Coalesce(f'{prefix}track__artist', Value(''))
     return {
         'track_count': Count(f'{prefix}id'),
         'total_duration': Coalesce(Sum(f'{prefix}track__duration'), Value(0.0), output_field=FloatField()),
         'first_type': Min(f'{prefix}track__type'),
         'last_type': Max(f'{prefix}track__type'),
-        'first_artist': Min(f'{prefix}track__artist'),
-        'last_artist': Max(f'{prefix}track__artist'),
+        'first_artist': Min(artist),
+        'last_artist': Max(artist),
     }
 
 
@@ -214,7 +244,7 @@ def with_playlist_stats(queryset):
     summary's kind and artist are derived from, in one query.
     The queryset must not join other multi-valued relations (see
     PlaylistQuerySet.accessible_by), or the aggregates would be inflated."""
-    return queryset.select_related('owner').annotate(**_playlist_stats('playlistitem__'))
+    return queryset.select_related('owner__userprofile').annotate(**_playlist_stats('playlistitem__'))
 
 
 def playlist_summary_dto(playlist, user):
@@ -228,6 +258,7 @@ def playlist_summary_dto(playlist, user):
         'image_url': file_url(playlist.image),
         'is_owner': playlist.owner_id == user.id,
         'owner_username': playlist.owner.username,
+        'owner_avatar_url': avatar_url(playlist.owner),
         'track_count': stats['track_count'],
         'total_duration': finite(stats['total_duration']),
         # The type all its tracks share, 'mixed', or null when it is empty.
@@ -248,9 +279,9 @@ def playlist_detail(playlist, user, search=None):
     items = playlist.playlistitem_set.select_related('track', 'track__transcript').order_by('order', 'id')
     track_ids = list(items.values_list('track_id', flat=True))
     if search:
-        items = items.filter(Q(track__name__icontains=search) | Q(track__artist__icontains=search))
+        items = items.filter(matches(search, 'track__name', 'track__artist'))
     data = playlist_summary_dto(playlist, user)
-    data['items'] = serialize_tracks([item.track for item in items], user)
+    data['items'] = serialize_tracks([item.track for item in items], user, with_playlist_ids=True)
     data['track_ids'] = track_ids
     return data
 

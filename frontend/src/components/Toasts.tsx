@@ -46,7 +46,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
       {children}
       <ToastContainer className="position-fixed p-2">
         {toasts.map((t) => (
-          <Toast key={t.id} className={`toast-${t.kind}`} onClose={() => dismiss(t.id)} delay={TOAST_DELAY_MS} autohide>
+          <Toast key={t.id} className={`toast-${t.kind}`} onClose={() => dismiss(t.id)} delay={t.kind === 'error' ? 2 * TOAST_DELAY_MS : TOAST_DELAY_MS} autohide>
             <i className={`fas ${iconFor[t.kind]}`} aria-hidden="true"></i>
             <span className="flex-grow-1 min-w-0">{t.message}</span>
             <button type="button" className="icon-btn icon-btn-sm" aria-label="Close" onClick={() => dismiss(t.id)}>

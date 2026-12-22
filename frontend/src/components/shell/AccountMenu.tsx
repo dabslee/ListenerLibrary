@@ -3,6 +3,7 @@
 import { Dropdown } from 'react-bootstrap';
 import { Link, useNavigate } from 'react-router';
 import { useAuth } from '../../auth/AuthContext';
+import Avatar from '../Avatar';
 import { useAppModals } from '../AppModals';
 import { useToast } from '../Toasts';
 import { TRANSCRIPTS } from './nav';
@@ -30,9 +31,7 @@ export default function AccountMenu({ compact = false }: { compact?: boolean }) 
     <Dropdown drop={compact ? 'down' : 'up'} align={compact ? 'end' : 'start'}>
       {/* bsPrefix swaps out .dropdown-toggle, which would add a caret. */}
       <Dropdown.Toggle as="button" type="button" className="account-toggle" bsPrefix="account-menu" aria-label={`Account: ${user.username}`}>
-        <span className="avatar" aria-hidden="true">
-          {user.username.slice(0, 1)}
-        </span>
+        <Avatar name={user.username} url={user.avatar_url} />
         {!compact && <span className="text-truncate">{user.username}</span>}
       </Dropdown.Toggle>
       <Dropdown.Menu>
@@ -48,7 +47,10 @@ export default function AccountMenu({ compact = false }: { compact?: boolean }) 
         </Dropdown.Item>
         <Dropdown.Divider />
         <Dropdown.Item as={Link} to="/profile/">
-          <i className="fas fa-gear" aria-hidden="true"></i>Settings and theme
+          <i className="fas fa-gear" aria-hidden="true"></i>Settings
+        </Dropdown.Item>
+        <Dropdown.Item as={Link} to="/appearance/">
+          <i className="fas fa-palette" aria-hidden="true"></i>Appearance
         </Dropdown.Item>
         {/* Django's own page, so a full page load rather than an SPA route. */}
         <Dropdown.Item href="/accounts/password_reset/">

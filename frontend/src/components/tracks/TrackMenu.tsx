@@ -12,6 +12,7 @@ import { describeTrackOffline, type OfflineTrackState } from '../../offline';
 import { artistTracksHref } from '../../player/ArtistLink';
 import { usePlayer, usePlayerActions } from '../../player/context';
 import { isFinished } from '../../player/logic';
+import { focusIfLost } from '../../lib/focus';
 import ConfirmModal from '../ConfirmModal';
 import CoverArt from '../CoverArt';
 import { useToast } from '../Toasts';
@@ -25,7 +26,7 @@ export interface TrackMenuProps {
   /**
    * The user's own playlists for the "Add to Playlist" section; omit to hide
    * it. Checkmarks come from track.playlist_ids. Pass updated_at to allow
-   * the "Modified" sort.
+   * the "Last changed" sort.
    */
   playlists?: SortablePlaylist[];
   /** Called with the updated track after a playlist toggle or transcript action. */
@@ -54,8 +55,9 @@ function OfflineToggle({ offline }: { offline: OfflineTrackState }) {
 /** "Mark as played" / "Mark as not played" for a podcast episode or chapter. */
 function MarkPlayedItem({ track, close }: { track: Track; close: () => void }) {
   const { getPodcastPosition, markPlayed, currentTrack } = usePlayer();
-  // The player reports the current track's position itself.
-  if (currentTrack?.id === track.id) return null;
+  // The player reports the current track's position itself; without a length
+  // there is no end to mark it at.
+  if (currentTrack?.id === track.id || !(track.duration > 0)) return null;
   const played = isFinished(getPodcastPosition(track.id, track.position, track.position_recorded_at_ms), track.duration);
   return (
     <button
@@ -120,8 +122,8 @@ function TrackMenuDialogs({
     memberRef.current = track.playlist_ids ?? [];
     setMemberOf(memberRef.current);
   }, [track.playlist_ids]);
-  // Playlists with a toggle in flight. The endpoint toggles, so a second
-  // click before the first answer would undo it: ignore it instead.
+  // Playlists with a toggle in flight. A second click before
+  // the first answer is ignored.
   const inFlight = useRef(new Set<number>());
   const [busy, setBusy] = useState<ReadonlySet<number>>(() => new Set());
 
@@ -130,7 +132,7 @@ function TrackMenuDialogs({
     inFlight.current.add(playlistId);
     setBusy(new Set(inFlight.current));
     try {
-      const res = await togglePlaylistTrack(playlistId, track.id);
+      const res = await togglePlaylistTrack(playlistId, track.id, memberRef.current.includes(playlistId) ? 'remove' : 'add');
       toast(res.message, 'success');
       const current = memberRef.current;
       const next =
@@ -197,7 +199,8 @@ function TrackMenuDialogs({
             {isSpoken(track.type) && <MarkPlayedItem track={track} close={close} />}
             <OfflineToggle offline={offline} />
             {extras?.(track, close)}
-            {track.artist && (
+            {/* The Tracks page lists only the user's own. */}
+            {track.artist && track.is_owner && (
               <Link className="list-group-item list-group-item-action" to={artistTracksHref(track.artist)} onClick={close}>
                 <i className="fas fa-user me-2"></i> Go to {track.artist}
               </Link>
@@ -251,7 +254,9 @@ function TrackMenuDialogs({
                       key={p.id}
                       type="button"
                       className="list-group-item list-group-item-action d-flex justify-content-between align-items-center"
-                      disabled={busy.has(p.id)}
+                      aria-pressed={memberOf.includes(p.id)}
+                      // Not disabled, which would drop the keyboard focus.
+                      aria-disabled={busy.has(p.id) || undefined}
                       aria-busy={busy.has(p.id) || undefined}
                       onClick={() => void togglePlaylist(p.id)}
                     >
@@ -259,7 +264,7 @@ function TrackMenuDialogs({
                       {busy.has(p.id) ? (
                         <i className="fas fa-spinner fa-spin text-secondary ms-2" aria-hidden="true"></i>
                       ) : (
-                        memberOf.includes(p.id) && <i className="fas fa-check text-success ms-2" aria-label="In this playlist"></i>
+                        memberOf.includes(p.id) && <i className="fas fa-check text-success ms-2" aria-hidden="true"></i>
                       )}
                     </button>
                   ))
@@ -277,6 +282,7 @@ function TrackMenuDialogs({
         busy={deleting}
         onConfirm={() => void doDelete()}
         onHide={() => setConfirmDelete(false)}
+        onExited={() => focusIfLost(`[data-testid="kebab-menu-${track.id}"]`)}
       >
         Are you sure you want to delete the track "<strong>{track.name}</strong>"? This action cannot be undone.
       </ConfirmModal>

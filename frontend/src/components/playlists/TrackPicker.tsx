@@ -69,7 +69,7 @@ export default function TrackPicker({ options, selected, onChange, invalid = fal
         </span>
       </div>
       <div
-        className={`list-group${invalid ? ' border border-danger rounded' : ''}`}
+        className={`list-group list-group-flush border rounded${invalid ? ' border-danger' : ''}`}
         style={{ maxHeight: 320, overflowY: 'auto' }}
         id="id_tracks"
       >

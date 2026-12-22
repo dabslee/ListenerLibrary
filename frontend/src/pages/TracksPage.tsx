@@ -135,7 +135,8 @@ export default function TracksPage() {
     <>
       <div className="page-head">
         <h1>
-          Tracks {data && <small className="text-muted fs-6 fw-normal tabular">{data.count}</small>}
+          Tracks{' '}
+          {data && <small className="text-muted fs-6 fw-normal tabular">{data.count}</small>}
         </h1>
         <Link to="/upload/" className="btn btn-primary">
           <i className="fas fa-arrow-up-from-bracket me-2" aria-hidden="true"></i>Upload

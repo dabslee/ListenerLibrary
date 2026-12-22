@@ -13,19 +13,25 @@ import { resumeIndex } from './logic';
 export const resumes = (kind: PlaylistKind): boolean => kind !== 'mixed' && kind !== null && isSpoken(kind);
 
 export function usePlaylistPlayback() {
-  const { playlist: current, currentTrack, isPlaying, togglePlay, playPlaylist, getPodcastPosition } = usePlayer();
+  const { playlist: current, currentTrack, isPlaying, ended, togglePlay, playPlaylist, claimStart, getPodcastPosition } = usePlayer();
   const toast = useToast();
 
   /** The track "Resume" goes to, or null when there is nothing to resume. */
   const resumePoint = useCallback(
-    (kind: PlaylistKind, items: Track[]): number | null =>
-      resumes(kind)
-        ? resumeIndex(items, (i) => getPodcastPosition(items[i].id, items[i].position, items[i].position_recorded_at_ms))
-        : null,
-    [getPodcastPosition],
+    (kind: PlaylistKind, items: Track[]): number | null => {
+      if (!resumes(kind)) return null;
+      const loaded = items.findIndex((t) => t.id === currentTrack?.id);
+      return resumeIndex(
+        items,
+        (i) => getPodcastPosition(items[i].id, items[i].position, items[i].position_recorded_at_ms),
+        loaded >= 0 ? loaded : undefined,
+      );
+    },
+    [getPodcastPosition, currentTrack?.id],
   );
 
-  const isCurrent = (id: number | undefined) => id !== undefined && current?.id === id && currentTrack !== null;
+  /** In the player and not played to its end. */
+  const isCurrent = (id: number | undefined) => id !== undefined && current?.id === id && currentTrack !== null && !ended;
 
   const start = useCallback(
     (playlist: Pick<PlaylistDetail, 'id' | 'name' | 'kind' | 'items'>, opts: { shuffle?: boolean; trackId?: number } = {}) => {
@@ -48,10 +54,12 @@ export function usePlaylistPlayback() {
       togglePlay();
       return;
     }
+    const isLatest = claimStart();
     try {
-      start(await getPlaylist(ref.id), { trackId });
+      const playlist = await getPlaylist(ref.id);
+      if (isLatest()) start(playlist, { trackId });
     } catch {
-      toast(`Could not load "${ref.name}".`, 'error');
+      if (isLatest()) toast(`Could not load "${ref.name}".`, 'error');
     }
   };
 

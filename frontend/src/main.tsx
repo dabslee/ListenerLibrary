@@ -5,6 +5,8 @@ import 'bootstrap/dist/css/bootstrap.min.css';
 import '@fortawesome/fontawesome-free/css/all.min.css';
 import './styles/style.css';
 import './styles/themes.css';
+import './styles/look.css';
+import './lib/look';
 import App from './App';
 import { AuthProvider } from './auth/AuthContext';
 import { AppModalsProvider } from './components/AppModals';

@@ -13,6 +13,7 @@ import { useCoverTint } from '../lib/coverColor';
 import { formatLong } from '../lib/format';
 import { isSpoken } from '../lib/media';
 import { useGoBack } from '../lib/useGoBack';
+import { scrollBehavior } from '../lib/focus';
 import ArtistLink from '../player/ArtistLink';
 import { usePlayer, usePlayerTime, useSleepTimerControls } from '../player/context';
 import { RemoteDeviceNote, SeekBar, SpeedSelect, Transport, useSleepActive } from '../player/Controls';
@@ -24,7 +25,7 @@ import { activeSegmentIndex, matchesTerm, splitHighlight } from '../player/trans
 function scrollToLine(container: HTMLElement | null, index: number) {
   const line = container?.querySelector<HTMLElement>(`[data-index="${index}"]`);
   if (!container || !line) return;
-  container.scrollTo({ top: line.offsetTop - container.clientHeight / 2 + line.clientHeight / 2, behavior: 'smooth' });
+  container.scrollTo({ top: line.offsetTop - container.clientHeight / 2 + line.clientHeight / 2, behavior: scrollBehavior() });
 }
 
 /**
@@ -68,6 +69,7 @@ const TranscriptLine = memo(function TranscriptLine({
       className={`transcript-line${state}${hidden ? ' d-none' : ''}`}
       role="button"
       tabIndex={0}
+      aria-current={state === ' active' ? 'true' : undefined}
       onClick={() => onJump(segment)}
       onKeyDown={(e) => {
         if (e.key === 'Enter' || e.key === ' ') {
@@ -178,7 +180,19 @@ function TranscriptView({ segments }: { segments: TranscriptSegment[] }) {
           onChange={(e) => onSearch(e.target.value)}
         />
       </div>
-      <div id="transcript-content" ref={contentRef} className="transcript-scroll" onWheel={stopFollowing} onTouchMove={stopFollowing}>
+      {term && !segments.some((s) => matchesTerm(s.text, term)) && (
+        <div className="text-muted small px-3 pt-2" role="status">
+          No line has those words.
+        </div>
+      )}
+      <div id="transcript-content" ref={contentRef} className="transcript-scroll" onWheel={stopFollowing}
+        onTouchMove={stopFollowing}
+        // Moving through the lines with the keyboard, too.
+        onKeyDown={(e) => ['Tab', 'PageUp', 'PageDown', 'Home', 'End', 'ArrowUp', 'ArrowDown'].includes(e.key) && stopFollowing()}
+        onFocus={(e) => {
+          if (e.target.matches(':focus-visible') && Number(e.target.dataset.index) !== activeIndex) stopFollowing();
+        }}
+      >
         {lines}
       </div>
       {!following && (
@@ -194,7 +208,22 @@ type Tab = 'transcript' | 'queue';
 
 function PanelTab({ tab, selected, onSelect, children }: { tab: Tab; selected: boolean; onSelect: (tab: Tab) => void; children: ReactNode }) {
   return (
-    <button type="button" role="tab" className="panel-tab" aria-selected={selected} onClick={() => onSelect(tab)}>
+    <button
+      type="button"
+      role="tab"
+      className="panel-tab"
+      aria-selected={selected}
+      tabIndex={selected ? 0 : -1}
+      onClick={() => onSelect(tab)}
+      onKeyDown={(e) => {
+        const step = { ArrowLeft: 'previousElementSibling', ArrowRight: 'nextElementSibling' }[e.key] as 'nextElementSibling' | undefined;
+        const other = step && (e.currentTarget[step] as HTMLElement | null);
+        if (!other) return;
+        e.preventDefault();
+        other.focus();
+        other.click();
+      }}
+    >
       {children}
     </button>
   );
@@ -252,7 +281,7 @@ export default function FocusPlayerPage() {
   const queueLabel = isBook ? 'Chapters' : 'Up next';
 
   return (
-    <main className="focus" style={tint}>
+    <main className="focus" style={tint} tabIndex={-1}>
       <div className="focus-top">
         <button type="button" id="close-player-btn" className="icon-btn" title="Close" aria-label="Close the full-screen player" onClick={close}>
           <i className="fas fa-chevron-down" aria-hidden="true"></i>
@@ -287,7 +316,7 @@ export default function FocusPlayerPage() {
                 {track.name}
               </h1>
               <div id="player-track-artist" className="focus-sub">
-                <ArtistLink artist={track.artist} />
+                <ArtistLink artist={track.artist} linked={track.is_owner !== false} />
               </div>
               <TimeLeft />
               <RemoteDeviceNote />
@@ -310,7 +339,7 @@ export default function FocusPlayerPage() {
                   className="focus-tool"
                   onClick={() => {
                     setPicked('queue');
-                    panelRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
+                    panelRef.current?.scrollIntoView?.({ behavior: scrollBehavior(), block: 'start' });
                   }}
                 >
                   <i className="fas fa-list-ul" aria-hidden="true"></i>

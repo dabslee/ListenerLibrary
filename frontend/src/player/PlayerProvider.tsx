@@ -7,6 +7,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useAuth } from '../auth/AuthContext';
+import { isSpoken } from '../lib/media';
 import { useToast } from '../components/Toasts';
 import {
   PlayerActionsContext,
@@ -40,7 +41,13 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     if (userId !== undefined) engine.setUser(userId);
   }, [engine, userId]);
 
+  const playingRef = useRef(snap.isPlaying);
+  useEffect(() => {
+    playingRef.current = snap.isPlaying;
+  }, [snap.isPlaying]);
   const onSleepTimerExpired = useCallback(() => {
+    // Nothing to say when it was paused already.
+    if (!playingRef.current) return;
     engine.pause();
     toast('Playback paused by sleep timer.');
   }, [engine, toast]);
@@ -69,6 +76,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
 
   const actions = useMemo<PlayerActions>(
     () => ({
+      claimStart: engine.claimStart,
       playTrack: engine.playTrack,
       toggleIfCurrent: engine.toggleIfCurrent,
       playPlaylist: engine.playPlaylist,
@@ -87,6 +95,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       toggleMute: engine.toggleMute,
       jumpTo: engine.jumpTo,
       enqueue: engine.enqueue,
+      syncPlaylist: engine.syncPlaylist,
       removeFromUpNext: engine.removeFromUpNext,
       clearUpNext: engine.clearUpNext,
       markPlayed: engine.markPlayed,
@@ -107,7 +116,11 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       playbackRate: snap.playbackRate,
       volume: snap.volume,
       muted: snap.muted,
-      hasPrev: hasPrev(snap.queue.length, snap.index),
+      // As engine.prev: a song can always go back to its own start.
+      hasPrev: !!snap.track && (!isSpoken(snap.track.type) || snap.playingQueued || hasPrev(snap.queue.length, snap.index)),
+      canShuffle: snap.queue.length > 1 && !isSpoken(snap.queue[0].type),
+      playingQueued: snap.playingQueued,
+      ended: snap.ended,
       hasNext: canGoNext(snap),
       remoteDevice: snap.remoteDevice,
       audioError: snap.audioError,

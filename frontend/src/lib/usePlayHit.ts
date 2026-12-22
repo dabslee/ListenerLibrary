@@ -14,13 +14,17 @@ export function usePlayHit(): (hit: TranscriptSearchHit) => void {
     (hit) => {
       const at = { position: hit.start_time, exactPosition: true };
       if (!hit.playlist) return player.playTrack(hit.track, at);
+      const isLatest = player.claimStart();
       getPlaylist(hit.playlist.id)
         .then((pl) => {
+          if (!isLatest()) return;
           const index = pl.items.findIndex((t) => t.id === hit.track.id);
           if (index >= 0) player.playPlaylist({ id: pl.id, name: pl.name }, pl.items, index, at);
           else player.playTrack(hit.track, at);
         })
-        .catch(() => player.playTrack(hit.track, at));
+        .catch(() => {
+          if (isLatest()) player.playTrack(hit.track, at);
+        });
     },
     [player],
   );

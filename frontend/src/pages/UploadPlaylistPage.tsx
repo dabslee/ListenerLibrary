@@ -12,6 +12,8 @@ import { useToast } from '../components/Toasts';
 import { formatBytes } from '../lib/format';
 import { TRACK_TYPES } from '../lib/media';
 import { readMp4Tags } from '../lib/mp4Tags';
+import { CANCELS_UPLOAD, useLeaveWarning } from '../lib/useLeaveWarning';
+import { useShowErrors } from '../lib/useShowErrors';
 import { uploadWithProgress } from '../lib/upload';
 
 const AUDIO_EXT = /\.(mp3|m4a|m4b|aac|wav|flac|ogg|oga|opus|wma|aif|aiff|webm|mp4)$/i;
@@ -139,15 +141,10 @@ export default function UploadPlaylistPage() {
     });
   };
 
-  // Leaving the page cancels the upload (as it did with the old full-page
-  // form); warn before a reload/close while it runs.
   useEffect(() => () => abortRef.current?.abort(), []);
-  useEffect(() => {
-    if (!uploading) return;
-    const onBeforeUnload = (e: BeforeUnloadEvent) => e.preventDefault();
-    window.addEventListener('beforeunload', onBeforeUnload);
-    return () => window.removeEventListener('beforeunload', onBeforeUnload);
-  }, [uploading]);
+  useLeaveWarning(uploading ? CANCELS_UPLOAD : files.length ? 'Leave without uploading these files?' : null);
+  const formRef = useRef<HTMLFormElement>(null);
+  useShowErrors(formRef, errors);
 
   const pickFiles = (list: FileList | null) => {
     const picked = sortFiles(Array.from(list ?? []));
@@ -165,8 +162,9 @@ export default function UploadPlaylistPage() {
     if (filesInputRef.current) filesInputRef.current.value = '';
     // Default the playlist name to the folder's name.
     const folder = all[0]?.webkitRelativePath.split('/')[0];
-    if (folder && !name.trim()) setName(folder);
     autofillFrom(audio);
+    // After the autofill, which clears a name nobody typed.
+    if (folder && !name.trim()) setName(folder);
   };
 
   const onSubmit = async (e: FormEvent) => {
@@ -230,7 +228,7 @@ export default function UploadPlaylistPage() {
         <Link to="/upload/">Upload one track instead</Link>
       </div>
       <p className="text-muted">An album, a podcast or an audiobook: several files at once, or one .m4b.</p>
-      <form id="upload-form" onSubmit={onSubmit}>
+      <form id="upload-form" ref={formRef} onSubmit={onSubmit}>
         <fieldset className="panel" disabled={uploading}>
           <div className="mb-3">
             <label htmlFor="id_name" className="form-label">
@@ -342,7 +340,7 @@ export default function UploadPlaylistPage() {
           </div>
           <div className="mb-3">
             <label htmlFor="id_default_track_icon" className="form-label">
-              Track image (optional)
+              Cover for each track (optional)
             </label>
             <input
               ref={iconInputRef}
@@ -406,7 +404,7 @@ export default function UploadPlaylistPage() {
         <button type="submit" id="upload-button" className="btn btn-primary btn-lg fs-6 me-2" disabled={uploading}>
           {uploading ? 'Uploading…' : 'Upload playlist'}
         </button>
-        <Link to="/playlists/" className="btn btn-secondary btn-lg fs-6">
+        <Link to="/playlists/" className="btn btn-secondary btn-lg fs-6" data-leave={uploading ? undefined : ''}>
           Cancel
         </Link>
       </form>

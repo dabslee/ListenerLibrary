@@ -114,6 +114,8 @@ export interface OfflineStore {
    * it is already downloading here or in another tab.
    */
   saveTrack(track: DownloadTrack): Promise<'saved' | 'failed' | 'busy'>;
+  /** Bring what saved tracks say about themselves (name, type, icon...) up to date. */
+  updateSaved(current: readonly DownloadTrack[]): Promise<void>;
   /** Delete one saved track. Throws on IndexedDB errors. */
   removeTrack(id: number): Promise<void>;
   /**
@@ -504,6 +506,24 @@ export function createOfflineStore(deps: StoreDeps): OfflineStore {
     },
     getSnapshot: () => snapshot,
     refreshSaved,
+    async updateSaved(current) {
+      const saved = new Map((await refreshSaved()).map((t) => [t.id, t]));
+      let changed = false;
+      for (const t of current) {
+        const old = saved.get(t.id);
+        if (!old) continue;
+        const { name, artist, icon_url, type } = t;
+        if (old.name === name && old.artist === artist && old.icon_url === icon_url && old.type === type) continue;
+        // Gone meanwhile: writing it back would list a track without its audio.
+        if (!(await db.getTrack(t.id))) continue;
+        await db.putTrack({ ...old, name, artist, icon_url, type });
+        if (icon_url && icon_url !== old.icon_url) await deps.cacheIcon(icon_url).catch(() => {});
+        changed = true;
+      }
+      if (!changed) return;
+      broadcast({ type: 'end', id: null, changed: true });
+      await refreshSaved();
+    },
     saveTrack,
     removeTrack,
     savePlaylist,

@@ -5,7 +5,7 @@
 import type { ReactNode } from 'react';
 import type { TrackType } from '../../api/types';
 import { TRACK_TYPES } from '../../lib/media';
-import FieldErrors from '../FieldErrors';
+import FieldErrors, { errorProps } from '../FieldErrors';
 
 export interface TrackFieldValues {
   name: string;
@@ -36,7 +36,7 @@ function Field({
       </label>
       {children}
       {help && <small className="form-text text-muted">{help}</small>}
-      <FieldErrors messages={errors} />
+      <FieldErrors id={id} messages={errors} />
     </div>
   );
 }
@@ -49,6 +49,8 @@ export interface TrackFieldsProps {
   onIcon: (file: File | null) => void;
   /** Editing an existing track: the file is optional (keeps the current one). */
   editing?: boolean;
+  /** The cover it has now. */
+  currentIcon?: string | null;
   errors: Record<string, string[]>;
   disabled?: boolean;
   /** Changing this clears the file inputs (e.g. after a successful save). */
@@ -61,6 +63,7 @@ export default function TrackFields({
   onFile,
   onIcon,
   editing = false,
+  currentIcon,
   errors,
   disabled,
   fileInputKey,
@@ -74,6 +77,7 @@ export default function TrackFields({
           id="id_name"
           name="name"
           className={`form-control${invalid('name')}`}
+          {...errorProps('id_name', errors.name)}
           maxLength={255}
           required
           value={values.name}
@@ -86,6 +90,7 @@ export default function TrackFields({
           id="id_artist"
           name="artist"
           className={`form-control${invalid('artist')}`}
+          {...errorProps('id_artist', errors.artist)}
           maxLength={255}
           value={values.artist}
           onChange={(e) => onChange({ ...values, artist: e.target.value })}
@@ -96,6 +101,7 @@ export default function TrackFields({
           id="id_type"
           name="type"
           className={`form-select${invalid('type')}`}
+          {...errorProps('id_type', errors.type)}
           required
           value={values.type}
           onChange={(e) => onChange({ ...values, type: e.target.value as TrackType | '' })}
@@ -121,6 +127,7 @@ export default function TrackFields({
           id="id_file"
           name="file"
           className={`form-control${invalid('file')}`}
+          {...errorProps('id_file', errors.file)}
           required={!editing}
           onChange={(e) => onFile(e.target.files?.[0] ?? null)}
         />
@@ -131,6 +138,7 @@ export default function TrackFields({
         errors={errors.icon}
         help={editing ? 'Leave empty to keep the current image.' : undefined}
       >
+        {currentIcon && <img src={currentIcon} alt="Current cover" className="img-thumbnail d-block mb-2" style={{ maxWidth: 120 }} />}
         <input
           key={fileInputKey}
           type="file"
@@ -138,6 +146,7 @@ export default function TrackFields({
           name="icon"
           accept="image/*"
           className={`form-control${invalid('icon')}`}
+          {...errorProps('id_icon', errors.icon)}
           onChange={(e) => onIcon(e.target.files?.[0] ?? null)}
         />
       </Field>

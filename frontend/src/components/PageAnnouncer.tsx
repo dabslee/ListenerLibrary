@@ -1,0 +1,53 @@
+// What a full page load does by itself and a client-side one doesn't: name the
+// page in the browser tab, tell a screen reader about it, and move the
+// keyboard focus into it.
+
+import { useEffect, useRef, useState } from 'react';
+import { useLocation } from 'react-router';
+import { setPageTitle } from '../lib/pageTitle';
+
+/** The page's heading, without small print such as a count. */
+function headingOf(main: Element): string {
+  const h1 = main.querySelector('h1');
+  if (!h1) return '';
+  return [...h1.childNodes]
+    .filter((n) => !(n instanceof HTMLElement && n.tagName === 'SMALL'))
+    .map((n) => n.textContent)
+    .join('')
+    .trim();
+}
+
+export default function PageAnnouncer() {
+  const { pathname } = useLocation();
+  const [name, setName] = useState('');
+  const first = useRef(pathname);
+
+  // Follows the heading, which can come later (a playlist's name) or change.
+  useEffect(() => {
+    const main = document.querySelector('main');
+    if (!main) return;
+    const read = () => {
+      const heading = headingOf(main);
+      setPageTitle(heading);
+      setName(heading);
+    };
+    read();
+    const observer = new MutationObserver(read);
+    observer.observe(main, { subtree: true, childList: true, characterData: true });
+    return () => observer.disconnect();
+  }, [pathname]);
+
+  useEffect(() => {
+    if (first.current === pathname) return;
+    first.current = '';
+    const main = document.querySelector<HTMLElement>('main');
+    // Unless the page has put it somewhere itself (a search box).
+    if (main && !main.contains(document.activeElement)) main.focus({ preventScroll: true });
+  }, [pathname]);
+
+  return (
+    <div className="visually-hidden" aria-live="polite">
+      {name}
+    </div>
+  );
+}
