@@ -29,7 +29,7 @@ import type {
 export const getSession = (opts: RequestOptions = {}) => api.get<SessionInfo>('/api/session/', { quiet401: true, ...opts });
 export const login = (username: string, password: string) =>
   api.post<{ user: User }>('/api/auth/login/', { username, password }, { quiet401: true });
-export const logout = () => api.post<{ status: string }>('/api/auth/logout/');
+export const logout = (opts: RequestOptions = {}) => api.post<{ status: string }>('/api/auth/logout/', undefined, opts);
 export const register = (username: string, password1: string, password2: string) =>
   api.post<{ user: User }>('/api/auth/register/', { username, password1, password2 }, { quiet401: true });
 export const getProfile = () => api.get<ProfileInfo>('/api/profile/');
@@ -60,6 +60,9 @@ export const listTracks = (q: TrackQuery = {}, opts?: RequestOptions) =>
   api.get<Paginated<Track>>(`/api/tracks/${qs({ ...q })}`, opts);
 export const getHome = (opts?: RequestOptions) => api.get<HomeFeed>('/api/home/', opts);
 export const getLibrary = () => api.get<LibraryInfo>('/api/library/');
+/** Which of these tracks (at most 5000) the user may play, and which user that is. */
+export const getTrackAccess = (trackIds: number[]) =>
+  api.post<{ user_id: number; track_ids: number[] }>('/api/tracks/access/', { track_ids: trackIds }, { quiet401: true });
 export const getTrackOptions = () => api.get<TrackOption[]>('/api/tracks/options/');
 /**
  * fields: name, artist, type, file, icon?, source_file?, request_transcript?,

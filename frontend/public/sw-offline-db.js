@@ -17,6 +17,7 @@
  *               pending or already replayed to the server. Keys are
  *               'playbackState' (the current-track state) and
  *               'podcast:<trackId>' (per-podcast listening positions).
+ *               Also 'viewer': who is signed in ({userId}, null for nobody).
  */
 (function (global) {
     'use strict';

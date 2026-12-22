@@ -82,7 +82,6 @@ function RecentPlaylists() {
 }
 
 export function Sidebar() {
-  const { user } = useAuth();
   const { openBookmarks } = useAppModals();
   const wide = useMediaQuery('(min-width: 992px)');
   if (!wide) return null;
@@ -90,47 +89,29 @@ export function Sidebar() {
     <div className="sidebar">
       <Brand />
       <nav className="side-nav" aria-label="Main">
-        {user && [HOME, SEARCH, PLAYLISTS, TRACKS].map((item) => <SideLink key={item.to} item={item} />)}
-        <SideLink item={DOWNLOADS} />
-        {user && (
-          <>
-            <SideLink item={TRANSCRIPTS} />
-            <button type="button" className="side-link" onClick={openBookmarks}>
-              <i className="fas fa-bookmark" aria-hidden="true"></i>
-              Bookmarks
-            </button>
-          </>
-        )}
+        {[HOME, SEARCH, PLAYLISTS, TRACKS, DOWNLOADS, TRANSCRIPTS].map((item) => (
+          <SideLink key={item.to} item={item} />
+        ))}
+        <button type="button" className="side-link" onClick={openBookmarks}>
+          <i className="fas fa-bookmark" aria-hidden="true"></i>
+          Bookmarks
+        </button>
       </nav>
-      <div className="side-scroll">{user && <RecentPlaylists />}</div>
+      <div className="side-scroll"><RecentPlaylists /></div>
       <SleepChip />
-      {user ? (
-        <AccountMenu />
-      ) : (
-        <NavLink to="/login/" className="side-link">
-          <i className="fas fa-right-to-bracket" aria-hidden="true"></i>
-          Log in
-        </NavLink>
-      )}
+      <AccountMenu />
       <SidebarResizer />
     </div>
   );
 }
 
 export function TopBar() {
-  const { user } = useAuth();
   return (
     <header className="topbar">
       <Brand />
       <span className="flex-grow-1"></span>
       <SleepChip />
-      {user ? (
-        <AccountMenu compact />
-      ) : (
-        <Link to="/login/" className="btn btn-sm btn-secondary">
-          Log in
-        </Link>
-      )}
+      <AccountMenu compact />
     </header>
   );
 }

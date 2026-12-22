@@ -196,6 +196,15 @@ def _bool(value):
     return bool(value)
 
 
+def _track_id_list(raw, too_many):
+    if isinstance(raw, list) and len(raw) > MAX_PLAYLIST_TRACKS:
+        raise validation_error({'track_ids': [too_many]})
+    track_ids = [_int(v) for v in raw] if isinstance(raw, list) else None
+    if track_ids is None or None in track_ids:
+        raise validation_error({'track_ids': ['Expected a list of track ids.']})
+    return track_ids
+
+
 def _int(value):
     """int(value), or None when missing or not an integer. JSON's 1e400 and
     Infinity parse to float('inf'), which int() refuses with OverflowError."""
@@ -688,6 +697,17 @@ def home(request):
 def track_options(request):
     tracks = Track.objects.filter(owner=request.user).order_by('name', 'id')
     return JsonResponse([track_option_dto(t) for t in tracks], safe=False)
+
+
+@api_view('POST')
+def track_access(request):
+    """Which of these tracks the user may play. A browser asks it about the
+    tracks saved in it, which may have been saved by someone else."""
+    track_ids = _track_id_list(request.data.get('track_ids'), 'Too many tracks.')
+    return JsonResponse({
+        'user_id': request.user.pk,
+        'track_ids': sorted(accessible_track_ids(request.user, track_ids)),
+    })
 
 
 @api_view('GET', 'POST', 'DELETE')
@@ -1271,11 +1291,7 @@ def playlist_detail_view(request, playlist_id):
 def reorder_playlist(request, playlist_id):
     playlist = _owned_playlist(request, playlist_id)
     raw = request.data.get('track_ids')
-    if isinstance(raw, list) and len(raw) > MAX_PLAYLIST_TRACKS:
-        raise validation_error({'track_ids': [f'A playlist can have at most {MAX_PLAYLIST_TRACKS} tracks.']})
-    track_ids = [_int(v) for v in raw] if isinstance(raw, list) else None
-    if track_ids is None or None in track_ids:
-        raise validation_error({'track_ids': ['Expected a list of track ids.']})
+    track_ids = _track_id_list(raw, f'A playlist can have at most {MAX_PLAYLIST_TRACKS} tracks.')
 
     position = {track_id: index for index, track_id in enumerate(track_ids)}
     items = [item for item in playlist.playlistitem_set.all() if item.track_id in position]

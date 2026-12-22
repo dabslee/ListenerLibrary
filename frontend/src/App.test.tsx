@@ -10,6 +10,7 @@ import { getLook, lookVersion, syncLook } from './lib/look';
 vi.mock('./api/endpoints', async (importOriginal) => ({
   ...(await importOriginal<typeof import('./api/endpoints')>()),
   getSession: vi.fn(),
+  logout: vi.fn(),
 }));
 
 // Pages and chrome are stubbed: these tests are about routing and auth.
@@ -58,22 +59,16 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-describe('offline guest (no cached user)', () => {
-  it('opens Downloads instead of the login page when the session probe fails', async () => {
+describe('signed out', () => {
+  it('asks for the login when the server cannot be reached, and says so', async () => {
     getSession.mockRejectedValue(new TypeError('Failed to fetch'));
     setOnline(false);
-    renderAt('/');
-    expect(await screen.findByText('Downloads page')).toBeTruthy();
-  });
-
-  it('renders Downloads for a logged-out user once the device is offline', async () => {
-    getSession.mockResolvedValue({ authenticated: false, user: null });
-    setOnline(false);
     renderAt('/downloads/');
-    expect(await screen.findByText('Downloads page')).toBeTruthy();
+    expect(await screen.findByRole('heading', { name: 'Log in' })).toBeTruthy();
+    expect(screen.getByRole('status').textContent).toMatch(/Can't reach the server/);
   });
 
-  it('still sends a logged-out user to /login/ while online', async () => {
+  it('sends a logged-out user to /login/ while online', async () => {
     getSession.mockResolvedValue({ authenticated: false, user: null });
     renderAt('/downloads/');
     expect(await screen.findByRole('heading', { name: 'Log in' })).toBeTruthy();
@@ -112,13 +107,23 @@ describe('tabs and sessions', () => {
     expect(await screen.findByRole('heading', { name: 'Log in' })).toBeTruthy();
   });
 
+  it('ends the session left open by logging out offline, instead of logging back in', async () => {
+    localStorage.setItem('ll-logout', '1');
+    getSession.mockResolvedValueOnce(signedIn).mockResolvedValue(signedOut);
+    renderAt('/playlists/');
+    expect(await screen.findByRole('heading', { name: 'Log in' })).toBeTruthy();
+    expect(endpoints.logout).toHaveBeenCalledTimes(1);
+    expect(localStorage.getItem('ll-logout')).toBeNull();
+    expect(localStorage.getItem('ll-user')).toBeNull();
+  });
+
   it("does not show the last user's look to nobody", async () => {
     syncLook({ ...jane, appearance: { theme: 'black' } }, lookVersion());
     expect(getLook().theme).toBe('black');
     getSession.mockRejectedValue(new TypeError('Failed to fetch'));
     setOnline(false);
     renderAt('/');
-    expect(await screen.findByText('Downloads page')).toBeTruthy();
+    expect(await screen.findByRole('heading', { name: 'Log in' })).toBeTruthy();
     expect(getLook().theme).toBe('system');
   });
 });
@@ -149,7 +154,7 @@ describe('session probe', () => {
     getSession.mockRejectedValueOnce(new TypeError('Failed to fetch'));
     setOnline(false);
     renderAt('/');
-    expect(await screen.findByText('Downloads page')).toBeTruthy();
+    expect(await screen.findByRole('heading', { name: 'Log in' })).toBeTruthy();
 
     getSession.mockResolvedValue({ authenticated: true, user: { id: 1, username: 'u' } });
     setOnline(true);

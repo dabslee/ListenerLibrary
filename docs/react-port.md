@@ -233,6 +233,7 @@ interface StorageInfo { usage: number; limit: number; percentage: number; }
 | `POST /api/tracks/<id>/transcript/cancel/` | | `{transcript}`; `400` unless pending/processing |
 | `GET /api/tracks/<id>/transcript/segments/` | | `{status: 'success', transcript: [{start, end, text}]}` or `{status: 'unavailable'}` |
 | `GET /api/transcripts/` | `?page=N` (20 per page) | `Paginated<{track: Track, transcript: Transcript}>` newest first |
+| `POST /api/tracks/access/` | `{track_ids}` (at most 5000) | `{user_id, track_ids}`: those the user may play (owned, or in a playlist shared with them). For the downloads, below |
 | `GET /api/transcripts/search/` | `?q=<2+ chars>&playlist_id=` | `[{track: Track, start_time, start_time_formatted, text}]` max 20 |
 
 Storage limits, mutagen duration detection and SRT validation behave as in
@@ -465,7 +466,7 @@ text size) belongs to the account:
 
 ## Offline (PWA)
 
-Unchanged in behavior from the template version:
+As in the template version, except for who sees the downloads:
 
 - `OfflineDB` (IndexedDB `listenerlibrary-offline`, version 2: `tracks`,
   `audio`, `sync` stores) is ported as-is to `src/offline/db.ts`, so
@@ -489,8 +490,21 @@ Unchanged in behavior from the template version:
   one, and a late API answer still refreshes the cache. With nothing cached
   they keep waiting. The session probe gets 6 s in the worker and 8 s in
   `AuthContext` (for pages no worker controls), after which the app starts
-  with the user it remembered, or as an offline guest who can open
-  Downloads and play saved tracks. A failed probe is retried on `online`.
+  with the user it remembered, or at the login page if there was none. A
+  failed probe is retried on `online`.
+- Logging in always needs the server. Offline, the app trusts the user it
+  remembered (`ll-user`), who logged in here before. Logging out works
+  offline: the remembered user is dropped at once, and `ll-logout` makes the
+  next probe that gets through end the server's session.
+- A saved copy belongs to the browser, and its `users` lists the user ids
+  known to have access to the track. Downloads, the "saved" marks and the
+  worker (which reads the signed-in user from the `viewer` record in `sync`)
+  use only copies with the signed-in user in that list; signed out, none.
+  `checkAccess` in `store.ts` asks `POST /api/tracks/access/` on sign-in, on
+  `online`, and on returning to the app; offline, the last answer holds. A
+  copy is deleted when its last user loses access. Copies saved before
+  `users` existed stay hidden until the server was asked. This hides copies,
+  it does not encrypt them.
 - Only the content-hashed files under `/static/assets/` are cache-first.
   `/static/admin/` is not intercepted; other `/static/` files and
   `/manifest.webmanifest` are network-first with the precached copy as the

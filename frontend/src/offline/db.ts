@@ -8,7 +8,8 @@
 //   tracks  lightweight metadata per saved track, keyed by track id
 //   audio   the audio Blob per saved track, keyed by keyFor(stream_url)
 //   sync    playback state captured locally: 'playbackState' (current
-//           track state) and 'podcast:<trackId>' (per-podcast positions)
+//           track state) and 'podcast:<trackId>' (per-podcast positions);
+//           also 'viewer', who is signed in, for the service worker
 
 import type { PlaylistRef, TrackType } from '../api/types';
 
@@ -28,6 +29,8 @@ export interface OfflineTrack {
   key: string;
   size?: number;
   savedAt?: number;
+  /** Ids of the users known to have access to the track; not set until the server was asked. */
+  users?: number[];
   [extra: string]: unknown;
 }
 
@@ -155,6 +158,34 @@ export async function getTrack(id: number): Promise<OfflineTrack | undefined> {
 
 export async function getTracks(): Promise<OfflineTrack[]> {
   return (await promisify((await reading('tracks')).getAll())) || [];
+}
+
+/**
+ * Go over all saved tracks in one transaction. `change` returns the track to
+ * store, null to delete it with its audio, or undefined to leave it.
+ */
+export async function changeTracks(change: (track: OfflineTrack) => OfflineTrack | null | undefined): Promise<void> {
+  await write(['tracks', 'audio'], (tx) => {
+    const store = tx.objectStore('tracks');
+    const all = store.getAll() as IDBRequest<OfflineTrack[]>;
+    all.onsuccess = () => {
+      for (const track of all.result) {
+        const next = change(track);
+        if (next) store.put(next);
+        else if (next === null) {
+          store.delete(track.id);
+          tx.objectStore('audio').delete(track.key);
+        }
+      }
+    };
+  });
+}
+
+/** Whose downloads the service worker may play. `synced` keeps the record out of the replay. */
+export async function setViewer(userId: number | null): Promise<void> {
+  await write(['sync'], (tx) =>
+    tx.objectStore('sync').put({ key: 'viewer', userId: userId === null ? null : String(userId), synced: true }),
+  );
 }
 
 export async function putAudio(key: string, blob: Blob, contentType: string): Promise<void> {

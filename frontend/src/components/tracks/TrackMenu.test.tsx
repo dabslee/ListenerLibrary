@@ -1,6 +1,6 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
 import type { Track } from '../../api/types';
 import { PlayerActionsContext, type PlayerActions } from '../../player/context';
 import { ToastProvider } from '../Toasts';
@@ -37,6 +37,9 @@ const refreshPlaylist = vi.fn();
 const actions = { enqueue, refreshPlaylist } as unknown as PlayerActions;
 
 const offline = { status: 'none' as const, fraction: null, save: async () => {}, remove: async () => {} };
+
+// A closing dialog's transition ends on a timer that needs the document.
+afterAll(() => new Promise((resolve) => setTimeout(resolve, 500)));
 
 afterEach(() => {
   cleanup();

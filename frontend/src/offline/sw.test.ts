@@ -44,6 +44,9 @@ const env = {
     throw new TypeError('no fetch stubbed');
   }) as (req: Request) => Promise<Response>,
   stores: new Map<string, FakeCache>(),
+  // Who has access to the saved track, and who is signed in.
+  users: [1] as number[] | undefined,
+  viewer: '1' as string | null,
 };
 const keyOf = (r: Request | string) => (typeof r === 'string' ? new URL(r, ORIGIN).href : r.url);
 const fakeCaches = {
@@ -73,7 +76,11 @@ function loadWorker(): { sw: SwInternals; imported: string[]; events: string[] }
   const self = {
     location: new URL(`${ORIGIN}/sw.js`),
     addEventListener: (type: string) => events.push(type),
-    OfflineDB: { getAudio: async () => ({ blob: new Blob(['saved']), contentType: 'audio/mpeg' }) },
+    OfflineDB: {
+      getAudio: async () => ({ blob: new Blob(['saved']), contentType: 'audio/mpeg' }),
+      getTrack: async () => ({ users: env.users }),
+      getSync: async () => ({ userId: env.viewer }),
+    },
   };
   const importScripts = (url: string) => imported.push(url);
   const factory = new Function(
@@ -311,6 +318,18 @@ describe('network-first handlers', () => {
     const url = `${ORIGIN}/track/1/stream/`;
     expect(await (await sw.handleAudio(new Request(url))).text()).toBe('saved');
     expect(await (await sw.handleAudio(new Request(url, { cache: 'reload' }))).text()).toBe('new');
+  });
+
+  it('audio: leaves a saved copy the user has no access to for the server to refuse', async () => {
+    env.fetch = vi.fn(async () => new Response('', { status: 404 }));
+    const play = async (users: number[] | undefined, viewer: string | null) => {
+      Object.assign(env, { users, viewer });
+      return (await sw.handleAudio(new Request(`${ORIGIN}/track/1/stream/`))).status;
+    };
+    expect(await play([1], '2')).toBe(404);
+    expect(await play([1], null)).toBe(404);
+    expect(await play(undefined, '1')).toBe(404);
+    expect(await play([2, 1], '1')).toBe(200);
   });
 
   it('navigation: serves the cached shell when the network stalls', async () => {
