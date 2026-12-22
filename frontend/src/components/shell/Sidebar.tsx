@@ -12,6 +12,7 @@ import { useAppModals } from '../AppModals';
 import CoverArt from '../CoverArt';
 import AccountMenu from './AccountMenu';
 import Brand from './Brand';
+import SidebarResizer from './SidebarResizer';
 import SleepChip from './SleepChip';
 import { DOWNLOADS, HOME, PLAYLISTS, SEARCH, TRACKS, TRANSCRIPTS, type NavItem } from './nav';
 
@@ -111,6 +112,7 @@ export function Sidebar() {
           Log in
         </NavLink>
       )}
+      <SidebarResizer />
     </div>
   );
 }

@@ -1,5 +1,5 @@
 // How the app looks: color theme (lib/theme.ts), accent color, background,
-// buttons, corners and text. The values become data attributes and
+// buttons, corners, text and the sidebar's width. The values become data attributes and
 // custom properties on <html>, which styles/look.css turns into tokens.
 //
 // The look belongs to the account. localStorage keeps a copy, so the next
@@ -66,11 +66,14 @@ export interface Look {
   textSize: (typeof TEXT_SIZES)[number]['value'];
   /** Color playlist and player pages from the cover. */
   tint: boolean;
+  /** Width of the sidebar on a wide screen, in px. */
+  sidebar: number;
 }
 
 /** Below this much page color, text on a busy picture gets hard to read. */
 export const FADE_RANGE = [70, 95] as const;
 export const BLUR_RANGE = [0, 40] as const;
+export const SIDEBAR_RANGE = [200, 420] as const;
 
 export const DEFAULT_LOOK: Look = {
   theme: 'system',
@@ -85,6 +88,7 @@ export const DEFAULT_LOOK: Look = {
   font: 'system',
   textSize: 100,
   tint: true,
+  sidebar: 248,
 };
 
 export const ACCENTS = [
@@ -123,6 +127,7 @@ export function parseLook(raw: unknown): Look {
     font: pick<FontName>(FONTS, saved.font, d.font),
     textSize: pick<Look['textSize']>(TEXT_SIZES, saved.textSize, d.textSize),
     tint: saved.tint !== false,
+    sidebar: within(SIDEBAR_RANGE, saved.sidebar, d.sidebar),
   };
 }
 
@@ -181,6 +186,11 @@ const shown = (): Look => (signedOut ? DEFAULT_LOOK : state.look);
 
 const ACCENT_TOKENS = { accent: '--ll-accent', strong: '--ll-accent-strong', on: '--ll-on-accent', soft: '--ll-accent-soft' } as const;
 
+/** Also while it is being dragged, before it is part of the look. */
+export function paintSidebar(width: number): void {
+  document.documentElement.style.setProperty('--ll-sidebar-set', `${width}px`);
+}
+
 function paint() {
   const current = shown();
   paintTheme(current.theme);
@@ -196,6 +206,7 @@ function paint() {
   dataset.font = current.font;
   declareFont(current.font);
   style.setProperty('--ll-font', fontStack(current.font));
+  paintSidebar(current.sidebar);
   style.fontSize = current.textSize === 100 ? '' : `${current.textSize}%`;
 
   // The theme's own colors first, to read them; then the picked accent.

@@ -12,6 +12,7 @@ import { EmptyState } from '../components/PageParts';
 import { useCoverTint } from '../lib/coverColor';
 import { formatLong } from '../lib/format';
 import { isSpoken } from '../lib/media';
+import { useDragDown } from '../lib/useDragDown';
 import { useGoBack } from '../lib/useGoBack';
 import { scrollBehavior } from '../lib/focus';
 import ArtistLink from '../player/ArtistLink';
@@ -268,6 +269,8 @@ export default function FocusPlayerPage() {
   const { currentTrack: track, playlist, upNext } = usePlayer();
   const { openBookmarks } = useAppModals();
   const close = useGoBack('/');
+  const sheetRef = useRef<HTMLElement>(null);
+  const dragDown = useDragDown(sheetRef, close);
   const panelRef = useRef<HTMLDivElement>(null);
   const [picked, setPicked] = useState<Tab | null>(null);
   const segments = useTranscript(track?.id);
@@ -281,8 +284,8 @@ export default function FocusPlayerPage() {
   const queueLabel = isBook ? 'Chapters' : 'Up next';
 
   return (
-    <main className="focus" style={tint} tabIndex={-1}>
-      <div className="focus-top">
+    <main className="focus" style={tint} tabIndex={-1} ref={sheetRef}>
+      <div className="focus-top" {...dragDown}>
         <button type="button" id="close-player-btn" className="icon-btn" title="Close" aria-label="Close the full-screen player" onClick={close}>
           <i className="fas fa-chevron-down" aria-hidden="true"></i>
         </button>
