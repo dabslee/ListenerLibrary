@@ -27,10 +27,10 @@ import { QueueList } from '../player/Queue';
 import { activeSegmentIndex, matchesTerm, splitHighlight } from '../player/transcript';
 
 /** Center line `index` in the scrollable transcript. */
-function scrollToLine(container: HTMLElement | null, index: number) {
+function scrollToLine(container: HTMLElement | null, index: number, behavior: ScrollBehavior = scrollBehavior()) {
   const line = container?.querySelector<HTMLElement>(`[data-index="${index}"]`);
   if (!container || !line) return;
-  container.scrollTo({ top: line.offsetTop - container.clientHeight / 2 + line.clientHeight / 2, behavior: scrollBehavior() });
+  container.scrollTo({ top: line.offsetTop - container.clientHeight / 2 + line.clientHeight / 2, behavior });
 }
 
 /**
@@ -139,10 +139,26 @@ function TranscriptView({ segments }: { segments: TranscriptSegment[] }) {
    * or dragging the sheet down to close it, moves a finger but not the text.
    */
   const manual = useRef<{ top: number; touching: boolean; until: number } | null>(null);
+  /** Schedules the catch-up once a manual scroll is over (set by the effect below). */
+  const manualEnded = useRef<(() => void) | null>(null);
   const inManualScroll = () => {
     const m = manual.current;
     return !!m && (m.touching || performance.now() < m.until);
   };
+
+  // Read by the catch-up below, which runs outside a render.
+  const followingRef = useRef(following);
+  const activeIndexRef = useRef(activeIndex);
+  useEffect(() => {
+    followingRef.current = following;
+    activeIndexRef.current = activeIndex;
+  });
+  /** Put the current line in view now, if following and nobody is scrolling. */
+  const catchUp = useCallback((behavior?: ScrollBehavior) => {
+    if (followingRef.current && activeIndexRef.current >= 0 && !inManualScroll()) {
+      scrollToLine(contentRef.current, activeIndexRef.current, behavior);
+    }
+  }, []);
 
   // Keep the current line in view until the listener scrolls or searches.
   // Not while they have a finger on it or are scrolling: that would move the
@@ -150,6 +166,36 @@ function TranscriptView({ segments }: { segments: TranscriptSegment[] }) {
   useEffect(() => {
     if (following && activeIndex >= 0 && !inManualScroll()) scrollToLine(contentRef.current, activeIndex);
   }, [following, activeIndex]);
+
+  // Locking the phone or leaving the app: the touch that was under way may
+  // never report its end (which would hold off following for good), and a
+  // scroll made while the page was hidden may not have happened. Coming back
+  // jumps straight to the current line.
+  useEffect(() => {
+    let tail: ReturnType<typeof setTimeout> | undefined;
+    const onVisibility = () => {
+      if (document.visibilityState === 'hidden') {
+        manual.current = null;
+        return;
+      }
+      catchUp('auto');
+    };
+    const onPageShow = () => catchUp('auto');
+    // Line changes skipped during a manual scroll that didn't stop following.
+    const onManualEnd = () => {
+      clearTimeout(tail);
+      tail = setTimeout(() => catchUp(), MANUAL_SCROLL_TAIL_MS + 50);
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    window.addEventListener('pageshow', onPageShow);
+    manualEnded.current = onManualEnd;
+    return () => {
+      clearTimeout(tail);
+      document.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener('pageshow', onPageShow);
+      manualEnded.current = null;
+    };
+  }, [catchUp]);
 
   // Searching jumps to the first match (following stops in onSearch).
   useEffect(() => {
@@ -196,11 +242,13 @@ function TranscriptView({ segments }: { segments: TranscriptSegment[] }) {
     if (touching || !inManualScroll()) manual.current = { top: el.scrollTop, touching, until: 0 };
     manual.current!.touching ||= touching;
     manual.current!.until = performance.now() + MANUAL_SCROLL_TAIL_MS;
+    if (!touching) manualEnded.current?.();
   };
   const endTouch = () => {
     if (!manual.current) return;
     manual.current.touching = false;
     manual.current.until = performance.now() + MANUAL_SCROLL_TAIL_MS;
+    manualEnded.current?.();
   };
   const onScroll = () => {
     const el = contentRef.current;

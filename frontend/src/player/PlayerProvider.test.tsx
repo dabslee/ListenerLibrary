@@ -222,14 +222,16 @@ describe('PlayerProvider', () => {
     fireEvent.click(screen.getByText('play song'));
     await screen.findByText('Hello there');
     const content = document.getElementById('transcript-content')!;
+    const touch = { identifier: 0, clientX: 10, clientY: 10 };
+    const finger = { touches: [touch], changedTouches: [touch] };
     const jumpButton = () => document.getElementById('scroll-to-current-btn');
 
     // A tap that isn't quite still, or dragging the sheet down from the top:
     // the finger moves, the text doesn't.
-    fireEvent.touchStart(content);
-    fireEvent.touchMove(content);
+    fireEvent.touchStart(content, finger);
+    fireEvent.touchMove(content, finger);
     fireEvent.scroll(content);
-    fireEvent.touchEnd(content);
+    fireEvent.touchEnd(content, finger);
     expect(jumpButton()).toBeNull();
 
     // A wheel nudge that scrolls a few pixels is not enough either.
@@ -239,7 +241,7 @@ describe('PlayerProvider', () => {
     expect(jumpButton()).toBeNull();
 
     // Really scrolling it with a finger stops following.
-    fireEvent.touchStart(content);
+    fireEvent.touchStart(content, finger);
     content.scrollTop = 200;
     fireEvent.scroll(content);
     expect(jumpButton()).not.toBeNull();
@@ -247,6 +249,52 @@ describe('PlayerProvider', () => {
     fireEvent.click(jumpButton()!);
     expect(jumpButton()).toBeNull();
     delete (HTMLElement.prototype as { scrollTo?: unknown }).scrollTo;
+  });
+
+  it('catches the transcript up after the phone was locked, even mid-touch', async () => {
+    segments = {
+      status: 'success',
+      transcript: [
+        { start: 0, end: 5, text: 'Hello there' },
+        { start: 5, end: 10, text: 'General Kenobi' },
+      ],
+    };
+    const scrollTo = vi.fn();
+    Object.defineProperty(HTMLElement.prototype, 'scrollTo', { configurable: true, value: scrollTo });
+    let visibility: DocumentVisibilityState = 'visible';
+    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => visibility });
+    renderApp('focus');
+    await waitFor(() => expect(vi.mocked(fetch).mock.calls.length).toBeGreaterThan(1));
+    const audio = document.getElementById('audio-player') as HTMLAudioElement;
+    let time = 0;
+    Object.defineProperty(audio, 'currentTime', { configurable: true, get: () => time, set: (v: number) => { time = v; } });
+    fireEvent.click(screen.getByText('play song'));
+    await screen.findByText('Hello there');
+    await act(async () => {});
+    const content = document.getElementById('transcript-content')!;
+    const touch = { identifier: 0, clientX: 10, clientY: 10 };
+    const finger = { touches: [touch], changedTouches: [touch] };
+
+    // A finger goes down, then the phone locks: no touchend ever arrives.
+    fireEvent.touchStart(content, finger);
+    act(() => {
+      visibility = 'hidden';
+      document.dispatchEvent(new Event('visibilitychange'));
+      time = 6;
+      audio.dispatchEvent(new Event('timeupdate'));
+    });
+    await waitFor(() => expect(screen.getByText('General Kenobi').className).toContain('active'));
+
+    // Unlocking jumps straight to the current line, and following goes on.
+    scrollTo.mockClear();
+    act(() => {
+      visibility = 'visible';
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    expect(scrollTo).toHaveBeenCalledWith(expect.objectContaining({ behavior: 'auto' }));
+    expect(document.getElementById('scroll-to-current-btn')).toBeNull();
+    delete (HTMLElement.prototype as { scrollTo?: unknown }).scrollTo;
+    delete (document as unknown as Record<string, unknown>).visibilityState;
   });
 
   it('plays a row on click, then plays/pauses it on click, Enter and Space', async () => {
