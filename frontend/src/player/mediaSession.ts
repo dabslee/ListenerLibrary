@@ -25,7 +25,7 @@ export function updateMediaMetadata(track: PlayableTrack | null, playlist: Playl
     title: track.name,
     artist: track.artist || '',
     album: playlist ? playlist.name : 'ListenerLibrary',
-    artwork: iconUrl ? ARTWORK_SIZES.map((sizes) => ({ src: iconUrl, sizes, type: 'image/png' })) : [],
+    artwork: iconUrl ? ARTWORK_SIZES.map((sizes) => ({ src: iconUrl, sizes })) : [],
   });
 }
 

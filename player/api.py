@@ -865,6 +865,17 @@ def _expand_playlist_uploads(uploaded_files, work_dir, open_files):
     return entries
 
 
+def _store_upload(model, field_name, upload, saved):
+    """Store `upload` where model.field_name would, record it in `saved` and
+    return its stored name."""
+    field = model._meta.get_field(field_name)
+    name = field.storage.save(
+        field.generate_filename(None, os.path.basename(upload.name)), upload, max_length=field.max_length,
+    )
+    saved.append((model, field_name, name))
+    return name
+
+
 @api_view('POST')
 def upload_playlist(request):
     """Create a playlist from a folder of audio files, one new track each; an
@@ -896,28 +907,30 @@ def upload_playlist(request):
             # Nothing has been created yet.
             raise validation_error({'__all__': [str(e)]})
 
+        # Files are stored before their rows are created, so a failure part
+        # way deletes them rather than leaving them on disk unused.
+        saved = []
         try:
             with transaction.atomic():
-                playlist = Playlist.objects.create(name=form.cleaned_data['name'], owner=user, image=form.cleaned_data['image'])
+                image = form.cleaned_data['image']
+                playlist = Playlist.objects.create(
+                    name=form.cleaned_data['name'], owner=user,
+                    image=_store_upload(Playlist, 'image', image, saved) if image else None,
+                )
 
                 # The default icon is stored once and shared by every track
-                # (icons are content-addressed: see player/storage.py).
+                # (images are content-addressed: see player/storage.py).
                 default_icon = form.cleaned_data['default_track_icon']
                 default_type = form.cleaned_data['default_track_type']
                 artist = _one_line(form.cleaned_data['artist']) or None
-                icon_name = None
-                if default_icon:
-                    icon_field = Track._meta.get_field('icon')
-                    icon_name = icon_field.storage.save(
-                        icon_field.generate_filename(None, os.path.basename(default_icon.name)), default_icon,
-                    )
+                icon_name = _store_upload(Track, 'icon', default_icon, saved) if default_icon else None
 
                 for order, entry in enumerate(entries):
                     track = Track.objects.create(
                         name=entry['name'],
                         artist=artist or entry['artist'],
                         owner=user,
-                        file=entry['file'],
+                        file=_store_upload(Track, 'file', entry['file'], saved),
                         icon=icon_name,
                         duration=entry['duration'],
                         file_size=entry['size'],
@@ -927,6 +940,9 @@ def upload_playlist(request):
                     PlaylistItem.objects.create(playlist=playlist, track=track, order=order)
         except Exception:
             logging.exception("Error uploading playlist")
+            # Outside the rolled-back transaction, so these run now.
+            for model, field_name, name in saved:
+                delete_file_if_unused(model, field_name, name)
             message = 'An error occurred while uploading your playlist. Please try again.'
             raise ApiError(500, message, {'__all__': [message]})
 

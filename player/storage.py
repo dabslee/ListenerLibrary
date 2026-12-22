@@ -1,23 +1,62 @@
-"""Content-addressed storage for images (track icons, playlist covers).
+"""Storage for images (track icons, playlist covers): resized and
+content-addressed.
+
+Every image is shrunk to fit MAX_IMAGE_SIZE and stored as WebP: icons are only
+ever shown small (the lock screen asks for at most 512x512), and uploads were
+often multi-megabyte photos.
 
 A playlist upload gives every track the same default icon, and people reuse
 the same cover art across tracks, so the same image used to be stored once
-per track. Here a file is named after the SHA-256 of its bytes: saving bytes
-that are already stored writes nothing and returns the existing name, so every
-row with that image shares one file. delete_file_if_unused (player/models.py)
-only deletes a file once no row points at it, so sharing is safe.
+per track. Here a file is named after the SHA-256 of its stored bytes: saving
+an image that is already stored writes nothing and returns the existing name,
+so every row with that image shares one file. delete_file_if_unused
+(player/models.py) only deletes a file once no row points at it, so sharing is
+safe.
 """
 import hashlib
+import io
+import logging
 import os
 import posixpath
 
-from django.core.files.base import File
+from django.core.files.base import ContentFile, File
 from django.core.files.storage import FileSystemStorage
+
+MAX_IMAGE_SIZE = 512
+WEBP_QUALITY = 85
+
+
+def normalize_image(name, content):
+    """(name, content) for the stored image: WebP fitting MAX_IMAGE_SIZE.
+
+    An image that already is a WebP that fits is kept byte for byte, so
+    re-saving a stored image changes nothing. Content Pillow can't read is
+    kept as it is (ImageField validates uploads before they get here)."""
+    from PIL import Image, ImageOps
+
+    try:
+        content.seek(0)
+        with Image.open(content) as image:
+            if image.format == 'WEBP' and max(image.size) <= MAX_IMAGE_SIZE:
+                content.seek(0)
+                return name, content
+            image = ImageOps.exif_transpose(image)  # also loads the first frame
+            has_alpha = image.mode in ('RGBA', 'LA', 'PA') or 'transparency' in image.info
+            image = image.convert('RGBA' if has_alpha else 'RGB')
+            image.thumbnail((MAX_IMAGE_SIZE, MAX_IMAGE_SIZE), Image.LANCZOS)
+            buffer = io.BytesIO()
+            image.save(buffer, format='WEBP', quality=WEBP_QUALITY, method=6)
+    except Exception:
+        logging.warning(f'Could not convert image {name}; storing it unchanged', exc_info=True)
+        content.seek(0)
+        return name, content
+    return os.path.splitext(name)[0] + '.webp', ContentFile(buffer.getvalue())
 
 
 def content_name(directory, original_name, content):
     """The name `content` is stored under: <directory>/<sha256><ext>."""
     digest = hashlib.sha256()
+    content.seek(0)
     for chunk in content.chunks():
         digest.update(chunk)
     content.seek(0)
@@ -25,13 +64,15 @@ def content_name(directory, original_name, content):
     return posixpath.join(directory, digest.hexdigest() + ext)
 
 
-class DedupedFileSystemStorage(FileSystemStorage):
+class ImageStorage(FileSystemStorage):
     def save(self, name, content, max_length=None):
         if name is None:
             name = content.name
         if not hasattr(content, 'chunks'):
             content = File(content, name)
-        target = content_name(posixpath.dirname(name.replace('\\', '/')), name, content)
+        name = name.replace('\\', '/')
+        name, content = normalize_image(name, content)
+        target = content_name(posixpath.dirname(name), name, content)
         if self.exists(target):
             return target
         return super().save(target, content, max_length=max_length)
@@ -40,4 +81,4 @@ class DedupedFileSystemStorage(FileSystemStorage):
 def deduped_storage():
     """Callable for FileField(storage=...), so migrations reference this
     function rather than serializing a storage instance."""
-    return DedupedFileSystemStorage()
+    return ImageStorage()
