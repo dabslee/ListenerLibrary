@@ -1,10 +1,12 @@
 import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
-import { MemoryRouter, Outlet } from 'react-router';
+import { useEffect, useState } from 'react';
+import { Link, MemoryRouter, Outlet, useNavigate, useLocation } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import App from './App';
 import { notifyUnauthorized, onUnauthorized } from './api/client';
 import * as endpoints from './api/endpoints';
 import { AuthProvider, SESSION_PROBE_TIMEOUT_MS } from './auth/AuthContext';
+import { PLAYER_PATH, useNavigateWhenShown } from './lib/pageCover';
 import { getLook, lookVersion, syncLook } from './lib/look';
 
 vi.mock('./api/endpoints', async (importOriginal) => ({
@@ -22,9 +24,31 @@ vi.mock('./pages/DownloadsPage', () => stub('Downloads'));
 vi.mock('./pages/HomePage', () => stub('Home'));
 vi.mock('./pages/SearchPage', () => stub('Search'));
 vi.mock('./pages/TracksPage', () => stub('Tracks'));
-vi.mock('./pages/PlaylistsPage', () => stub('Playlists'));
+const opened = vi.hoisted(() => vi.fn());
+vi.mock('./pages/PlaylistsPage', () => ({
+  default: function PlaylistsPage() {
+    const [typed, setTyped] = useState('');
+    const navigate = useNavigateWhenShown();
+    useEffect(() => void opened(), []);
+    return (
+      <>
+        <p>Playlists page</p>
+        <input aria-label="Typed" value={typed} onChange={(e) => setTyped(e.target.value)} />
+        <button onClick={() => navigate('/tracks/')}>Done</button>
+        <Link to={PLAYER_PATH} state={{ from: useLocation() }}>
+          Open player
+        </Link>
+      </>
+    );
+  },
+}));
 vi.mock('./pages/EditTrackPage', () => stub('EditTrack'));
-vi.mock('./pages/FocusPlayerPage', () => stub('Focus'));
+vi.mock('./pages/FocusPlayerPage', () => ({
+  default: function Focus() {
+    const navigate = useNavigate();
+    return <button onClick={() => navigate(-1)}>Close player</button>;
+  },
+}));
 vi.mock('./pages/PlaylistDetailPage', () => stub('PlaylistDetail'));
 vi.mock('./pages/PlaylistFormPage', () => stub('PlaylistForm'));
 vi.mock('./pages/ProfilePage', () => stub('Profile'));
@@ -80,6 +104,53 @@ describe('signed out', () => {
     setOnline(false);
     renderAt('/playlists/');
     expect(await screen.findByText('Playlists page')).toBeTruthy();
+  });
+});
+
+describe('the full-screen player', () => {
+  const click = (name: string) => act(() => void screen.getByText(name).click());
+
+  beforeEach(() => {
+    window.scrollTo = vi.fn() as unknown as typeof window.scrollTo;
+    getSession.mockResolvedValue({ authenticated: true, user: { id: 1, username: 'u' } });
+  });
+
+  it('keeps the page it was opened from, however often it opens', async () => {
+    renderAt('/playlists/');
+    const input = (await screen.findByLabelText('Typed')) as HTMLInputElement;
+    for (let i = 0; i < 3; i++) {
+      click('Open player');
+      expect(screen.getByText('Close player')).toBeTruthy();
+      expect(screen.getByLabelText('Typed')).toBe(input);
+      click('Close player');
+      expect(screen.queryByText('Close player')).toBeNull();
+    }
+    expect(screen.getByLabelText('Typed')).toBe(input);
+    expect(opened).toHaveBeenCalledTimes(1);
+    expect(window.scrollTo).not.toHaveBeenCalled();
+  });
+
+  it('is not closed by the page under it, which goes on afterwards', async () => {
+    renderAt('/playlists/');
+    await screen.findByText('Playlists page');
+    click('Open player');
+    click('Done');
+    expect(screen.getByText('Close player')).toBeTruthy();
+    click('Close player');
+    expect(await screen.findByText('Tracks page')).toBeTruthy();
+  });
+
+  it('opens over the home page when opened by its address', async () => {
+    renderAt('/play_focus/');
+    expect(await screen.findByText('Close player')).toBeTruthy();
+    expect(screen.getByText('Home page')).toBeTruthy();
+  });
+
+  it('asks for the login first', async () => {
+    getSession.mockResolvedValue({ authenticated: false, user: null });
+    renderAt('/play_focus/');
+    expect(await screen.findByRole('heading', { name: 'Log in' })).toBeTruthy();
+    expect(screen.queryByText('Close player')).toBeNull();
   });
 });
 

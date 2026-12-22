@@ -1,7 +1,10 @@
-import { Navigate, Route, Routes, useLocation } from 'react-router';
+import { Navigate, Route, Routes, useLocation, type Location } from 'react-router';
 import type { ReactNode } from 'react';
 import { useAuth } from './auth/AuthContext';
 import Layout from './components/Layout';
+import PageAnnouncer from './components/PageAnnouncer';
+import ScrollToTop from './components/ScrollToTop';
+import { PageCoverContext, pageUnder } from './lib/pageCover';
 import AppearancePage from './pages/AppearancePage';
 import DownloadsPage from './pages/DownloadsPage';
 import EditTrackPage from './pages/EditTrackPage';
@@ -43,14 +46,13 @@ function Home() {
 
 const authed = (el: ReactNode) => <RequireAuth>{el}</RequireAuth>;
 
-export default function App() {
+function Pages({ page, covered }: { page: Location; covered: boolean }) {
   return (
-    <Routes>
-      <Route element={<Layout />}>
+    <Routes location={page}>
+      <Route element={<Layout covered={covered} />}>
         <Route path="/" element={authed(<Home />)} />
         <Route path="/search/" element={authed(<SearchPage />)} />
         <Route path="/tracks/" element={authed(<TracksPage />)} />
-        <Route path="/play_focus/" element={authed(<FocusPlayerPage />)} />
         <Route path="/upload/" element={authed(<UploadTrackPage />)} />
         <Route path="/track/:id/edit/" element={authed(<EditTrackPage />)} />
         <Route path="/transcripts/" element={authed(<TranscriptsPage />)} />
@@ -68,5 +70,20 @@ export default function App() {
         <Route path="*" element={<NotFoundPage />} />
       </Route>
     </Routes>
+  );
+}
+
+export default function App() {
+  const { user } = useAuth();
+  const { page, covered } = pageUnder(useLocation());
+  return (
+    <PageCoverContext value={covered}>
+      <ScrollToTop page={page} />
+      <PageAnnouncer />
+      {/* First, so that it is what `main` finds while it is open. */}
+      {covered && authed(<FocusPlayerPage />)}
+      {/* Nobody signed in: only the player's own way to the login. */}
+      {(user || !covered) && <Pages page={page} covered={covered} />}
+    </PageCoverContext>
   );
 }

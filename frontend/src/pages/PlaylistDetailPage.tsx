@@ -18,7 +18,7 @@ import {
 import { arrayMove, SortableContext, sortableKeyboardCoordinates, verticalListSortingStrategy } from '@dnd-kit/sortable';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Dropdown } from 'react-bootstrap';
-import { Link, useNavigate, useParams } from 'react-router';
+import { Link, useParams } from 'react-router';
 import { ApiError } from '../api/client';
 import { getPlaylist, removePlaylistTrack, reorderPlaylist, updatePlaylist } from '../api/endpoints';
 import type { PlaylistDetail, PlaylistRef, Track, TrackType, TranscriptSearchHit } from '../api/types';
@@ -37,6 +37,7 @@ import { useToast } from '../components/Toasts';
 import { useCoverTint } from '../lib/coverColor';
 import { formatLong } from '../lib/format';
 import { countLabel, kindLabel, TRACK_TYPES } from '../lib/media';
+import { useNavigateWhenShown } from '../lib/pageCover';
 import { useOwnPlaylists } from '../lib/useOwnPlaylists';
 import { useUrlFilters } from '../lib/useUrlFilters';
 import { artistTracksHref } from '../player/ArtistLink';
@@ -54,7 +55,7 @@ export default function PlaylistDetailPage() {
 }
 
 function PlaylistDetailView({ id }: { id: number }) {
-  const navigate = useNavigate();
+  const navigate = useNavigateWhenShown();
   const toast = useToast();
   const player = usePlayer();
   const playback = usePlaylistPlayback();

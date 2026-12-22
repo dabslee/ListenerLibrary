@@ -1,13 +1,16 @@
 // Full-screen player: large artwork and controls, the current track's
 // transcript when it has one (the current line highlighted and followed,
 // click-to-seek and search), and what plays next or a book's chapters.
+// It is a sheet over the page it was opened from (lib/pageCover.ts).
 
-import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Link } from 'react-router';
 import { getTranscriptSegments } from '../api/endpoints';
 import type { TranscriptSegment } from '../api/types';
+import AppBackground from '../components/AppBackground';
 import { useAppModals } from '../components/AppModals';
 import CoverArt from '../components/CoverArt';
+import { PageErrorBoundary } from '../components/ErrorBoundary';
 import { EmptyState } from '../components/PageParts';
 import { useCoverTint } from '../lib/coverColor';
 import { formatLong } from '../lib/format';
@@ -15,6 +18,7 @@ import { isSpoken } from '../lib/media';
 import { useDragDown } from '../lib/useDragDown';
 import { useGoBack } from '../lib/useGoBack';
 import { scrollBehavior } from '../lib/focus';
+import { OfflineNotice } from '../offline/OfflineBanner';
 import ArtistLink from '../player/ArtistLink';
 import { usePlayer, usePlayerTime, useSleepTimerControls } from '../player/context';
 import { RemoteDeviceNote, SeekBar, SpeedSelect, Transport, useSleepActive } from '../player/Controls';
@@ -265,12 +269,9 @@ function SleepTool() {
   );
 }
 
-export default function FocusPlayerPage() {
+function Player({ close }: { close: () => void }) {
   const { currentTrack: track, playlist, upNext } = usePlayer();
   const { openBookmarks } = useAppModals();
-  const close = useGoBack('/');
-  const sheetRef = useRef<HTMLElement>(null);
-  const dragDown = useDragDown(sheetRef, close);
   const panelRef = useRef<HTMLDivElement>(null);
   const [picked, setPicked] = useState<Tab | null>(null);
   const segments = useTranscript(track?.id);
@@ -284,14 +285,14 @@ export default function FocusPlayerPage() {
   const queueLabel = isBook ? 'Chapters' : 'Up next';
 
   return (
-    <main className="focus" style={tint} tabIndex={-1} ref={sheetRef}>
-      <div className="focus-top" {...dragDown}>
+    <main className="focus" style={tint} tabIndex={-1}>
+      <div className="focus-top">
         <button type="button" id="close-player-btn" className="icon-btn" title="Close" aria-label="Close the full-screen player" onClick={close}>
           <i className="fas fa-chevron-down" aria-hidden="true"></i>
         </button>
-        <div className="focus-from" id="player-playlist-info">
+        <div className="focus-from">
           {playlist && (
-            <Link id="player-playlist-name" className="plain-link" to={`/playlists/${playlist.id}/`} title="Go to playlist">
+            <Link className="plain-link" to={`/playlists/${playlist.id}/`} title="Go to playlist">
               {playlist.name}
             </Link>
           )}
@@ -316,10 +317,10 @@ export default function FocusPlayerPage() {
               <CoverArt src={artwork} kind={track.type} />
             </div>
             <div>
-              <h1 id="player-track-name" className="focus-title">
+              <h1 className="focus-title">
                 {track.name}
               </h1>
-              <div id="player-track-artist" className="focus-sub">
+              <div className="focus-sub">
                 <ArtistLink artist={track.artist} linked={track.is_owner !== false} />
               </div>
               <TimeLeft />
@@ -379,5 +380,26 @@ export default function FocusPlayerPage() {
         </div>
       )}
     </main>
+  );
+}
+
+export default function FocusPlayerPage() {
+  const close = useGoBack('/');
+  const sheetRef = useRef<HTMLDivElement>(null);
+  useDragDown(sheetRef, close);
+  // The page underneath stays where it is.
+  useLayoutEffect(() => {
+    const { classList } = document.documentElement;
+    classList.add('sheet-open');
+    return () => classList.remove('sheet-open');
+  }, []);
+  return (
+    <div className="focus-sheet" ref={sheetRef}>
+      <AppBackground />
+      <OfflineNotice />
+      <PageErrorBoundary resetKey="">
+        <Player close={close} />
+      </PageErrorBoundary>
+    </div>
   );
 }
