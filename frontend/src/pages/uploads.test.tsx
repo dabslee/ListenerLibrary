@@ -60,7 +60,7 @@ function renderAt(path: string) {
     <ToastProvider>
       <MemoryRouter initialEntries={[path]}>
         <Routes>
-          <Route path="/" element={<p>tracks page</p>} />
+          <Route path="/tracks/" element={<p>tracks page</p>} />
           <Route path="/upload/" element={<UploadTrackPage />} />
           <Route path="/playlists/" element={<p>playlists page</p>} />
           <Route path="/playlists/upload/" element={<UploadPlaylistPage />} />
@@ -96,7 +96,7 @@ describe('UploadTrackPage playlists checklist', () => {
   it('lists the user’s playlists by name and sends the checked ones', async () => {
     uploadWithProgress.mockResolvedValue(uploadedTrack([3, 1]));
     renderAt('/upload/');
-    await screen.findByText('Add to playlists (optional)');
+    await screen.findByText('Add to playlists');
     expect(checkboxes().map((c) => c.labels?.[0].textContent)).toEqual(['audiobooks', 'Mixes', 'Zebra']);
     expect(checkboxes().every((c) => !c.checked)).toBe(true);
 
@@ -111,7 +111,7 @@ describe('UploadTrackPage playlists checklist', () => {
   it('sends no playlists when none are checked', async () => {
     uploadWithProgress.mockResolvedValue(uploadedTrack([]));
     renderAt('/upload/');
-    await screen.findByText('Add to playlists (optional)');
+    await screen.findByText('Add to playlists');
     submit();
     await screen.findByText('tracks page');
     expect(sentForm().getAll('playlists')).toEqual([]);
@@ -138,7 +138,7 @@ describe('UploadTrackPage playlists checklist', () => {
 
   it('ignores a playlist parameter that is not one of the user’s playlists', async () => {
     renderAt('/upload/?playlist=77');
-    await screen.findByText('Add to playlists (optional)');
+    await screen.findByText('Add to playlists');
     expect(checkboxes().some((c) => c.checked)).toBe(false);
   });
 
@@ -146,7 +146,7 @@ describe('UploadTrackPage playlists checklist', () => {
     getLibrary.mockResolvedValue({ ...library, playlists: [] });
     renderAt('/upload/');
     await act(async () => {});
-    expect(screen.queryByText('Add to playlists (optional)')).toBeNull();
+    expect(screen.queryByText('Add to playlists')).toBeNull();
   });
 
   it('shows playlist errors under the checklist, not in the summary', async () => {
@@ -154,7 +154,7 @@ describe('UploadTrackPage playlists checklist', () => {
       new ApiError(400, 'Please correct the errors below.', { playlists: ['Select a valid choice.'] }),
     );
     renderAt('/upload/');
-    await screen.findByText('Add to playlists (optional)');
+    await screen.findByText('Add to playlists');
     submit();
     const msg = await screen.findByText('Select a valid choice.');
     expect(msg.closest('.invalid-feedback')).toBeTruthy();
@@ -187,11 +187,11 @@ describe('UploadPlaylistPage m4b support', () => {
     expect(screen.getAllByText('(split into chapters)')).toHaveLength(1);
 
     submit();
-    expect(await screen.findByText('Processing...')).toBeTruthy();
+    expect(await screen.findByText('Processing…')).toBeTruthy();
     expect(sentForm().getAll('tracks').map((f) => (f as File).name)).toEqual(['Book.m4b', 'Song.mp3']);
 
     await act(async () => finish({ playlist: { id: 5 } }));
-    await screen.findByText('playlists page');
+    await screen.findByText('playlist detail page');
   });
 });
 
@@ -212,21 +212,21 @@ describe('UploadPlaylistPage artist and .m4b autofill', () => {
     fireEvent.change(document.getElementById('id_artist')!, { target: { value: 'Someone' } });
     pick(new File(['y'], 'Song.mp3', { type: 'audio/mpeg' }));
     submit();
-    await screen.findByText('playlists page');
+    await screen.findByText('playlist detail page');
     expect(sentForm().get('artist')).toBe('Someone');
     expect(sentForm().get('default_track_type')).toBe('song');
   });
 
-  it('fills name, artist, images and podcast type from a picked .m4b', async () => {
+  it('fills name, artist, images and audiobook type from a picked .m4b', async () => {
     renderAt('/playlists/upload/');
     pick(new File(['x'], 'Book 1.m4b', { type: 'audio/mp4' }));
     await waitFor(() => expect(value('id_name')).toBe('The Way of Kings'));
     expect(value('id_artist')).toBe('Brandon Sanderson');
-    expect(value('id_default_track_type')).toBe('podcast');
+    expect(value('id_default_track_type')).toBe('audiobook');
     expect(document.getElementById('autofill-note')?.textContent).toContain('Book 1.m4b, including its cover art');
 
     submit();
-    await screen.findByText('playlists page');
+    await screen.findByText('playlist detail page');
     const form = sentForm();
     expect(form.get('name')).toBe('The Way of Kings');
     expect(form.get('artist')).toBe('Brandon Sanderson');
@@ -247,7 +247,7 @@ describe('UploadPlaylistPage artist and .m4b autofill', () => {
     expect(value('id_default_track_type')).toBe('song');
     expect(document.getElementById('autofill-note')).toBeNull();
     submit();
-    await screen.findByText('playlists page');
+    await screen.findByText('playlist detail page');
     expect(sentForm().get('image')).toBeNull();
   });
 

@@ -4,6 +4,7 @@
 import { api, qs, type RequestOptions } from './client';
 import type {
   Bookmark,
+  HomeFeed,
   LibraryInfo,
   Paginated,
   PlaybackResponse,
@@ -20,6 +21,7 @@ import type {
   TranscriptListItem,
   TranscriptSearchHit,
   TranscriptSegment,
+  TrackType,
   User,
 } from './types';
 
@@ -39,11 +41,14 @@ export interface TrackQuery {
   search?: string;
   artist?: string;
   playlist?: number | string;
+  type?: TrackType | '';
   sort?: TrackSort;
   page?: number;
+  per_page?: number;
 }
 export const listTracks = (q: TrackQuery = {}, opts?: RequestOptions) =>
   api.get<Paginated<Track>>(`/api/tracks/${qs({ ...q })}`, opts);
+export const getHome = (opts?: RequestOptions) => api.get<HomeFeed>('/api/home/', opts);
 export const getLibrary = () => api.get<LibraryInfo>('/api/library/');
 export const getTrackOptions = () => api.get<TrackOption[]>('/api/tracks/options/');
 /**
@@ -98,8 +103,10 @@ export interface PlaylistQuery {
   search?: string;
   owner?: PlaylistOwnerFilter;
   artist?: string;
+  kind?: TrackType | '';
   sort?: PlaylistSort;
   page?: number;
+  per_page?: number;
 }
 /** The playlists page: one filtered, sorted page (summaries carry last_played). */
 export const listPlaylistsPage = (q: PlaylistQuery = {}, opts?: RequestOptions) =>
@@ -111,7 +118,10 @@ export const uploadPlaylist = (form: FormData) =>
   api.post<{ playlist: PlaylistSummary }>('/api/playlists/upload/', form);
 export const getPlaylist = (id: number, search?: string, opts?: RequestOptions) =>
   api.get<PlaylistDetail>(`/api/playlists/${id}/${qs({ search })}`, opts);
-/** fields (all optional): name, image, tracks (repeated ids; replaces the set) */
+/**
+ * fields (all optional): name, image, tracks (repeated ids; replaces the
+ * set), track_type (sets the type of every track in the playlist)
+ */
 export const updatePlaylist = (id: number, form: FormData) =>
   api.post<{ playlist: PlaylistSummary }>(`/api/playlists/${id}/`, form);
 export const deletePlaylist = (id: number) => api.del<{ status: string }>(`/api/playlists/${id}/`);

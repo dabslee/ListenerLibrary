@@ -74,6 +74,13 @@ function Controls() {
     <>
       <button onClick={() => player.playTrack(song)}>play song</button>
       <button onClick={() => player.playPlaylist({ id: 5, name: 'Mix' }, [song, other], 0)}>play mix</button>
+      <button
+        onClick={() =>
+          player.playPlaylist({ id: 6, name: 'Book' }, [song, other].map((t) => ({ ...t, id: t.id + 10, type: 'audiobook' as const })), 0)
+        }
+      >
+        play book
+      </button>
     </>
   );
 }
@@ -116,7 +123,7 @@ describe('PlayerProvider', () => {
     fireEvent.click(screen.getByText('play song'));
     expect(screen.getByText('First Song')).toBeTruthy();
     // The artist links to the Tracks page filtered to that artist.
-    expect(screen.getByText('The Band').closest('a')?.getAttribute('href')).toBe('/?artist=The+Band');
+    expect(screen.getByText('The Band').closest('a')?.getAttribute('href')).toBe('/tracks/?artist=The+Band');
     expect(document.title).toBe('First Song - The Band');
     expect(document.querySelector('#play-pause-btn i')?.className).toBe('fas fa-pause');
     // No playlist: no prev/next/shuffle.
@@ -146,8 +153,7 @@ describe('PlayerProvider', () => {
     await waitFor(() => expect(vi.mocked(fetch).mock.calls.length).toBeGreaterThan(1));
     fireEvent.click(screen.getByText('play song'));
     expect(screen.getByRole('heading', { name: 'First Song' })).toBeTruthy();
-    expect(screen.getByText('No Art')).toBeTruthy();
-    expect(screen.getByText('The Band').closest('a')?.getAttribute('href')).toBe('/?artist=The+Band');
+    expect(screen.getByText('The Band').closest('a')?.getAttribute('href')).toBe('/tracks/?artist=The+Band');
     fireEvent.click(document.getElementById('play-pause-btn')!);
     expect(document.querySelector('#play-pause-btn i')?.className).toBe('fas fa-play');
     // The transcript is unavailable, so its panel stays hidden.
@@ -200,7 +206,7 @@ describe('PlayerProvider', () => {
     delete (HTMLElement.prototype as { scrollTo?: unknown }).scrollTo;
   });
 
-  it('plays a row on click and Enter, while Space on the focused row is play/pause (as on the old pages)', async () => {
+  it('plays a row on click, then plays/pauses it on click, Enter and Space', async () => {
     renderApp('row');
     await waitFor(() => expect(vi.mocked(fetch).mock.calls.length).toBeGreaterThan(1));
     const play = vi.mocked(window.HTMLMediaElement.prototype.play);
@@ -218,6 +224,39 @@ describe('PlayerProvider', () => {
     expect(play.mock.calls.length).toBe(plays + 1);
 
     fireEvent.keyDown(row, { key: 'Enter' });
-    expect(play.mock.calls.length).toBeGreaterThan(plays + 1);
+    expect(document.querySelector('#play-pause-btn i')?.className).toBe('fas fa-play');
+    fireEvent.click(row);
+    expect(document.querySelector('#play-pause-btn i')?.className).toBe('fas fa-pause');
+    expect(play.mock.calls.length).toBe(plays + 2);
+  });
+
+  it('gives spoken audio 15-second skips and the time left, and songs shuffle and repeat', async () => {
+    renderApp('bar');
+    await waitFor(() => expect(vi.mocked(fetch).mock.calls.length).toBeGreaterThan(1));
+    fireEvent.click(screen.getByText('play mix'));
+    expect(document.getElementById('shuffle-btn')).toBeTruthy();
+    expect(document.getElementById('repeat-btn')).toBeTruthy();
+    expect(document.getElementById('skip-back-btn')).toBeNull();
+    expect(document.getElementById('duration')?.textContent).toBe('3:20');
+
+    fireEvent.click(screen.getByText('play book'));
+    expect(document.getElementById('shuffle-btn')).toBeNull();
+    expect(document.getElementById('skip-back-btn')).toBeTruthy();
+    expect(document.getElementById('next-track-btn')).toBeTruthy();
+    expect(document.getElementById('duration')?.textContent).toBe('-3:20');
+  });
+
+  it('previews a drag on the seek bar and jumps only on release', async () => {
+    renderApp('bar');
+    await waitFor(() => expect(vi.mocked(fetch).mock.calls.length).toBeGreaterThan(1));
+    fireEvent.click(screen.getByText('play song'));
+    await act(async () => {});
+    const audio = document.getElementById('audio-player') as HTMLAudioElement;
+    const seekBar = document.getElementById('seek-bar') as HTMLInputElement;
+    fireEvent.input(seekBar, { target: { value: '120' } });
+    expect(document.getElementById('current-time')?.textContent).toBe('2:00');
+    expect(audio.currentTime).toBe(0);
+    fireEvent.pointerUp(seekBar);
+    expect(audio.currentTime).toBe(120);
   });
 });

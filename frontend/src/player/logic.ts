@@ -5,6 +5,7 @@
 import type { PlaybackState, PlaybackUpdate } from '../api/types';
 import type { SyncRecord } from '../offline/db';
 import { formatTime } from '../lib/format';
+import { isSpoken } from '../lib/media';
 import type { PlayableTrack } from './context';
 
 // --- timing constants (docs/react-port.md "Client rules") ---
@@ -47,6 +48,20 @@ export function applyNearEndRestart(position: number, duration: number): number 
   return position;
 }
 
+/** A podcast or audiobook track played (nearly) to its end. */
+export function isFinished(position: number, duration: number): boolean {
+  return duration > 0 && position > 0 && duration - position <= NEAR_END_SECONDS;
+}
+
+/**
+ * Where to load a saved state that stopped at the very end: back at the
+ * start, since playing from the end would end again at once. (Unlike
+ * applyNearEndRestart, a pause a few seconds before the end is kept.)
+ */
+export function restartIfEnded(position: number, duration: number): number {
+  return duration > 0 && duration - position < 1 ? 0 : position;
+}
+
 /**
  * Where a track starts when the user plays it. `override` is the locally
  * captured podcast progress, fresher than what the page was rendered with;
@@ -57,7 +72,7 @@ export function resolveStartPosition(
   opts: { position?: number; exact?: boolean; override?: number | null } = {},
 ): number {
   let position = opts.position ?? track.position ?? 0;
-  if (!opts.exact && track.type === 'podcast' && opts.override != null) position = opts.override;
+  if (!opts.exact && isSpoken(track.type) && opts.override != null) position = opts.override;
   return applyNearEndRestart(position, track.duration);
 }
 
@@ -130,7 +145,7 @@ export function updateClockEstimate(
 
 /**
  * Start position when restoring a state on page load. This device's own
- * state keeps the old behaviour (podcasts resume, songs restart at 0); a
+ * state keeps the old behavior (podcasts resume, songs restart at 0); a
  * state taken over from another device resumes where that device was, so
  * "pause on the phone, open the laptop" carries on.
  */
@@ -140,7 +155,7 @@ export function restoreStartPosition(
   fromOtherDevice: boolean,
 ): number {
   if (!isFinite(position) || position < 0) return 0;
-  if (fromOtherDevice || type === 'podcast') return position;
+  if (fromOtherDevice || isSpoken(type)) return position;
   return 0;
 }
 
@@ -189,6 +204,51 @@ export function hasPrev(queueLength: number, index: number): boolean {
 /** As before, a current track missing from the queue (index -1) can still step to the first item. */
 export function hasNext(queueLength: number, index: number): boolean {
   return queueLength > 0 && index < queueLength - 1;
+}
+
+export type RepeatMode = 'off' | 'all' | 'one';
+
+/** What decides whether "next" goes anywhere. */
+export interface NextInput {
+  queue: readonly PlayableTrack[];
+  index: number;
+  /** Tracks the user queued by hand; they play before the playlist goes on. */
+  upNext: readonly PlayableTrack[];
+  repeat: RepeatMode;
+}
+
+/** The queue index "next" moves to, or null at the end. Repeat-all wraps around (music only). */
+export function nextIndex({ queue, index, repeat }: Pick<NextInput, 'queue' | 'index' | 'repeat'>): number | null {
+  if (hasNext(queue.length, index)) return index + 1;
+  return repeat === 'all' && queue.length > 1 && !isSpoken(queue[0].type) ? 0 : null;
+}
+
+export function canGoNext(s: NextInput): boolean {
+  return s.upNext.length > 0 || nextIndex(s) !== null;
+}
+
+/** `items` with the track `id` moved to the front (so a shuffle starts with the track picked). */
+export function startWith(items: readonly PlayableTrack[], id: number | null | undefined): PlayableTrack[] {
+  const first = items.find((t) => t.id === id);
+  return first ? [first, ...items.filter((t) => t !== first)] : [...items];
+}
+
+/**
+ * Where to pick a podcast or audiobook playlist up again: the track played
+ * last or, once that is finished, the one after it. Null when nothing has
+ * been played yet, or the last track is finished.
+ */
+export function resumeIndex(
+  items: ReadonlyArray<{ last_played: string | null; duration: number }>,
+  positionOf: (index: number) => number,
+): number | null {
+  let latest = -1;
+  items.forEach((t, i) => {
+    if (t.last_played && (latest < 0 || t.last_played > items[latest].last_played!)) latest = i;
+  });
+  if (latest < 0) return null;
+  if (!isFinished(positionOf(latest), items[latest].duration)) return latest;
+  return latest + 1 < items.length ? latest + 1 : null;
 }
 
 // --- cross-device sync ---
@@ -338,7 +398,7 @@ export function replayBody(record: SyncRecord, device: { device_id: string; devi
   if (record.key.startsWith('podcast:')) {
     const r = record as Extract<SyncRecord, { trackId: number }>;
     if (r.trackId == null) return null;
-    return { track_id: r.trackId, position: r.position, recorded_at: r.recordedAt, podcast_only: true };
+    return { track_id: r.trackId, position: r.position, recorded_at: r.recordedAt, podcast_only: true, ...(r.markOnly ? { mark_only: true } : {}) };
   }
   const r = record as Extract<SyncRecord, { key: 'playbackState' }>;
   if (!r.track || r.track.id == null) return null;

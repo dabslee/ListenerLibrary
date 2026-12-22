@@ -7,8 +7,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { searchTranscripts } from '../api/endpoints';
 import type { TranscriptSearchHit } from '../api/types';
-import { highlightText } from '../lib/highlight';
-import TrackIcon from './tracks/TrackIcon';
+import TranscriptHits from './TranscriptHits';
 
 const SEARCH_DEBOUNCE_MS = 300;
 
@@ -17,13 +16,13 @@ interface Props {
   playlistId?: number;
   /** Limit the search to tracks in the user's playlists; hits carry `playlist`. */
   inPlaylists?: boolean;
+  /** One rounded box with an icon, to sit beside a SearchBox, rather than a labeled field. */
+  pill?: boolean;
   /** Called with the chosen hit (the dropdown closes first). */
   onPick(hit: TranscriptSearchHit): void;
-  /** Extra classes for the wrapper (e.g. grid column classes). */
-  className?: string;
 }
 
-export default function TranscriptSearch({ playlistId, inPlaylists, onPick, className }: Props) {
+export default function TranscriptSearch({ playlistId, inPlaylists, onPick, pill }: Props) {
   const [query, setQuery] = useState('');
   const [results, setResults] = useState<TranscriptSearchHit[] | null>(null);
   const [open, setOpen] = useState(false);
@@ -64,63 +63,40 @@ export default function TranscriptSearch({ playlistId, inPlaylists, onPick, clas
   }, [open]);
 
   return (
-    <div className={`position-relative${className ? ` ${className}` : ''}`} ref={boxRef}>
-      <label htmlFor="transcript-search-input" className="form-label">
-        Transcript Search
-      </label>
-      <input
-        type="text"
-        id="transcript-search-input"
-        className="form-control"
-        placeholder="Transcript text..."
-        autoComplete="off"
-        value={query}
-        onChange={(e) => setQuery(e.target.value)}
-        onFocus={() => results && query.length >= 2 && setOpen(true)}
-        onKeyDown={(e) => e.key === 'Escape' && setOpen(false)}
-      />
+    <div className="position-relative" ref={boxRef}>
+      {!pill && (
+        <label htmlFor="transcript-search-input" className="form-label">
+          Search in transcripts
+        </label>
+      )}
+      <div className={pill ? 'search-box' : undefined}>
+        {pill && <i className="fas fa-align-left" aria-hidden="true"></i>}
+        <input
+          type="search"
+          id="transcript-search-input"
+          className="form-control"
+          placeholder={pill ? 'Search in transcripts' : 'Words you remember'}
+          aria-label="Search in transcripts"
+          autoComplete="off"
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+          onFocus={() => results && query.length >= 2 && setOpen(true)}
+          onKeyDown={(e) => e.key === 'Escape' && setOpen(false)}
+        />
+      </div>
       {open && results && (
-        <div
-          className="dropdown-menu w-100 shadow"
-          style={{ display: 'block', maxHeight: 300, overflowY: 'auto' }}
-          role="listbox"
-        >
+        <div className="dropdown-menu show p-2 end-0" style={{ width: 'max(100%, min(420px, 92vw))', left: 'auto', maxHeight: 360, overflowY: 'auto' }}>
           {results.length === 0 ? (
-            <div className="dropdown-item text-muted py-2">No results found</div>
+            <div className="text-muted p-2">No transcript has those words.</div>
           ) : (
-            results.map((hit, i) => (
-              <button
-                key={`${hit.track.id}-${hit.playlist?.id ?? ''}-${hit.start_time}-${i}`}
-                type="button"
-                className="dropdown-item d-flex align-items-center gap-2 py-2"
-                style={{ whiteSpace: 'normal' }}
-                onClick={() => {
-                  setOpen(false);
-                  onPick(hit);
-                }}
-              >
-                <div className="flex-shrink-0">
-                  <TrackIcon iconUrl={hit.track.icon_url} name={hit.track.name} size={32} radius={4} />
-                </div>
-                <div className="flex-grow-1" style={{ minWidth: 0 }}>
-                  <div className="d-flex justify-content-between align-items-baseline">
-                    <strong className="text-truncate" style={{ maxWidth: 150 }}>
-                      {hit.track.name}
-                    </strong>
-                    <small className="text-primary ms-2">{hit.start_time_formatted}</small>
-                  </div>
-                  {hit.playlist && (
-                    <div className="small text-muted text-truncate">
-                      <i className="fas fa-list me-1"></i>
-                      {hit.playlist.name}
-                    </div>
-                  )}
-                  <div className="small text-muted" style={{ wordWrap: 'break-word' }}>
-                    {highlightText(hit.text, query)}
-                  </div>
-                </div>
-              </button>
-            ))
+            <TranscriptHits
+              hits={results}
+              query={query}
+              onPick={(hit) => {
+                setOpen(false);
+                onPick(hit);
+              }}
+            />
           )}
         </div>
       )}

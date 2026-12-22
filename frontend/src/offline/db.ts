@@ -66,6 +66,8 @@ export interface PodcastSyncRecord {
   position: number;
   recordedAt: number;
   synced: boolean;
+  /** From "mark as played/unplayed" rather than listening. */
+  markOnly?: boolean;
 }
 
 export type SyncRecord = PlaybackSyncRecord | PodcastSyncRecord;

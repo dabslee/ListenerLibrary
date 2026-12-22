@@ -120,17 +120,14 @@ describe('Toasts', () => {
     );
   }
 
-  it('shows below the navbar with a closable header, for 5 s', () => {
+  it('shows a closable message for 5 s', () => {
     render(
       <ToastProvider>
         <Trigger />
       </ToastProvider>,
     );
     fireEvent.click(screen.getByText('show'));
-    const container = document.querySelector('.toast-container') as HTMLElement;
-    expect(container.className).not.toContain('top-0');
-    expect(container.style.top).toBe('3rem');
-    expect(document.querySelector('.toast-header.bg-danger')).toBeTruthy();
+    expect(document.querySelector('.toast.toast-error')).toBeTruthy();
     expect(screen.getByText('Error: could not remove')).toBeTruthy();
 
     act(() => void vi.advanceTimersByTime(4000));

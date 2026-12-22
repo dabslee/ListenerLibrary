@@ -1,151 +1,126 @@
-// One track in a list (port of partials/track_list_items.html): icon with
-// offline indicators, name with podcast/transcript icons, artist, podcast
-// progress and the track menu. Clicking the body plays the track.
-//
-// Reusable outside the library page (e.g. playlist detail):
+// One track in a list: artwork, name, a line of details (artist, progress,
+// last played) and the track menu. Clicking the row plays the track, or
+// plays/pauses it when it is the one in the player.
 //
 //   <TrackRow
 //     track={t}
-//     onPlay={() => player.playPlaylist(ref, items, i)}   // default: player.playTrack(track)
-//     highlight={player.currentTrack?.id === t.id}
-//     as="li" iconSize={40}
-//     leading={<i className="fas fa-grip-vertical me-3" {...dragListeners} />}
-//     trailing={<RemoveButton />}
-//     menu={{ playlists, onTrackChange, onDeleted, extras: (close) => <...> }}
-//     rootRef={setNodeRef} style={dndStyle}
+//     onPlay={(t) => player.playPlaylist(ref, items, i)}   // default: player.playTrack(t)
+//     menu={{ playlists, onTrackChange, onDeleted, extras: (track, close) => <...> }}
+//     leading={<DragHandle />} rootRef={setNodeRef} style={dndStyle}
 //   />
-//
-// The sub-parts (TrackIcon, TrackTitle, PodcastProgress, TrackMenu) are
-// exported too, for rows that need a different layout.
 //
 // The row is memoized and doesn't subscribe to player state (only the stable
 // actions), so pass stable props (memoized `menu`, `onPlay`) to keep a list
-// from re-rendering every row when its page re-renders. PodcastProgress
-// still follows the player on its own.
+// from re-rendering every row when its page re-renders. RowPlayOverlay and
+// TrackProgress follow the player on their own.
 
 import { memo, type CSSProperties, type KeyboardEvent, type ReactNode, type Ref } from 'react';
 import type { Track } from '../../api/types';
-import { formatDateTime } from '../../lib/format';
+import { formatAgo, formatDateTime, formatTime } from '../../lib/format';
+import { isSpoken } from '../../lib/media';
 import { isRowActivationKey } from '../../lib/rowKeys';
 import { useOfflineTrack } from '../../offline';
-import { usePlayerActions } from '../../player/context';
-import PodcastProgress from './ProgressBar';
+import { usePlayer, usePlayerActions } from '../../player/context';
+import RowPlayOverlay from './NowPlaying';
 import TrackIcon from './TrackIcon';
 import TrackMenu, { type TrackMenuProps } from './TrackMenu';
-
-/** Track name with the podcast / transcript icons; `children` go after them (e.g. a now-playing icon). */
-export function TrackTitle({ track, className = 'mb-1', children }: { track: Track; className?: string; children?: ReactNode }) {
-  const transcribedTitle =
-    track.transcript_status === 'completed' ? 'Transcribed' : `Transcript ${track.transcript_status}`;
-  return (
-    <h6 className={className}>
-      {track.name}
-      {track.type === 'podcast' && (
-        <>
-          <i className="fas fa-book ms-2 text-secondary" title="Podcast"></i>
-          {track.transcript_status !== 'none' && (
-            <i className="fas fa-font ms-1 text-secondary" title={transcribedTitle}></i>
-          )}
-        </>
-      )}
-      {children}
-    </h6>
-  );
-}
+import TrackProgress from './TrackProgress';
 
 export interface TrackRowProps {
   track: Track;
-  /** Row body click. Defaults to player.playTrack(track). */
+  /** Start this track (it isn't the one in the player). Defaults to player.playTrack(track). */
   onPlay?: (track: Track) => void;
-  /** Mark the row (e.g. the track that is currently playing). */
-  highlight?: boolean;
-  /** Root element: 'div' inside a .list-group div (default), 'li' inside a ul. */
   as?: 'div' | 'li';
-  /** Icon size in px (default 50). */
-  iconSize?: number;
-  /**
-   * Rendered before the icon, outside the clickable area (e.g. a drag handle),
-   * so a control here stays its own control for assistive technology.
-   */
+  /** Show this number instead of artwork (chapters of a book, which share its cover). */
+  number?: number;
+  /** Leave the artist out (the page already names it). */
+  hideArtist?: boolean;
+  /** Rendered before the row's button, e.g. a drag handle. */
   leading?: ReactNode;
-  /** Rendered after the podcast progress, before the menu button (e.g. a remove button). */
-  trailing?: ReactNode;
-  /** Show "Last played <local date/time>" under the artist. */
+  /** Show when the track was last played. */
   showLastPlayed?: boolean;
-  /** Track menu options; false hides the kebab button. */
+  /** Track menu options; false hides the menu button. */
   menu?: Omit<TrackMenuProps, 'track' | 'offline'> | false;
-  /** For drag-and-drop libraries (dnd-kit setNodeRef / transform style). */
+  /** For drag-and-drop (dnd-kit setNodeRef / transform style). */
   rootRef?: Ref<HTMLElement>;
   style?: CSSProperties;
-  className?: string;
 }
 
-function TrackRow({
-  track,
-  onPlay,
-  highlight = false,
-  as = 'div',
-  iconSize = 50,
-  leading,
-  trailing,
-  showLastPlayed = false,
-  menu = {},
-  rootRef,
-  style,
-  className,
-}: TrackRowProps) {
-  const { playTrack } = usePlayerActions();
+const TRANSCRIPT_TITLES = { completed: 'Has a transcript', pending: 'Transcript pending', processing: 'Transcribing', failed: 'Transcript failed' };
+
+/** aria-current, for the few things that need the row itself to know. */
+function CurrentMarker({ trackId }: { trackId: number }) {
+  return usePlayer().currentTrack?.id === trackId ? <span className="visually-hidden">(current track)</span> : null;
+}
+
+function TrackRow({ track, onPlay, as: Root = 'div', number, hideArtist, leading, showLastPlayed, menu = {}, rootRef, style }: TrackRowProps) {
+  const { playTrack, toggleIfCurrent } = usePlayerActions();
   const offline = useOfflineTrack(track);
-  const play = () => (onPlay ? onPlay(track) : playTrack(track));
+  const activate = () => {
+    if (toggleIfCurrent(track.id)) return;
+    if (onPlay) onPlay(track);
+    else playTrack(track);
+  };
   const onKeyDown = (e: KeyboardEvent) => {
     if (e.target === e.currentTarget && isRowActivationKey(e)) {
       e.preventDefault();
-      play();
+      activate();
     }
   };
 
-  const Root = as;
-  const classes = [
-    'list-group-item list-group-item-action d-flex justify-content-between align-items-center track-item',
-    highlight && 'border-start border-4 border-primary',
-    className,
-  ]
-    .filter(Boolean)
-    .join(' ');
-  const lastPlayed = showLastPlayed ? formatDateTime(track.last_played) : '';
+  const spoken = isSpoken(track.type);
+  const artist = hideArtist ? null : track.artist;
+  const lastPlayed = showLastPlayed ? formatAgo(track.last_played) : '';
+  const details: Array<{ className?: string; content: ReactNode }> = [];
+  if (artist) details.push({ className: 'grow', content: <span className="grow">{artist}</span> });
+  if (spoken) details.push({ content: <TrackProgress track={track} /> });
+  if (lastPlayed) {
+    details.push({
+      // A phone has no room for it beside the progress.
+      className: spoken ? 'track-ago' : undefined,
+      content: <span title={`Last played ${formatDateTime(track.last_played)}`}>{lastPlayed}</span>,
+    });
+  }
 
   return (
     <Root
       ref={rootRef as Ref<HTMLDivElement & HTMLLIElement>}
-      className={classes}
+      className="track-row"
       style={style}
       data-testid={`track-item-${track.id}`}
-      aria-current={highlight ? 'true' : undefined}
+      data-track-id={track.id}
     >
-      <div className="flex-grow-1 d-flex align-items-center">
-        {leading}
-        <div className="flex-grow-1 d-flex align-items-center" style={{ cursor: 'pointer' }} role="button" tabIndex={0} onClick={play} onKeyDown={onKeyDown}>
-          <TrackIcon className="me-3" iconUrl={track.icon_url} name={track.name} size={iconSize} offline={offline} />
-          <div>
-            <TrackTitle track={track} />
-            {track.artist && (
-              <p className="mb-1">
-                <small className="text-muted">By {track.artist}</small>
-              </p>
-            )}
-            {lastPlayed && (
-              <p className="mb-1">
-                <small className="text-muted">Last played {lastPlayed}</small>
-              </p>
-            )}
-          </div>
-        </div>
+      {leading}
+      <div className="track-body" role="button" tabIndex={0} onClick={activate} onKeyDown={onKeyDown}>
+        <span className={`track-lead${number !== undefined ? ' track-number' : ''}`}>
+          {number !== undefined ? number : <TrackIcon iconUrl={track.icon_url} type={track.type} offline={offline} />}
+          <RowPlayOverlay trackId={track.id} />
+        </span>
+        <span className="flex-grow-1 min-w-0">
+          <span className="track-name d-block">
+            {track.name} <CurrentMarker trackId={track.id} />
+          </span>
+          {(details.length > 0 || offline.status === 'saved') && (
+            <span className="track-sub">
+              {offline.status === 'saved' && <i className="fas fa-circle-down text-success" title="Saved on this device"></i>}
+              {details.map((d, i) => (
+                <span key={i} className={['track-sub', d.className].filter(Boolean).join(' ')}>
+                  {i > 0 && <span aria-hidden="true">·</span>}
+                  {d.content}
+                </span>
+              ))}
+              {track.transcript_status !== 'none' && (
+                <i
+                  className={`fas ${track.transcript_status === 'failed' ? 'fa-triangle-exclamation' : 'fa-align-left'}`}
+                  title={TRANSCRIPT_TITLES[track.transcript_status]}
+                ></i>
+              )}
+            </span>
+          )}
+        </span>
+        {!spoken && <span className="track-time tabular">{formatTime(track.duration)}</span>}
       </div>
-      <div className="d-flex align-items-center justify-content-end" style={{ minWidth: 150 }}>
-        {track.type === 'podcast' && <PodcastProgress track={track} />}
-        {trailing}
-        {menu && <TrackMenu track={track} offline={offline} {...menu} />}
-      </div>
+      {menu && <TrackMenu track={track} offline={offline} {...menu} />}
     </Root>
   );
 }

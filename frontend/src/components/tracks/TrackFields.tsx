@@ -1,9 +1,10 @@
 // The TrackForm fields (name, artist, type, file, icon) shared by the upload
-// and edit pages, laid out like the old Django form loop: label (with a red
+// and edit pages: label (with a red
 // asterisk when required), input, then any field errors from the API.
 
 import type { ReactNode } from 'react';
 import type { TrackType } from '../../api/types';
+import { TRACK_TYPES } from '../../lib/media';
 import FieldErrors from '../FieldErrors';
 
 export interface TrackFieldValues {
@@ -79,7 +80,7 @@ export default function TrackFields({
           onChange={(e) => onChange({ ...values, name: e.target.value })}
         />
       </Field>
-      <Field id="id_artist" label="Artist" errors={errors.artist}>
+      <Field id="id_artist" label="Artist or author" errors={errors.artist}>
         <input
           type="text"
           id="id_artist"
@@ -90,7 +91,7 @@ export default function TrackFields({
           onChange={(e) => onChange({ ...values, artist: e.target.value })}
         />
       </Field>
-      <Field id="id_type" label="Type" required errors={errors.type}>
+      <Field id="id_type" label="Type" required errors={errors.type} help="Podcasts and audiobooks remember where you stopped.">
         <select
           id="id_type"
           name="type"
@@ -99,14 +100,17 @@ export default function TrackFields({
           value={values.type}
           onChange={(e) => onChange({ ...values, type: e.target.value as TrackType | '' })}
         >
-          <option value="">---------</option>
-          <option value="song">Song</option>
-          <option value="podcast">Podcast</option>
+          <option value="">Choose one</option>
+          {TRACK_TYPES.map((t) => (
+            <option key={t.value} value={t.value}>
+              {t.label}
+            </option>
+          ))}
         </select>
       </Field>
       <Field
         id="id_file"
-        label="File"
+        label="Audio file"
         required={!editing}
         errors={errors.file}
         help={editing ? 'Leave empty to keep the current audio file.' : undefined}
@@ -123,9 +127,9 @@ export default function TrackFields({
       </Field>
       <Field
         id="id_icon"
-        label="Icon"
+        label="Cover image"
         errors={errors.icon}
-        help={editing ? 'Leave empty to keep the current icon.' : undefined}
+        help={editing ? 'Leave empty to keep the current image.' : undefined}
       >
         <input
           key={fileInputKey}
@@ -145,7 +149,7 @@ const KNOWN_FIELDS = new Set(['name', 'artist', 'type', 'file', 'icon', 'source_
 
 /**
  * Messages for the summary alert: non-field errors plus errors on fields the
- * form doesn't show inline (prefixed "Field name: ", as upload_track.html did).
+ * form doesn't show inline (prefixed "Field name: ").
  */
 export function summaryErrors(errors: Record<string, string[]>, fallback: string | null): string[] {
   const out: string[] = [];

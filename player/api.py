@@ -41,7 +41,8 @@ from .models import (
     UserPlaybackState, UserProfile, UserTrackLastPlayed, delete_file_if_unused,
 )
 from .serializers import (
-    accessible_playlist_ids, accessible_track_ids, bookmark_dto, playback_state_dto, playlist_detail,
+    accessible_playlist_ids, accessible_track_ids, bookmark_dto, file_url, finite, is_finished,
+    playback_state_dto, playlist_detail,
     playlist_ref, playlist_summary_dto, serialize_tracks, storage_info, storage_limit, storage_usage,
     track_dto, track_option_dto, transcript_dto, user_dto, with_playlist_stats,
 )
@@ -49,6 +50,12 @@ from .serializers import (
 TRACKS_PER_PAGE = 10
 PLAYLISTS_PER_PAGE = 10
 TRANSCRIPTS_PER_PAGE = 20
+# Largest ?per_page= the track and playlist lists accept.
+MAX_PER_PAGE = 60
+# Items per shelf on the home page, and how many recently played podcast and
+# audiobook tracks are looked through to fill "Continue listening".
+HOME_SHELF_SIZE = 12
+HOME_CONTINUE_SCAN = 100
 # Transcript search parses at most this many matching transcripts' SRT and
 # returns at most this many segments, to bound the work per request.
 SEARCH_MAX_TRANSCRIPTS = 10
@@ -246,6 +253,21 @@ def _paginate(queryset, request, per_page):
     return page, meta
 
 
+def _per_page(request, default):
+    """?per_page=, clamped to 1..MAX_PER_PAGE; `default` when missing or invalid."""
+    value = _int(request.GET.get('per_page'))
+    return default if value is None else max(1, min(value, MAX_PER_PAGE))
+
+
+def _track_type(raw):
+    """An optional track type: None when absent, 400 when unknown."""
+    if not raw:
+        return None
+    if raw not in dict(Track.TYPE_CHOICES):
+        raise validation_error({'type': [f'"{raw}" is not a valid track type.']})
+    return raw
+
+
 def _storage_error(user, new_bytes, what, exclude_track_id=None):
     """The storage-limit message if adding new_bytes would exceed the user's
     limit, else None."""
@@ -369,6 +391,9 @@ def tracks(request):
         queryset = queryset.filter(models.Q(name__icontains=search) | models.Q(artist__icontains=search))
     if artist:
         queryset = queryset.filter(artist=artist)
+    track_type = _track_type(request.GET.get('type'))
+    if track_type:
+        queryset = queryset.filter(type=track_type)
     if playlist_id is not None:
         queryset = queryset.filter(playlists__id=playlist_id)
 
@@ -386,7 +411,7 @@ def tracks(request):
     else:
         queryset = queryset.order_by('name', 'id')
 
-    page, meta = _paginate(queryset, request, TRACKS_PER_PAGE)
+    page, meta = _paginate(queryset, request, _per_page(request, TRACKS_PER_PAGE))
     return JsonResponse({'results': serialize_tracks(page.object_list, user, with_playlist_ids=True), **meta})
 
 
@@ -445,6 +470,114 @@ def library(request):
         'artists': list(artists),
         'playlists': [playlist_ref(p) for p in playlists],
         'storage': storage_info(user),
+    })
+
+
+def _continue_listening(user):
+    """What the user is part-way through, most recently played first: podcast
+    episodes, and audiobooks (one entry per book, at the chapter to resume).
+
+    A book is the playlist its chapters are in. When the chapter played last
+    is finished, the entry moves on to the next one; a finished book, like a
+    finished or barely opened episode, is left out."""
+    recent = list(
+        Track.objects.accessible_by(user)
+        .filter(type__in=Track.RESUMABLE_TYPES, usertracklastplayed__user=user)
+        .annotate(played_at=models.F('usertracklastplayed__last_played'))
+        .order_by('-played_at', '-id')[:HOME_CONTINUE_SCAN]
+    )
+    if not recent:
+        return []
+
+    # The playlist each of them plays in: the user's own first, then oldest.
+    playlist_of = {}
+    memberships = (
+        PlaylistItem.objects.filter(track__in=recent, playlist__in=Playlist.objects.accessible_by(user))
+        .select_related('playlist').order_by('playlist_id')
+    )
+    for item in sorted(memberships, key=lambda i: i.playlist.owner_id != user.id):
+        playlist_of.setdefault(item.track_id, item.playlist)
+
+    book_ids = {playlist_of[t.id].id for t in recent if t.type == 'audiobook' and t.id in playlist_of}
+    chapters = {}  # playlist id -> its tracks in order
+    for item in (
+        PlaylistItem.objects.filter(playlist_id__in=book_ids).select_related('track').order_by('order', 'id')
+    ):
+        chapters.setdefault(item.playlist_id, []).append(item.track)
+
+    track_ids = {t.id for t in recent} | {t.id for tracks in chapters.values() for t in tracks}
+    positions = dict(
+        PodcastProgress.objects.filter(user=user, track_id__in=track_ids).values_list('track_id', 'position')
+    )
+
+    picks = []  # (track, playlist or None, book stats or None)
+    seen_books = set()
+    for track in recent:
+        if len(picks) >= HOME_SHELF_SIZE:
+            break
+        playlist = playlist_of.get(track.id)
+        position = positions.get(track.id) or 0
+        finished = is_finished(position, track.duration)
+        if track.type != 'audiobook' or playlist is None:
+            if position > 0 and not finished:
+                picks.append((track, playlist, None))
+            continue
+        if playlist.id in seen_books:
+            continue
+        seen_books.add(playlist.id)
+        book = chapters[playlist.id]
+        index = next(i for i, t in enumerate(book) if t.id == track.id)
+        if finished:
+            index, position = index + 1, 0
+            if index >= len(book):
+                continue
+            track = book[index]
+            saved = positions.get(track.id) or 0
+            position = 0 if is_finished(saved, track.duration) else saved
+        picks.append((track, playlist, {
+            'chapter': index + 1,
+            'chapter_count': len(book),
+            'elapsed': finite(sum(t.duration for t in book[:index]) + position),
+            'duration': finite(sum(t.duration for t in book)),
+        }))
+
+    ids = [track.id for track, _, _ in picks]
+    fresh = {t.id: t for t in Track.objects.filter(pk__in=ids).select_related('transcript')}
+    dtos = {dto['id']: dto for dto in serialize_tracks(fresh.values(), user)}
+    return [
+        {
+            'track': dtos[track.id],
+            'playlist': playlist_ref(playlist),
+            'image_url': file_url(playlist.image if playlist and book else None) or dtos[track.id]['icon_url'],
+            'book': book,
+        }
+        for track, playlist, book in picks
+    ]
+
+
+@api_view('GET')
+def home(request):
+    """The home page's shelves (see docs/react-port.md)."""
+    user = request.user
+    own = Track.objects.filter(owner=user).select_related('transcript')
+    playlists = _with_last_played(with_playlist_stats(Playlist.objects.accessible_by(user)), user)
+
+    def shelf(queryset):
+        return [playlist_summary_dto(p, user) for p in queryset[:HOME_SHELF_SIZE]]
+
+    audiobooks = playlists.filter(pk__in=PlaylistItem.objects.filter(track__type='audiobook').values('playlist_id'))
+    songs = own.filter(type='song', usertracklastplayed__user=user).order_by('-usertracklastplayed__last_played', 'id')
+    played = UserTrackLastPlayed.objects.filter(user=user).values('track_id')
+    episodes = own.filter(type='podcast').exclude(pk__in=played).order_by('-id')
+    return JsonResponse({
+        'continue_listening': _continue_listening(user),
+        'recent_playlists': shelf(
+            playlists.filter(user_last_played__isnull=False).order_by('-user_last_played', 'id')
+        ),
+        'new_playlists': shelf(playlists.order_by('-id')),
+        'audiobooks': shelf(audiobooks.order_by(models.F('user_last_played').desc(nulls_last=True), '-id')),
+        'new_episodes': serialize_tracks(episodes[:HOME_SHELF_SIZE], user),
+        'recent_songs': serialize_tracks(songs[:HOME_SHELF_SIZE], user),
     })
 
 
@@ -730,12 +863,24 @@ def _playlist_summary(playlist, user):
     return playlist_summary_dto(with_playlist_stats(Playlist.objects.filter(pk=playlist.pk)).get(), user)
 
 
+def _with_last_played(queryset, user):
+    """Annotate playlists with user_last_played: when this user last played
+    any of their tracks. A subquery, not a join, so the stats annotations
+    (with_playlist_stats) aren't multiplied."""
+    last_played = (
+        UserTrackLastPlayed.objects.filter(user=user, track__playlistitem__playlist=models.OuterRef('pk'))
+        .order_by('-last_played').values('last_played')[:1]
+    )
+    return queryset.annotate(user_last_played=models.Subquery(last_played))
+
+
 def _paged_playlists(request):
     """The playlists page: one page of the user's accessible playlists,
     filtered and sorted like the track list.
 
     search: name contains (case-insensitive); owner: 'mine' or 'shared';
     artist: playlists holding at least one track by that artist;
+    kind: playlists holding at least one track of that type;
     sort: 'last_played' (default: most recently played track first, never
     played last), 'name' or 'last_modified'; page."""
     user = request.user
@@ -755,14 +900,11 @@ def _paged_playlists(request):
         queryset = queryset.filter(
             pk__in=PlaylistItem.objects.filter(track__artist=artist).values('playlist_id')
         )
+    kind = _track_type(request.GET.get('kind'))
+    if kind:
+        queryset = queryset.filter(pk__in=PlaylistItem.objects.filter(track__type=kind).values('playlist_id'))
 
-    # When this user last played any of the playlist's tracks. A subquery for
-    # the same reason as above.
-    last_played = (
-        UserTrackLastPlayed.objects.filter(user=user, track__playlistitem__playlist=models.OuterRef('pk'))
-        .order_by('-last_played').values('last_played')[:1]
-    )
-    queryset = with_playlist_stats(queryset).annotate(user_last_played=models.Subquery(last_played))
+    queryset = _with_last_played(with_playlist_stats(queryset), user)
 
     sort = request.GET.get('sort') or 'last_played'
     if sort == 'name':
@@ -774,7 +916,7 @@ def _paged_playlists(request):
             models.F('user_last_played').desc(nulls_last=True), Lower('name'), 'id'
         )
 
-    page, meta = _paginate(queryset, request, PLAYLISTS_PER_PAGE)
+    page, meta = _paginate(queryset, request, _per_page(request, PLAYLISTS_PER_PAGE))
     return JsonResponse({'results': [playlist_summary_dto(p, user) for p in page.object_list], **meta})
 
 
@@ -965,6 +1107,9 @@ def playlist_detail_view(request, playlist_id):
     data = {'name': request.POST.get('name', playlist.name)}
     form = PlaylistForm(data, request.FILES, instance=playlist)
     errors = {} if form.is_valid() else form_errors(form)
+    # Optional: set every track in the playlist to this type (say, to turn a
+    # book uploaded as podcasts into an audiobook).
+    track_type = _track_type(request.POST.get('track_type'))
     track_ids = None
     if 'tracks' in request.POST:
         track_ids, track_errors = _parse_playlist_tracks(request, user)
@@ -978,6 +1123,11 @@ def playlist_detail_view(request, playlist_id):
         if track_ids is not None:
             _replace_playlist_tracks(playlist, track_ids)
             playlist.touch()
+        if track_type:
+            # update(), so the tracks' updated_at (Last Modified sort) stays.
+            Track.objects.filter(
+                owner=user, pk__in=playlist.playlistitem_set.values('track_id'),
+            ).update(type=track_type)
     return JsonResponse({'playlist': _playlist_summary(playlist, user)})
 
 
@@ -1104,6 +1254,9 @@ def _update_playback(request, legacy=False):
     # When replaying queued per-podcast progress, only touch PodcastProgress
     # (and last-played), not the user's single "current track" state.
     podcast_only = _bool(data.get('podcast_only'))
+    # "Mark as played/unplayed": changes the saved position without counting
+    # as listening, so last-played (and what "Resume" picks) is left alone.
+    mark_only = podcast_only and _bool(data.get('mark_only'))
     now = timezone.now()
     # Optional client-side capture time. Sent by devices syncing progress
     # recorded while offline; conflicts resolve newest-wins so a stale replay
@@ -1153,15 +1306,16 @@ def _update_playback(request, legacy=False):
                 applied_state = True
 
         # Last-played timestamp only ever moves forward.
-        last_played, created = UserTrackLastPlayed.objects.get_or_create(
-            user=user, track=track, defaults={'last_played': recorded_dt},
-        )
-        if not created and recorded_dt > last_played.last_played:
-            last_played.last_played = recorded_dt
-            last_played.save(update_fields=['last_played'])
+        if not mark_only:
+            last_played, created = UserTrackLastPlayed.objects.get_or_create(
+                user=user, track=track, defaults={'last_played': recorded_dt},
+            )
+            if not created and recorded_dt > last_played.last_played:
+                last_played.last_played = recorded_dt
+                last_played.save(update_fields=['last_played'])
 
         applied_podcast = False
-        if track.type == 'podcast':
+        if track.is_resumable:
             progress = PodcastProgress.objects.select_for_update().filter(user=user, track=track).first()
             if progress is None or recorded_dt >= progress.recorded_at:
                 PodcastProgress.objects.update_or_create(

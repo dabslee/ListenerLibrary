@@ -59,7 +59,7 @@ function save(values: Record<string, string | null>): void {
 
 const clearSaved = () => save({ [END_KEY]: null, [PAUSED_KEY]: null, [REMAINING_KEY]: null });
 
-export type SleepTimerControls = SleepTimerApi;
+export type SleepTimerControls = Pick<SleepTimerApi, 'state' | 'start' | 'cancel' | 'togglePause'>;
 
 /** The timer state and its actions; the actions are stable (they don't change as the countdown ticks). */
 export function useSleepTimer(onExpire: () => void, toast: (message: string, kind?: ToastKind) => void): SleepTimerControls {
@@ -104,7 +104,7 @@ export function useSleepTimer(onExpire: () => void, toast: (message: string, kin
       const end = Date.now() + ms;
       save({ [END_KEY]: String(end), [PAUSED_KEY]: null, [REMAINING_KEY]: null });
       setTimer({ endsAt: end, paused: false, remainingMs: ms });
-      toast(`Sleep timer set for ${minutes} minutes.`);
+      toast(`Sleep timer set for ${minutes} minute${minutes === 1 ? '' : 's'}.`);
     },
     [toast],
   );
@@ -112,7 +112,7 @@ export function useSleepTimer(onExpire: () => void, toast: (message: string, kin
   const cancel = useCallback(() => {
     clearSaved();
     setTimer(NO_TIMER);
-    toast('Sleep timer cancelled.');
+    toast('Sleep timer canceled.');
   }, [toast]);
 
   const togglePause = useCallback(() => {

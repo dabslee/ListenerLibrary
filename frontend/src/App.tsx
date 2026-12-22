@@ -5,6 +5,7 @@ import Layout from './components/Layout';
 import DownloadsPage from './pages/DownloadsPage';
 import EditTrackPage from './pages/EditTrackPage';
 import FocusPlayerPage from './pages/FocusPlayerPage';
+import HomePage from './pages/HomePage';
 import LoginPage from './pages/LoginPage';
 import NotFoundPage from './pages/NotFoundPage';
 import PlaylistDetailPage from './pages/PlaylistDetailPage';
@@ -12,6 +13,7 @@ import PlaylistFormPage from './pages/PlaylistFormPage';
 import PlaylistsPage from './pages/PlaylistsPage';
 import ProfilePage from './pages/ProfilePage';
 import RegisterPage from './pages/RegisterPage';
+import SearchPage from './pages/SearchPage';
 import TracksPage from './pages/TracksPage';
 import TranscriptsPage from './pages/TranscriptsPage';
 import UploadPlaylistPage from './pages/UploadPlaylistPage';
@@ -35,13 +37,23 @@ function RequireAuth({ children, offlineOk = false }: { children: ReactNode; off
   return <>{children}</>;
 }
 
+/** The track list used to live at "/": its bookmarked filters still lead there. */
+function Home() {
+  const { search } = useLocation();
+  const params = new URLSearchParams(search);
+  const filtered = ['search', 'artist', 'playlist', 'sort', 'page'].some((name) => params.has(name));
+  return filtered ? <Navigate to={`/tracks/${search}`} replace /> : <HomePage />;
+}
+
 const authed = (el: ReactNode) => <RequireAuth>{el}</RequireAuth>;
 
 export default function App() {
   return (
     <Routes>
       <Route element={<Layout />}>
-        <Route path="/" element={authed(<TracksPage />)} />
+        <Route path="/" element={authed(<Home />)} />
+        <Route path="/search/" element={authed(<SearchPage />)} />
+        <Route path="/tracks/" element={authed(<TracksPage />)} />
         <Route path="/play_focus/" element={authed(<FocusPlayerPage />)} />
         <Route path="/upload/" element={authed(<UploadTrackPage />)} />
         <Route path="/track/:id/edit/" element={authed(<EditTrackPage />)} />

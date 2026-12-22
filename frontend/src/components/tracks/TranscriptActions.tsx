@@ -1,5 +1,4 @@
-// Transcript actions (port of partials/transcript_actions.html and the
-// cancel/retry handlers from transcript_list.html / edit_track.html).
+// Transcript actions: export, cancel, retry.
 //
 // - TranscriptActionsDropdown: the kebab dropdown used in the transcripts
 //   table and on the edit-track page.
@@ -30,12 +29,12 @@ export function useTranscriptActions(trackId: number, onChange: (transcript: Tra
   const [busy, setBusy] = useState(false);
 
   const cancel = useCallback(async () => {
-    if (!window.confirm('Are you sure you want to cancel the transcription?')) return;
+    if (!window.confirm('Cancel this transcription?')) return;
     setBusy(true);
     try {
       const { transcript } = await cancelTranscript(trackId);
       onChange(transcript);
-      toast('Transcription cancelled.', 'success');
+      toast('Transcription canceled.', 'success');
     } catch (err) {
       toast(err instanceof ApiError && err.status !== 0 ? err.message : 'Unable to cancel transcription.', 'error');
     } finally {
@@ -81,9 +80,9 @@ export function TranscriptActionsDropdown({ trackId, status, exportUrl, showEdit
     <Dropdown align="end" className="transcript-actions-dropdown d-inline-block">
       {/* bsPrefix swaps out .dropdown-toggle, which would add a caret. */}
       <Dropdown.Toggle
-        variant="outline-secondary"
-        size="sm"
-        className="btn-circle"
+        as="button"
+        type="button"
+        className="icon-btn"
         bsPrefix="transcript-actions-toggle"
         aria-label="Transcript actions"
         disabled={busy}

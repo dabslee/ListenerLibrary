@@ -1,11 +1,11 @@
-// Upload a track (port of upload_track.html): track fields, an optional
+// Upload a track: track fields, an optional
 // "Add to playlists" checklist of the user's own playlists, optional SRT
 // transcript or auto-transcription request, and an XHR progress bar.
-// Opened from a playlist's "Upload Track" button (/upload/?playlist=<id>),
+// Opened from a playlist's menu (/upload/?playlist=<id>),
 // that playlist starts checked and a successful upload returns to it.
 
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
-import { useNavigate, useSearchParams } from 'react-router';
+import { Link, useNavigate, useSearchParams } from 'react-router';
 import { ApiError } from '../api/client';
 import { getLibrary } from '../api/endpoints';
 import type { PlaylistRef, Track } from '../api/types';
@@ -109,10 +109,10 @@ export default function UploadTrackPage() {
         controller.signal,
       );
       setComplete(true);
-      toast('Track uploaded successfully!', 'success');
+      toast('Track uploaded.', 'success');
       // Back to the playlist we came from if the track went into it.
       const backToPlaylist = fromPlaylistId != null && res?.track?.playlist_ids?.includes(fromPlaylistId);
-      navigate(backToPlaylist ? `/playlists/${fromPlaylistId}/` : '/');
+      navigate(backToPlaylist ? `/playlists/${fromPlaylistId}/` : '/tracks/?sort=last_modified');
     } catch (err) {
       if (controller.signal.aborted) return; // navigated away
       if (err instanceof ApiError) {
@@ -140,10 +140,13 @@ export default function UploadTrackPage() {
   }, [errors, errorMessage, showPlaylists]);
 
   return (
-    <div className="row justify-content-center">
-      <div className="col-md-8">
-        <h2 className="mb-4">Upload a New Track</h2>
-        <form id="upload-form" onSubmit={(e) => void onSubmit(e)}>
+    <div className="page-narrow">
+      <div className="page-head">
+        <h1>Upload a track</h1>
+        <Link to="/playlists/upload/">Upload an album or audiobook instead</Link>
+      </div>
+      <form id="upload-form" onSubmit={(e) => void onSubmit(e)}>
+        <div className="panel">
           <TrackFields
             values={values}
             onChange={setValues}
@@ -152,94 +155,95 @@ export default function UploadTrackPage() {
             errors={errors}
             disabled={uploading}
           />
+        </div>
 
-          {showPlaylists && (
-            <fieldset disabled={uploading}>
-              <h5 className="mb-3 mt-5">Add to playlists (optional)</h5>
-              <div className="mb-3 border rounded p-2" style={{ maxHeight: 220, overflowY: 'auto' }}>
-                {playlists.map((p, i) => (
-                  <div key={p.id} className="form-check">
-                    <input
-                      className="form-check-input"
-                      type="checkbox"
-                      name="playlists"
-                      id={`id_playlists_${i}`}
-                      value={p.id}
-                      checked={selectedPlaylists.has(p.id)}
-                      onChange={(e) => togglePlaylist(p.id, e.target.checked)}
-                    />
-                    <label className="form-check-label" htmlFor={`id_playlists_${i}`}>
-                      {p.name}
-                    </label>
-                  </div>
-                ))}
-              </div>
-              <FieldErrors messages={errors.playlists} />
-            </fieldset>
-          )}
-
-          <h5 className="mb-3 mt-5">Transcript (optional)</h5>
-          <fieldset disabled={uploading}>
-            <div className="mb-3">
-              <label className="form-label" htmlFor="id_source_file">
-                Upload Existing Transcript (SRT)
-              </label>
-              <input
-                type="file"
-                id="id_source_file"
-                name="source_file"
-                accept=".srt"
-                className={`form-control${errors.source_file?.length ? ' is-invalid' : ''}`}
-                onChange={(e) => setSrt(e.target.files?.[0] ?? null)}
-              />
-              <FieldErrors messages={errors.source_file} />
-            </div>
-            <div className="form-check">
-              <input
-                className="form-check-input"
-                type="checkbox"
-                id="request-transcript-checkbox"
-                name="request_transcript"
-                checked={requestTranscript}
-                onChange={(e) => setRequestTranscript(e.target.checked)}
-              />
-              <label className="form-check-label" htmlFor="request-transcript-checkbox">
-                Request Auto-Transcription
-              </label>
-            </div>
-          </fieldset>
-
-          {summary.length > 0 && (
-            <div id="error-container" className="alert alert-danger mt-3" role="alert">
-              {summary.map((msg, i) => (
-                <p key={i} className={i === summary.length - 1 ? 'mb-0' : undefined}>
-                  {msg}
-                </p>
+        {showPlaylists && (
+          <fieldset className="panel" disabled={uploading}>
+            <h2>Add to playlists</h2>
+            <div style={{ maxHeight: 220, overflowY: 'auto' }}>
+              {playlists.map((p, i) => (
+                <div key={p.id} className="form-check">
+                  <input
+                    className="form-check-input"
+                    type="checkbox"
+                    name="playlists"
+                    id={`id_playlists_${i}`}
+                    value={p.id}
+                    checked={selectedPlaylists.has(p.id)}
+                    onChange={(e) => togglePlaylist(p.id, e.target.checked)}
+                  />
+                  <label className="form-check-label" htmlFor={`id_playlists_${i}`}>
+                    {p.name}
+                  </label>
+                </div>
               ))}
             </div>
-          )}
+            <FieldErrors messages={errors.playlists} />
+          </fieldset>
+        )}
 
-          {uploading && (
-            <div id="progress-container" className="progress mt-3">
-              <div
-                id="progress-bar"
-                className={`progress-bar${complete ? ' bg-success' : ''}`}
-                role="progressbar"
-                style={{ width: `${complete ? 100 : percent}%` }}
-                aria-valuenow={complete ? 100 : percent}
-                aria-valuemin={0}
-                aria-valuemax={100}
-              >
-                {complete ? 'Upload Complete!' : `${percent}%`}
-              </div>
+        <fieldset className="panel" disabled={uploading}>
+          <h2>Transcript</h2>
+          <p className="text-muted">Optional. A transcript can be read along with the audio and searched.</p>
+          <div className="mb-3">
+            <label className="form-label" htmlFor="id_source_file">
+              A transcript you have (.srt)
+            </label>
+            <input
+              type="file"
+              id="id_source_file"
+              name="source_file"
+              accept=".srt"
+              className={`form-control${errors.source_file?.length ? ' is-invalid' : ''}`}
+              onChange={(e) => setSrt(e.target.files?.[0] ?? null)}
+            />
+            <FieldErrors messages={errors.source_file} />
+          </div>
+          <div className="form-check">
+            <input
+              className="form-check-input"
+              type="checkbox"
+              id="request-transcript-checkbox"
+              name="request_transcript"
+              checked={requestTranscript}
+              onChange={(e) => setRequestTranscript(e.target.checked)}
+            />
+            <label className="form-check-label" htmlFor="request-transcript-checkbox">
+              Or have it transcribed automatically
+            </label>
+          </div>
+        </fieldset>
+
+        {summary.length > 0 && (
+          <div id="error-container" className="alert alert-danger" role="alert">
+            {summary.map((msg, i) => (
+              <p key={i} className={i === summary.length - 1 ? 'mb-0' : undefined}>
+                {msg}
+              </p>
+            ))}
+          </div>
+        )}
+
+        {uploading && (
+          <div id="progress-container" className="progress mb-3">
+            <div
+              id="progress-bar"
+              className={`progress-bar${complete ? ' bg-success' : ''}`}
+              role="progressbar"
+              style={{ width: `${complete ? 100 : percent}%` }}
+              aria-valuenow={complete ? 100 : percent}
+              aria-valuemin={0}
+              aria-valuemax={100}
+            >
+              {complete ? 'Done' : `${percent}%`}
             </div>
-          )}
+          </div>
+        )}
 
-          <button type="submit" id="upload-button" className="btn btn-primary mt-3" disabled={uploading}>
-            {uploading ? 'Uploading...' : 'Upload Track'}
-          </button>
-        </form>
-      </div>
+        <button type="submit" id="upload-button" className="btn btn-primary btn-lg fs-6" disabled={uploading}>
+          {uploading ? 'Uploading…' : 'Upload track'}
+        </button>
+      </form>
     </div>
   );
 }

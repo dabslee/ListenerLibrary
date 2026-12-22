@@ -1,129 +1,81 @@
-// The persistent player footer (port of base.html's player bar). Hidden on
-// the full-screen player page, which has its own controls.
+// The persistent player: a full bar on wide screens and, on a phone, a mini
+// player above the tab bar that opens the full-screen player when tapped.
+// Hidden on the full-screen player page, which has its own controls.
 
 import { Link } from 'react-router';
+import { useAppModals } from '../components/AppModals';
+import CoverArt from '../components/CoverArt';
+import { isSpoken } from '../lib/media';
 import ArtistLink from './ArtistLink';
-import { usePlayer } from './context';
-import { RemoteDeviceNote, SeekBar, SpeedSelect } from './Controls';
+import { usePlayer, usePlayerTime } from './context';
+import { RemoteDeviceNote, SeekBar, SleepButton, SpeedSelect, Transport, VolumeControl } from './Controls';
 import { cleanIconUrl } from './logic';
 
+/** The mini player's progress, along its top edge. */
+function ProgressLine() {
+  const { position, duration } = usePlayerTime();
+  return (
+    <div className="player-line" aria-hidden="true">
+      <div style={{ width: `${duration > 0 ? Math.min(100, (position / duration) * 100) : 0}%` }}></div>
+    </div>
+  );
+}
+
 export default function PlayerBar() {
-  const player = usePlayer();
-  const { currentTrack: track, playlist, isPlaying, shuffle } = player;
-  const iconUrl = cleanIconUrl(track?.icon_url);
+  const { currentTrack: track, playlist, remoteDevice } = usePlayer();
+  const { openBookmarks, openQueue } = useAppModals();
 
   return (
-    <footer className="fixed-bottom bg-light border-top py-2">
-      <div className="row align-items-center py-3 px-5">
-        <div className="d-flex flex-md-row flex-column align-items-center justify-content-between gap-4">
-          <div className="d-flex align-items-center col-md-4">
-            {iconUrl && (
-              <img
-                id="player-icon"
-                src={iconUrl}
-                alt=""
-                className="me-4"
-                style={{ width: 60, height: 60, borderRadius: 4 }}
-              />
-            )}
-            <div>
-              <span id="player-track-name" className="fw-bold">
-                {track ? track.name : 'No track selected'}
-              </span>
-              <br />
-              <span id="player-track-artist" className="text-muted fst-italic">
-                <ArtistLink artist={track?.artist} />
-              </span>
-              {playlist && (
-                <div id="player-playlist-info" className="text-muted small">
-                  <i className="fas fa-headphones me-1"></i>{' '}
-                  <Link
-                    id="player-playlist-name"
-                    className="player-playlist-link fw-bold"
-                    to={`/playlists/${playlist.id}/`}
-                    title="Go to playlist"
-                  >
-                    {playlist.name}
-                  </Link>
-                </div>
-              )}
-              <RemoteDeviceNote className="text-muted small" />
-            </div>
-          </div>
-          <div className="player-buttons-group d-flex align-items-center gap-1">
-            {playlist && (
-              <button
-                id="prev-track-btn"
-                type="button"
-                className="btn btn-secondary btn-sm"
-                title="Previous track"
-                disabled={!player.hasPrev}
-                onClick={player.prev}
-              >
-                <i className="fas fa-step-backward"></i>
-              </button>
-            )}
-            <button
-              id="skip-back-btn"
-              type="button"
-              className="btn btn-secondary btn-sm"
-              title="Skip back 15s"
-              onClick={() => player.skip(-15)}
-            >
-              <i className="fas fa-backward"></i>
-            </button>
-            <button
-              id="play-pause-btn"
-              type="button"
-              className="btn btn-primary btn-sm"
-              title="Play / Pause"
-              onClick={player.togglePlay}
-            >
-              <i className={isPlaying ? 'fas fa-pause' : 'fas fa-play'}></i>
-            </button>
-            <button
-              id="skip-forward-btn"
-              type="button"
-              className="btn btn-secondary btn-sm"
-              title="Skip forward 15s"
-              onClick={() => player.skip(15)}
-            >
-              <i className="fas fa-forward"></i>
-            </button>
-            {playlist && (
+    <section className="player-bar" aria-label="Player">
+      <ProgressLine />
+      <div className="player-now">
+        <CoverArt src={cleanIconUrl(track?.icon_url)} kind={track?.type} />
+        <div className="player-text">
+          <div id="player-track-name">{track ? track.name : 'No track selected'}</div>
+          {track &&
+            (remoteDevice?.isPlaying ? (
+              <RemoteDeviceNote />
+            ) : (
               <>
-                <button
-                  id="next-track-btn"
-                  type="button"
-                  className="btn btn-secondary btn-sm"
-                  title="Next track"
-                  disabled={!player.hasNext}
-                  onClick={player.next}
-                >
-                  <i className="fas fa-step-forward"></i>
-                </button>
-                <button
-                  id="shuffle-btn"
-                  type="button"
-                  className={`btn btn-sm ${shuffle ? 'btn-primary active' : 'btn-secondary'}`}
-                  title="Shuffle"
-                  aria-pressed={shuffle}
-                  onClick={player.toggleShuffle}
-                >
-                  <i className="fas fa-random"></i>
-                </button>
+                <div id="player-track-artist">
+                  <ArtistLink artist={track.artist} />
+                </div>
+                {playlist && (
+                  <div id="player-playlist-info" className="wide-only">
+                    <Link id="player-playlist-name" className="plain-link" to={`/playlists/${playlist.id}/`} title="Go to playlist">
+                      {playlist.name}
+                    </Link>
+                  </div>
+                )}
               </>
-            )}
-            <SpeedSelect className="form-select form-select-sm" style={{ width: 'auto' }} />
-          </div>
-          <div className="seek-bar-group d-flex align-items-center gap-1 flex-grow-1">
-            <SeekBar timeClassName="time-display" rangeClassName="form-range mx-2" />
-            <Link id="expand-player-btn" to="/play_focus/" className="btn btn-outline-secondary btn-sm ms-2" title="Expand Player">
-              <i className="fas fa-expand-alt"></i>
-            </Link>
-          </div>
+            ))}
+        </div>
+        <Link className="player-open" to="/play_focus/" aria-label="Open the full-screen player" />
+      </div>
+
+      <div className="player-center">
+        <Transport compact />
+        <div className="wide-only">
+          <SeekBar />
         </div>
       </div>
-    </footer>
+
+      <div className="player-tools wide-only">
+        <SpeedSelect />
+        {isSpoken(track?.type) && (
+          <button type="button" className="icon-btn" title="Bookmarks" aria-label="Bookmarks" onClick={openBookmarks}>
+            <i className="fas fa-bookmark" aria-hidden="true"></i>
+          </button>
+        )}
+        <SleepButton />
+        <button type="button" id="queue-btn" className="icon-btn" title="Queue" aria-label="Queue" onClick={openQueue}>
+          <i className="fas fa-list-ul" aria-hidden="true"></i>
+        </button>
+        <VolumeControl />
+        <Link id="expand-player-btn" to="/play_focus/" className="icon-btn" title="Full-screen player" aria-label="Full-screen player">
+          <i className="fas fa-up-right-and-down-left-from-center" aria-hidden="true"></i>
+        </Link>
+      </div>
+    </section>
   );
 }

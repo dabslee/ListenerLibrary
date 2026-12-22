@@ -4,7 +4,7 @@ function escapeRegExp(s: string): string {
   return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
-/** `text` with case-insensitive matches of `query` wrapped in yellow <mark>s. */
+/** `text` with case-insensitive matches of `query` wrapped in <mark>s. */
 export function highlightText(text: string, query: string): ReactNode {
   const q = query.trim();
   if (!q) return text;
@@ -12,9 +12,7 @@ export function highlightText(text: string, query: string): ReactNode {
   const parts = text.split(new RegExp(`(${escapeRegExp(q)})`, 'gi'));
   return parts.map((part, i) =>
     i % 2 === 1 ? (
-      <mark key={i} className="p-0" style={{ backgroundColor: 'yellow' }}>
-        {part}
-      </mark>
+      <mark key={i}>{part}</mark>
     ) : (
       part
     ),

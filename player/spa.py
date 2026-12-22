@@ -115,13 +115,13 @@ def web_manifest(request):
     manifest = {
         'name': 'ListenerLibrary',
         'short_name': 'Listener',
-        'description': 'Your personal music and podcast library, playable offline.',
+        'description': 'Your music, podcasts and audiobooks, playable offline.',
         'start_url': '/',
         'scope': '/',
         'display': 'standalone',
         'orientation': 'portrait',
-        'background_color': '#212529',
-        'theme_color': '#212529',
+        'background_color': '#f3f5f8',
+        'theme_color': '#f3f5f8',
         'icons': [
             {'src': logo, 'sizes': '192x192', 'type': 'image/png', 'purpose': 'any'},
             {'src': logo, 'sizes': '512x512', 'type': 'image/png', 'purpose': 'any'},

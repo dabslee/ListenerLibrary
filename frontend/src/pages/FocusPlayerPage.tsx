@@ -1,87 +1,30 @@
-// Full-screen player (port of player/play_focus.html): large artwork and
-// controls, plus the current track's transcript when it has one, with the
-// current line highlighted and followed, click-to-seek and search.
+// Full-screen player: large artwork and controls, the current track's
+// transcript when it has one (the current line highlighted and followed,
+// click-to-seek and search), and what plays next or a book's chapters.
 
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Link } from 'react-router';
 import { getTranscriptSegments } from '../api/endpoints';
 import type { TranscriptSegment } from '../api/types';
+import { useAppModals } from '../components/AppModals';
+import CoverArt from '../components/CoverArt';
+import { EmptyState } from '../components/PageParts';
+import { useCoverTint } from '../lib/coverColor';
+import { formatLong } from '../lib/format';
+import { isSpoken } from '../lib/media';
+import { useGoBack } from '../lib/useGoBack';
 import ArtistLink from '../player/ArtistLink';
-import { usePlayer, usePlayerTime } from '../player/context';
-import { RemoteDeviceNote, SeekBar, SpeedSelect } from '../player/Controls';
-import { cleanIconUrl } from '../player/logic';
+import { usePlayer, usePlayerTime, useSleepTimerControls } from '../player/context';
+import { RemoteDeviceNote, SeekBar, SpeedSelect, Transport, useSleepActive } from '../player/Controls';
+import { cleanIconUrl, formatCountdown } from '../player/logic';
+import { QueueList } from '../player/Queue';
 import { activeSegmentIndex, matchesTerm, splitHighlight } from '../player/transcript';
-
-const TRANSCRIPT_CSS = `
-.transcript-line {
-    cursor: pointer;
-    padding: 4px 8px;
-    border-radius: 4px;
-    transition: background-color 0.2s;
-    color: var(--bs-body-color);
-    opacity: 0.7;
-}
-.transcript-line:hover {
-    background-color: rgba(0,0,0,0.05);
-    opacity: 1;
-}
-.transcript-line.active {
-    background-color: rgba(13, 110, 253, 0.2);
-    color: var(--bs-primary);
-    font-weight: bold;
-    opacity: 1;
-}
-.transcript-line.past {
-    opacity: 0.5;
-}
-.highlight-match {
-    background-color: yellow;
-    color: black;
-}
-`;
-
-/** Square artwork with a "No Art" placeholder until (or unless) the image loads. */
-function Artwork({ url }: { url: string }) {
-  const [loaded, setLoaded] = useState<string | null>(null);
-  const [failed, setFailed] = useState<string | null>(null);
-  const showImage = !!url && loaded === url && failed !== url;
-  return (
-    <div
-      className="rounded d-flex flex-column align-items-center justify-content-center w-100"
-      style={{
-        aspectRatio: '1 / 1',
-        width: '100%',
-        overflow: 'hidden',
-        margin: '0 auto',
-        backgroundColor: 'rgba(255,255,255,0.1)',
-      }}
-    >
-      {url && failed !== url && (
-        <img
-          id="player-icon"
-          src={url}
-          alt="Album artwork"
-          className={`img-fluid rounded w-100${showImage ? '' : ' d-none'}`}
-          style={{ aspectRatio: '1 / 1', objectFit: 'cover', width: '100%', height: '100%', maxWidth: 400 }}
-          onLoad={() => setLoaded(url)}
-          onError={() => setFailed(url)}
-        />
-      )}
-      {!showImage && (
-        <div id="player-art-placeholder" className="text-muted small text-uppercase text-center" style={{ letterSpacing: '0.3em' }}>
-          No Art
-        </div>
-      )}
-    </div>
-  );
-}
 
 /** Center line `index` in the scrollable transcript. */
 function scrollToLine(container: HTMLElement | null, index: number) {
   const line = container?.querySelector<HTMLElement>(`[data-index="${index}"]`);
   if (!container || !line) return;
-  const elementTop = line.offsetTop - container.offsetTop;
-  container.scrollTo({ top: elementTop - container.clientHeight / 2 + line.clientHeight / 2, behavior: 'smooth' });
+  container.scrollTo({ top: line.offsetTop - container.clientHeight / 2 + line.clientHeight / 2, behavior: 'smooth' });
 }
 
 /**
@@ -149,36 +92,40 @@ const TranscriptLine = memo(function TranscriptLine({
   );
 });
 
-/** Transcript card for one track (remounted per track, so search and auto-scroll reset). */
-function TranscriptPanel({ trackId }: { trackId: number }) {
-  const { seek, play } = usePlayer();
-  const [segments, setSegments] = useState<TranscriptSegment[]>([]);
-  const [query, setQuery] = useState('');
-  const [autoScroll, setAutoScroll] = useState(true);
-  const [activeIndex, setActiveIndex] = useState(-1);
-  const contentRef = useRef<HTMLDivElement>(null);
+const NO_SEGMENTS: TranscriptSegment[] = [];
 
+/** The track's transcript lines; [] until loaded, and when there is none. */
+function useTranscript(trackId: number | undefined): TranscriptSegment[] {
+  const [loaded, setLoaded] = useState<{ id: number; segments: TranscriptSegment[] } | null>(null);
   useEffect(() => {
+    if (trackId === undefined) return;
     const ctrl = new AbortController();
     getTranscriptSegments(trackId, { signal: ctrl.signal })
-      .then((data) => setSegments(data.status === 'success' ? data.transcript : []))
+      .then((data) => setLoaded({ id: trackId, segments: data.status === 'success' ? data.transcript : [] }))
       .catch((err) => {
-        if (ctrl.signal.aborted) return;
-        // Unavailable (no transcript, not the owner, offline): the panel stays hidden.
-        console.error('Failed to load transcript', err);
-        setSegments([]);
+        // Unavailable (no transcript, not the owner, offline): nothing to show.
+        if (!ctrl.signal.aborted) console.error('Failed to load transcript', err);
       });
     return () => ctrl.abort();
   }, [trackId]);
+  return loaded && loaded.id === trackId ? loaded.segments : NO_SEGMENTS;
+}
 
+/** One track's transcript (remounted per track, so search and following reset). */
+function TranscriptView({ segments }: { segments: TranscriptSegment[] }) {
+  const { seek, play } = usePlayer();
+  const [query, setQuery] = useState('');
+  const [following, setFollowing] = useState(true);
+  const [activeIndex, setActiveIndex] = useState(-1);
+  const contentRef = useRef<HTMLDivElement>(null);
   const term = query.toLowerCase();
 
-  // Follow the current line while auto-scroll is on.
+  // Keep the current line in view until the listener scrolls or searches.
   useEffect(() => {
-    if (autoScroll && activeIndex >= 0) scrollToLine(contentRef.current, activeIndex);
-  }, [autoScroll, activeIndex]);
+    if (following && activeIndex >= 0) scrollToLine(contentRef.current, activeIndex);
+  }, [following, activeIndex]);
 
-  // Searching jumps to the first match (auto-scroll is switched off in onSearch).
+  // Searching jumps to the first match (following stops in onSearch).
   useEffect(() => {
     if (!term) return;
     const first = segments.findIndex((s) => matchesTerm(s.text, term));
@@ -189,7 +136,7 @@ function TranscriptPanel({ trackId }: { trackId: number }) {
     (segment: TranscriptSegment) => {
       seek(segment.start);
       play();
-      setAutoScroll(true);
+      setFollowing(true);
     },
     [seek, play],
   );
@@ -210,187 +157,194 @@ function TranscriptPanel({ trackId }: { trackId: number }) {
     [segments, activeIndex, term, jumpTo],
   );
 
-  if (!segments.length) return null;
-
   const onSearch = (value: string) => {
     setQuery(value);
     const t = value.toLowerCase();
-    if (t && segments.some((s) => matchesTerm(s.text, t))) setAutoScroll(false);
+    if (t && segments.some((s) => matchesTerm(s.text, t))) setFollowing(false);
   };
+  const stopFollowing = () => setFollowing(false);
 
   return (
-    <div className="col-lg-5 mt-4 mt-lg-0" id="transcript-container">
+    <div className="focus-panel-body" id="transcript-container">
       <ActiveLineWatcher segments={segments} onChange={setActiveIndex} />
-      <div className="card h-100">
-        <div className="card-header d-flex justify-content-between align-items-center">
-          <h5 className="mb-0">Transcript</h5>
-          <button
-            type="button"
-            className={`btn btn-sm ${autoScroll ? 'btn-primary' : 'btn-outline-secondary'}`}
-            id="transcript-auto-scroll-btn"
-            title="Toggle Auto-Scroll"
-            aria-pressed={autoScroll}
-            onClick={() => setAutoScroll((on) => !on)}
-          >
-            <i className="fas fa-sync-alt"></i>
-          </button>
-        </div>
-        <div className="card-body p-0 d-flex flex-column" style={{ height: 500 }}>
-          <div className="p-2 border-bottom">
-            <input
-              type="text"
-              id="transcript-search"
-              className="form-control form-control-sm"
-              placeholder="Search transcript..."
-              value={query}
-              onChange={(e) => onSearch(e.target.value)}
-            />
-          </div>
-          <div id="transcript-content" ref={contentRef} className="overflow-auto p-3 flex-grow-1" style={{ scrollBehavior: 'smooth' }}>
-            {lines}
-          </div>
-          {!autoScroll && (
-            <button
-              type="button"
-              id="scroll-to-current-btn"
-              className="btn btn-sm btn-primary m-2 position-absolute"
-              style={{ bottom: 10, right: 20, zIndex: 10 }}
-              onClick={() => setAutoScroll(true)}
-            >
-              Sync to Audio
-            </button>
-          )}
-        </div>
+      <div className="px-3 pt-3">
+        <input
+          type="search"
+          id="transcript-search"
+          className="form-control form-control-sm"
+          placeholder="Search this transcript"
+          aria-label="Search this transcript"
+          value={query}
+          onChange={(e) => onSearch(e.target.value)}
+        />
       </div>
+      <div id="transcript-content" ref={contentRef} className="transcript-scroll" onWheel={stopFollowing} onTouchMove={stopFollowing}>
+        {lines}
+      </div>
+      {!following && (
+        <button type="button" id="scroll-to-current-btn" className="btn btn-sm btn-primary" onClick={() => setFollowing(true)}>
+          Back to the current line
+        </button>
+      )}
     </div>
   );
 }
 
+type Tab = 'transcript' | 'queue';
+
+function PanelTab({ tab, selected, onSelect, children }: { tab: Tab; selected: boolean; onSelect: (tab: Tab) => void; children: ReactNode }) {
+  return (
+    <button type="button" role="tab" className="panel-tab" aria-selected={selected} onClick={() => onSelect(tab)}>
+      {children}
+    </button>
+  );
+}
+
+/** "Chapter 5 of 61 · 3 hr 2 min left in book", or an episode's time left at the chosen speed. */
+function TimeLeft() {
+  const { currentTrack, playlist, queue, queueIndex, playbackRate } = usePlayer();
+  const { position, duration } = usePlayerTime();
+  if (!currentTrack || !isSpoken(currentTrack.type) || duration <= 0) return null;
+  let left = duration - position;
+  let prefix = '';
+  let suffix = ' left';
+  if (currentTrack.type === 'audiobook' && playlist && queue[queueIndex]?.id === currentTrack.id && queue.length > 1) {
+    left += queue.slice(queueIndex + 1).reduce((total, t) => total + (t.duration || 0), 0);
+    prefix = `Chapter ${queueIndex + 1} of ${queue.length} · `;
+    suffix = ' left in book';
+  }
+  return (
+    <div className="focus-sub small tabular">
+      {prefix}
+      {formatLong(left / playbackRate)}
+      {suffix}
+      {playbackRate !== 1 && ` at ${playbackRate}x`}
+    </div>
+  );
+}
+
+function SleepTool() {
+  const { openSleepTimer } = useAppModals();
+  const { state, stopAtEnd } = useSleepTimerControls();
+  const on = useSleepActive();
+  return (
+    <button type="button" className={`focus-tool${on ? ' on' : ''}`} onClick={openSleepTimer}>
+      <i className="fas fa-moon" aria-hidden="true"></i>
+      <span className="tabular">{!on ? 'Sleep' : stopAtEnd ? 'At the end' : formatCountdown(state.remainingMs)}</span>
+    </button>
+  );
+}
+
 export default function FocusPlayerPage() {
-  const player = usePlayer();
-  const { currentTrack: track, playlist, isPlaying, shuffle } = player;
+  const { currentTrack: track, playlist, upNext } = usePlayer();
+  const { openBookmarks } = useAppModals();
+  const close = useGoBack('/');
+  const panelRef = useRef<HTMLDivElement>(null);
+  const [picked, setPicked] = useState<Tab | null>(null);
+  const segments = useTranscript(track?.id);
+  const artwork = cleanIconUrl(track?.icon_url);
+  const tint = useCoverTint(artwork);
+
+  const isBook = track?.type === 'audiobook' && !!playlist;
+  const hasQueue = !!playlist || upNext.length > 0;
+  const hasPanel = !!track && (segments.length > 0 || hasQueue);
+  const tab: Tab = segments.length > 0 && picked !== 'queue' ? 'transcript' : 'queue';
+  const queueLabel = isBook ? 'Chapters' : 'Up next';
 
   return (
-    <div
-      className="d-flex flex-column flex-grow-1 justify-content-center align-items-center text-center w-100 p-4"
-      style={{ maxWidth: '100%', margin: '0 auto' }}
-    >
-      <style>{TRANSCRIPT_CSS}</style>
-      <div className="row w-100 justify-content-center">
-        {/* Player column */}
-        <div className="col-lg-6 d-flex flex-column align-items-center">
-          <div className="w-100 p-3" style={{ maxWidth: 400 }}>
-            <Artwork key={track?.id ?? 'none'} url={cleanIconUrl(track?.icon_url)} />
-          </div>
-
-          <div className="w-100" style={{ maxWidth: 600 }}>
-            {playlist && (
-              <div id="player-playlist-info" className="text-secondary small">
-                <i className="fas fa-headphones me-1"></i>{' '}
-                <Link
-                  id="player-playlist-name"
-                  className="player-playlist-link fw-bold"
-                  to={`/playlists/${playlist.id}/`}
-                  title="Go to playlist"
-                >
-                  {playlist.name}
-                </Link>
-              </div>
-            )}
-            <h2 id="player-track-name" className="fw-semibold mb-1">
-              {track ? track.name : 'No track selected'}
-            </h2>
-            <p className="text-muted fst-italic mb-4">
-              By:{' '}
-              <span id="player-track-artist">
-                <ArtistLink artist={track?.artist} />
-              </span>
-            </p>
-            <RemoteDeviceNote className="text-muted small mb-3" />
-
-            <div className="w-100">
-              <div className="d-flex justify-content-between text-muted small mb-1 gap-2">
-                <SeekBar rangeClassName="form-range" />
-              </div>
-            </div>
-
-            <div className="d-flex flex-column gap-4 w-100 mt-2">
-              <div className="d-flex flex-column">
-                <div className="d-flex justify-content-center align-items-center gap-1">
-                  {playlist && (
-                    <button
-                      id="prev-track-btn"
-                      className="btn btn-primary"
-                      type="button"
-                      title="Previous track"
-                      disabled={!player.hasPrev}
-                      onClick={player.prev}
-                    >
-                      <i className="fas fa-step-backward"></i>
-                    </button>
-                  )}
-                  <button id="skip-back-btn" className="btn btn-primary" type="button" title="Skip back 15s" onClick={() => player.skip(-15)}>
-                    <i className="fas fa-backward"></i>
-                  </button>
-                  <button
-                    id="play-pause-btn"
-                    className="btn btn-primary rounded-circle d-flex align-items-center justify-content-center fs-4"
-                    type="button"
-                    title="Play / Pause"
-                    style={{ width: 64, height: 64 }}
-                    onClick={player.togglePlay}
-                  >
-                    <i className={isPlaying ? 'fas fa-pause' : 'fas fa-play'}></i>
-                  </button>
-                  <button id="skip-forward-btn" className="btn btn-primary" type="button" title="Skip forward 15s" onClick={() => player.skip(15)}>
-                    <i className="fas fa-forward"></i>
-                  </button>
-                  {playlist && (
-                    <button
-                      id="next-track-btn"
-                      className="btn btn-primary"
-                      type="button"
-                      title="Next track"
-                      disabled={!player.hasNext}
-                      onClick={player.next}
-                    >
-                      <i className="fas fa-step-forward"></i>
-                    </button>
-                  )}
-                </div>
-                <div className="align-items-center mt-2">
-                  {playlist && (
-                    <>
-                      <button
-                        id="shuffle-btn"
-                        className={`btn ${shuffle ? 'btn-primary active' : 'btn-secondary'}`}
-                        type="button"
-                        title="Shuffle"
-                        aria-pressed={shuffle}
-                        onClick={player.toggleShuffle}
-                      >
-                        <i className="fas fa-random"></i>
-                      </button>{' '}
-                    </>
-                  )}
-                  <SpeedSelect
-                    className="btn btn-secondary"
-                    style={{
-                      height: 'calc(2.375rem)', // matches .btn height
-                      padding: '0 0.2rem',
-                      lineHeight: 1.5,
-                      textAlign: 'center',
-                      appearance: 'none',
-                    }}
-                  />
-                </div>
-              </div>
-            </div>
-          </div>
+    <main className="focus" style={tint}>
+      <div className="focus-top">
+        <button type="button" id="close-player-btn" className="icon-btn" title="Close" aria-label="Close the full-screen player" onClick={close}>
+          <i className="fas fa-chevron-down" aria-hidden="true"></i>
+        </button>
+        <div className="focus-from" id="player-playlist-info">
+          {playlist && (
+            <Link id="player-playlist-name" className="plain-link" to={`/playlists/${playlist.id}/`} title="Go to playlist">
+              {playlist.name}
+            </Link>
+          )}
         </div>
-
-        {track && <TranscriptPanel key={track.id} trackId={track.id} />}
       </div>
-    </div>
+
+      {!track ? (
+        <EmptyState
+          icon="fa-headphones"
+          title="No track selected"
+          actions={
+            <Link to="/" className="btn btn-primary" replace>
+              Find something to play
+            </Link>
+          }
+        />
+      ) : (
+        <div className={`focus-body${hasPanel ? ' with-panel' : ''}`}>
+          <div className="focus-player">
+            <div className="focus-art">
+              <CoverArt src={artwork} kind={track.type} />
+            </div>
+            <div>
+              <h1 id="player-track-name" className="focus-title">
+                {track.name}
+              </h1>
+              <div id="player-track-artist" className="focus-sub">
+                <ArtistLink artist={track.artist} />
+              </div>
+              <TimeLeft />
+              <RemoteDeviceNote />
+            </div>
+            <SeekBar />
+            <Transport />
+            <div className="focus-tools">
+              <label className="focus-tool">
+                <SpeedSelect />
+                Speed
+              </label>
+              <SleepTool />
+              <button type="button" className="focus-tool" onClick={openBookmarks}>
+                <i className="fas fa-bookmark" aria-hidden="true"></i>
+                Bookmark
+              </button>
+              {hasPanel && (
+                <button
+                  type="button"
+                  className="focus-tool"
+                  onClick={() => {
+                    setPicked('queue');
+                    panelRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
+                  }}
+                >
+                  <i className="fas fa-list-ul" aria-hidden="true"></i>
+                  {queueLabel}
+                </button>
+              )}
+            </div>
+          </div>
+
+          {hasPanel && (
+            <section className="focus-panel" ref={panelRef} aria-label={tab === 'transcript' ? 'Transcript' : queueLabel}>
+              <div className="focus-panel-head" role="tablist">
+                {segments.length > 0 && (
+                  <PanelTab tab="transcript" selected={tab === 'transcript'} onSelect={setPicked}>
+                    Transcript
+                  </PanelTab>
+                )}
+                <PanelTab tab="queue" selected={tab === 'queue'} onSelect={setPicked}>
+                  {queueLabel}
+                </PanelTab>
+              </div>
+              {tab === 'transcript' ? (
+                <TranscriptView key={track.id} segments={segments} />
+              ) : (
+                <div className="focus-panel-body">
+                  <div className="overflow-auto px-2 pt-2">
+                    <QueueList key={isBook ? playlist.id : 'queue'} chapters={isBook} />
+                  </div>
+                </div>
+              )}
+            </section>
+          )}
+        </div>
+      )}
+    </main>
   );
 }

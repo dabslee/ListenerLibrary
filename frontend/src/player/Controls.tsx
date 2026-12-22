@@ -1,23 +1,28 @@
 // Pieces shared by the player bar and the full-screen player.
 
-import type { CSSProperties } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { useAppModals } from '../components/AppModals';
 import { formatTime } from '../lib/format';
-import { usePlayer, usePlayerTime } from './context';
+import { isSpoken } from '../lib/media';
+import { usePlayer, usePlayerTime, useSleepTimerControls } from './context';
+import type { RepeatMode } from './logic';
 
-const SPEEDS = ['0.5', '0.75', '0.9', '1', '1.1', '1.25', '1.5', '2'];
+const SPEEDS = [0.5, 0.75, 0.9, 1, 1.1, 1.2, 1.25, 1.3, 1.4, 1.5, 1.75, 2, 2.5, 3];
 
-export function SpeedSelect({ className, style }: { className: string; style?: CSSProperties }) {
+export function SpeedSelect() {
   const { playbackRate, setPlaybackRate } = usePlayer();
+  // A speed saved by another version may not be in the list.
+  const speeds = SPEEDS.includes(playbackRate) ? SPEEDS : [...SPEEDS, playbackRate].sort((a, b) => a - b);
   return (
     <select
       id="playback-speed"
-      className={className}
-      style={style}
+      className={`speed-select${playbackRate !== 1 ? ' changed' : ''}`}
       value={String(playbackRate)}
       onChange={(e) => setPlaybackRate(parseFloat(e.target.value))}
       aria-label="Playback speed"
+      title="Playback speed"
     >
-      {SPEEDS.map((s) => (
+      {speeds.map((s) => (
         <option key={s} value={s}>
           {s}x
         </option>
@@ -26,43 +31,263 @@ export function SpeedSelect({ className, style }: { className: string; style?: C
   );
 }
 
-/** Current time, seek bar and duration (re-renders with playback time; kept small on purpose). */
-export function SeekBar({ timeClassName, rangeClassName }: { timeClassName?: string; rangeClassName: string }) {
+/**
+ * Elapsed time, seek bar and the length (podcasts and audiobooks: the time
+ * left). Dragging only previews the time; the audio jumps on release, so it
+ * doesn't stutter through every position on the way.
+ */
+export function SeekBar() {
   const { position, duration } = usePlayerTime();
-  const { seek } = usePlayer();
-  const value = duration > 0 ? Math.min(100, (position / duration) * 100) : 0;
+  const { seek, skip, currentTrack } = usePlayer();
+  const [scrub, setScrub] = useState<number | null>(null);
+  const scrubRef = useRef<number | null>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const set = (value: number | null) => {
+    scrubRef.current = value;
+    setScrub(value);
+  };
+
+  const commit = useCallback(() => {
+    if (scrubRef.current === null) return;
+    seek(scrubRef.current);
+    scrubRef.current = null;
+    setScrub(null);
+  }, [seek]);
+
+  // React's onChange is the native "input" event; "change" is the release.
+  useEffect(() => {
+    const input = inputRef.current;
+    input?.addEventListener('change', commit);
+    return () => input?.removeEventListener('change', commit);
+  }, [commit]);
+
+  // Another track started mid-drag: that drag was for the old one.
+  useEffect(() => set(null), [currentTrack?.id]);
+
+  const shown = Math.min(scrub ?? position, duration || Infinity);
+  const pct = duration > 0 ? (shown / duration) * 100 : 0;
   return (
-    <>
-      <span id="current-time" className={timeClassName}>
-        {formatTime(position)}
+    <div className="seek-row">
+      <span id="current-time" className="time-label">
+        {formatTime(shown)}
       </span>
       <input
+        ref={inputRef}
         type="range"
         id="seek-bar"
-        className={rangeClassName}
+        className="slider"
+        style={{ '--fill': `${pct}%` } as React.CSSProperties}
         min={0}
-        max={100}
+        max={duration || 1}
         step="any"
-        value={value}
-        onChange={(e) => {
-          if (duration > 0) seek((Number(e.target.value) / 100) * duration);
+        value={duration > 0 ? shown : 0}
+        disabled={!currentTrack || duration <= 0}
+        onChange={(e) => set(Number(e.target.value))}
+        onPointerUp={commit}
+        onPointerCancel={() => set(null)}
+        onKeyDown={(e) => {
+          const delta = { ArrowLeft: -5, ArrowDown: -5, ArrowRight: 5, ArrowUp: 5 }[e.key];
+          if (delta === undefined) return;
+          e.preventDefault();
+          skip(delta);
         }}
         aria-label="Seek"
+        aria-valuetext={`${formatTime(shown)} of ${formatTime(duration)}`}
       />
-      <span id="duration" className={timeClassName}>
-        {formatTime(duration)}
+      <span id="duration" className="time-label">
+        {isSpoken(currentTrack?.type) ? `-${formatTime(Math.max(0, duration - shown))}` : formatTime(duration)}
       </span>
-    </>
+    </div>
   );
 }
 
 /** "Playing on <device>" while another device is playing what we show. */
-export function RemoteDeviceNote({ className }: { className?: string }) {
+export function RemoteDeviceNote() {
   const { remoteDevice } = usePlayer();
   if (!remoteDevice?.isPlaying) return null;
   return (
-    <div className={className} id="player-remote-device">
-      <i className="fas fa-tower-broadcast me-1"></i> Playing on {remoteDevice.name}
+    <div id="player-remote-device">
+      <i className="fas fa-tower-broadcast me-1" aria-hidden="true"></i> Playing on {remoteDevice.name}
+    </div>
+  );
+}
+
+function SkipButton({ seconds, className = '' }: { seconds: 15 | -15; className?: string }) {
+  const { skip } = usePlayer();
+  const back = seconds < 0;
+  const label = back ? 'Skip back 15 seconds' : 'Skip forward 15 seconds';
+  return (
+    <button
+      id={back ? 'skip-back-btn' : 'skip-forward-btn'}
+      type="button"
+      className={`icon-btn ${className}`}
+      title={label}
+      aria-label={label}
+      onClick={() => skip(seconds)}
+    >
+      <span className="skip-icon" aria-hidden="true">
+        <i className={`fas ${back ? 'fa-rotate-left' : 'fa-rotate-right'}`}></i>
+        <b>15</b>
+      </span>
+    </button>
+  );
+}
+
+const REPEAT_LABEL: Record<RepeatMode, string> = {
+  off: 'Repeat is off',
+  all: 'Repeating the playlist',
+  one: 'Repeating this song',
+};
+
+export function RepeatButton() {
+  const { repeat, cycleRepeat } = usePlayer();
+  return (
+    <button
+      type="button"
+      id="repeat-btn"
+      className="icon-btn"
+      aria-pressed={repeat !== 'off'}
+      title={REPEAT_LABEL[repeat]}
+      aria-label={REPEAT_LABEL[repeat]}
+      onClick={cycleRepeat}
+    >
+      <i className="fas fa-repeat" aria-hidden="true"></i>
+      {repeat === 'one' && (
+        <span className="badge-dot" aria-hidden="true">
+          1
+        </span>
+      )}
+    </button>
+  );
+}
+
+export function ShuffleButton() {
+  const { shuffle, toggleShuffle } = usePlayer();
+  return (
+    <button
+      type="button"
+      id="shuffle-btn"
+      className="icon-btn"
+      aria-pressed={shuffle}
+      title={shuffle ? 'Shuffle is on' : 'Shuffle is off'}
+      aria-label="Shuffle"
+      onClick={toggleShuffle}
+    >
+      <i className="fas fa-shuffle" aria-hidden="true"></i>
+    </button>
+  );
+}
+
+/**
+ * The main buttons. Songs get shuffle, previous, next and repeat; podcasts
+ * and audiobooks 15-second skips inside previous and next. `compact` (the
+ * player bar) marks what a phone's mini player leaves out.
+ */
+export function Transport({ compact = false }: { compact?: boolean }) {
+  const { currentTrack, playlist, upNext, isPlaying, hasPrev, hasNext, prev, next, togglePlay } = usePlayer();
+  const spoken = isSpoken(currentTrack?.type);
+  const wide = compact ? ' wide-only' : '';
+  // A single song has nothing to step to, so it gets the skips instead.
+  const steps = !!playlist || upNext.length > 0;
+  const skips = spoken || !steps;
+  return (
+    <div className="transport">
+      {!skips && (
+        <span className={wide}>
+          <ShuffleButton />
+        </span>
+      )}
+      {steps && (
+        <button
+          id="prev-track-btn"
+          type="button"
+          className={`icon-btn${wide}`}
+          title="Previous track"
+          aria-label="Previous track"
+          disabled={!hasPrev}
+          onClick={prev}
+        >
+          <i className="fas fa-backward-step" aria-hidden="true"></i>
+        </button>
+      )}
+      {skips && <SkipButton seconds={-15} className={spoken ? '' : wide} />}
+      <button
+        id="play-pause-btn"
+        type="button"
+        className="play-btn"
+        title={isPlaying ? 'Pause' : 'Play'}
+        aria-label={isPlaying ? 'Pause' : 'Play'}
+        disabled={!currentTrack}
+        onClick={togglePlay}
+      >
+        <i className={isPlaying ? 'fas fa-pause' : 'fas fa-play'} aria-hidden="true"></i>
+      </button>
+      {skips && <SkipButton seconds={15} className={spoken ? '' : wide} />}
+      {steps && (
+        <button
+          id="next-track-btn"
+          type="button"
+          className={`icon-btn${spoken ? wide : ''}`}
+          title="Next track"
+          aria-label="Next track"
+          disabled={!hasNext}
+          onClick={next}
+        >
+          <i className="fas fa-forward-step" aria-hidden="true"></i>
+        </button>
+      )}
+      {!spoken && (
+        <span className={wide}>
+          <RepeatButton />
+        </span>
+      )}
+    </div>
+  );
+}
+
+/** Whether a sleep timer is set, without following its countdown's text. */
+export function useSleepActive(): boolean {
+  const { state, stopAtEnd } = useSleepTimerControls();
+  return stopAtEnd || state.endsAt !== null || state.paused;
+}
+
+export function SleepButton() {
+  const { openSleepTimer } = useAppModals();
+  const on = useSleepActive();
+  return (
+    <button
+      type="button"
+      className={`icon-btn${on ? ' on' : ''}`}
+      title={on ? 'Sleep timer is on' : 'Sleep timer'}
+      aria-label="Sleep timer"
+      onClick={openSleepTimer}
+    >
+      <i className="fas fa-moon" aria-hidden="true"></i>
+    </button>
+  );
+}
+
+export function VolumeControl() {
+  const { volume, muted, setVolume, toggleMute } = usePlayer();
+  const level = muted ? 0 : volume;
+  const icon = level === 0 ? 'fa-volume-xmark' : level < 0.5 ? 'fa-volume-low' : 'fa-volume-high';
+  return (
+    <div className="volume">
+      <button type="button" className="icon-btn icon-btn-sm" title={level === 0 ? 'Unmute' : 'Mute'} aria-label={level === 0 ? 'Unmute' : 'Mute'} onClick={toggleMute}>
+        <i className={`fas ${icon}`} aria-hidden="true"></i>
+      </button>
+      <input
+        type="range"
+        className="slider"
+        style={{ '--fill': `${level * 100}%` } as React.CSSProperties}
+        min={0}
+        max={1}
+        step={0.02}
+        value={level}
+        onChange={(e) => setVolume(Number(e.target.value))}
+        aria-label="Volume"
+        aria-valuetext={`${Math.round(level * 100)}%`}
+      />
     </div>
   );
 }

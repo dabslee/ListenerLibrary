@@ -12,10 +12,12 @@ import { getPlayback, getPlaylist, postPlayback } from '../api/endpoints';
 import type { PlaybackResponse, PlaybackState, PlaybackUpdate, PlaybackUpdateResponse, PlaylistRef } from '../api/types';
 import type { ToastKind } from '../components/Toasts';
 import { shuffleArray } from '../lib/format';
+import { isSpoken } from '../lib/media';
 import type { AudioErrorInfo, PlayableTrack, PlayerTime, PlayOptions, RemoteDevice } from './context';
 import { getDeviceId, getDeviceName, setDeviceName as saveDeviceName } from './device';
 import * as L from './logic';
 import { refreshMediaHandlers, setMediaHandlers, setMediaPlaybackState, updateMediaMetadata } from './mediaSession';
+import { loadPrefs, rateKey, savePrefs, type PlaybackPrefs } from './prefs';
 import * as S from './sync';
 
 export interface EngineSnapshot {
@@ -23,9 +25,15 @@ export interface EngineSnapshot {
   playlist: PlaylistRef | null;
   queue: PlayableTrack[];
   index: number;
+  upNext: PlayableTrack[];
   shuffle: boolean;
+  repeat: L.RepeatMode;
   isPlaying: boolean;
   playbackRate: number;
+  volume: number;
+  muted: boolean;
+  /** Sleep timer set to "end of track": stop instead of going on. */
+  stopAtEnd: boolean;
   remoteDevice: RemoteDevice | null;
   audioError: AudioErrorInfo | null;
   deviceName: string;
@@ -47,7 +55,7 @@ interface PendingStart {
 }
 
 interface PersistOptions {
-  /** Report this position instead of the element's (e.g. 0 for a finished podcast). */
+  /** Report this position instead of the element's (e.g. the end, for a finished podcast). */
   position?: number;
   isPlaying?: boolean;
   keepalive?: boolean;
@@ -57,19 +65,28 @@ interface PersistOptions {
   seenRecordedAtMs?: number;
 }
 
+/** "Previous" restarts a song instead once it has played this long. */
+const RESTART_SONG_AFTER_SECONDS = 3;
+
 const deviceLabel = (state: PlaybackState) => state.device_name || 'another device';
 
 export class PlayerEngine {
   readonly deviceId = getDeviceId();
+  private prefs = loadPrefs();
 
   private snap: EngineSnapshot = {
     track: null,
     playlist: null,
     queue: L.EMPTY_QUEUE.queue,
     index: -1,
+    upNext: [],
     shuffle: false,
+    repeat: this.prefs.repeat,
     isPlaying: false,
-    playbackRate: 1,
+    playbackRate: this.prefs.musicRate,
+    volume: this.prefs.volume,
+    muted: this.prefs.muted,
+    stopAtEnd: false,
     remoteDevice: null,
     audioError: null,
     deviceName: getDeviceName(),
@@ -83,6 +100,8 @@ export class PlayerEngine {
   private audio: HTMLAudioElement | null = null;
   private userId: string | null = null;
   private q: L.Queue = L.EMPTY_QUEUE;
+  /** The current track came from `upNext`: q.index stays at the playlist track to go on from. */
+  private playingQueued = false;
   /**
    * Podcast positions captured on this device (live playback, unsynced
    * offline progress) or adopted from another device: usually fresher than
@@ -152,6 +171,7 @@ export class PlayerEngine {
   attach(audio: HTMLAudioElement): () => void {
     this.audio = audio;
     audio.playbackRate = audio.defaultPlaybackRate = this.snap.playbackRate;
+    this.applyVolume();
     const listeners: Array<[EventTarget, string, EventListener]> = [
       [audio, 'play', this.handlePlay],
       [audio, 'playing', this.handlePlaying],
@@ -205,14 +225,23 @@ export class PlayerEngine {
     this.startTrack(track, this.startPositionFor(track, opts));
   };
 
+  toggleIfCurrent = (trackId: number): boolean => {
+    if (this.snap.track?.id !== trackId) return false;
+    this.togglePlay();
+    return true;
+  };
+
   playPlaylist = (playlist: PlaylistRef, tracks: PlayableTrack[], startIndex = 0, opts: PlayOptions = {}): void => {
     if (!tracks.length) return;
     this.saveOutgoing();
-    const first = tracks[startIndex] ?? tracks[0];
-    // Shuffle stays as the user left it when starting a playlist.
-    const q = L.buildQueue(tracks, this.snap.shuffle, first.id, shuffleArray);
+    const start = opts.shuffle ? Math.floor(Math.random() * tracks.length) : startIndex;
+    const first = tracks[start] ?? tracks[0];
+    // Shuffle stays as the user left it when starting a playlist, except
+    // that a book always plays in order.
+    const shuffle = opts.shuffle ?? (first.type !== 'audiobook' && this.snap.shuffle);
+    const q = L.buildQueue(tracks, shuffle, first.id, (items) => L.startWith(shuffleArray(items), first.id));
     this.replaceQueue(q.index === -1 ? { ...q, index: 0 } : q);
-    this.update({ playlist: { id: playlist.id, name: playlist.name } });
+    this.update({ playlist: { id: playlist.id, name: playlist.name }, shuffle });
     const track = this.q.queue[this.q.index];
     this.startTrack(track, this.startPositionFor(track, opts));
   };
@@ -243,7 +272,10 @@ export class PlayerEngine {
     this.markAction();
     // Playing here takes over from another device, from where it had got to.
     this.takeOver(true);
-    this.startPlayback();
+    // After a failed stream the element refuses to play until it is loaded
+    // again: do that, from where it stopped.
+    if (audio.error) this.loadSource(this.snap.track, this.time.position, true);
+    else this.startPlayback();
   };
 
   pause = (): void => {
@@ -282,17 +314,96 @@ export class PlayerEngine {
     this.seek(from + deltaSeconds);
   };
 
-  next = (): void => {
-    if (L.hasNext(this.q.queue.length, this.q.index)) this.stepTo(this.q.index + 1);
-  };
+  next = (): void => this.goNext(true);
+
+  private goNext(autoplay: boolean): void {
+    if (this.snap.upNext.length) {
+      this.playUpNext(0, autoplay);
+      return;
+    }
+    const index = L.nextIndex(this.snap);
+    if (index !== null) this.stepTo(index, autoplay);
+  }
 
   prev = (): void => {
-    if (L.hasPrev(this.q.queue.length, this.q.index)) this.stepTo(this.q.index - 1);
+    const { track } = this.snap;
+    // As music players do: a few seconds in, "previous" first goes back to
+    // the start of the song.
+    if (track && !isSpoken(track.type) && this.time.position > RESTART_SONG_AFTER_SECONDS) this.seek(0);
+    else if (this.playingQueued) {
+      if (this.q.queue[this.q.index]) this.stepTo(this.q.index);
+    } else if (L.hasPrev(this.q.queue.length, this.q.index)) this.stepTo(this.q.index - 1);
+  };
+
+  jumpTo = (index: number, list: 'queue' | 'upNext' = 'queue'): void => {
+    if (list === 'upNext') {
+      if (this.snap.upNext[index]) this.playUpNext(index);
+    } else if (this.q.queue[index]) this.stepTo(index);
+  };
+
+  enqueue = (track: PlayableTrack, where: 'next' | 'last'): void => {
+    // Nothing to come after: just play it.
+    if (!this.snap.track) {
+      this.playTrack(track);
+      return;
+    }
+    const { upNext } = this.snap;
+    this.update({ upNext: where === 'next' ? [track, ...upNext] : [...upNext, track] });
+  };
+
+  removeFromUpNext = (index: number): void => {
+    this.update({ upNext: this.snap.upNext.filter((_, i) => i !== index) });
+  };
+
+  clearUpNext = (): void => {
+    if (this.snap.upNext.length) this.update({ upNext: [] });
+  };
+
+  /** Start a hand-queued track; those before it are dropped, the rest stay queued. */
+  private playUpNext(index: number, autoplay = true): void {
+    const track = this.snap.upNext[index];
+    this.saveOutgoing();
+    this.playingQueued = true;
+    this.update({ upNext: this.snap.upNext.slice(index + 1) });
+    this.startTrack(track, this.startPositionFor(track), autoplay);
+  }
+
+  markPlayed = (track: PlayableTrack, played: boolean): void => {
+    const userId = this.userId;
+    if (!userId || !isSpoken(track.type)) return;
+    const position = played ? track.duration : 0;
+    const recordedAt = this.serverNow();
+    this.setOverride(track.id, position, recordedAt, false);
+    this.bumpPositions();
+    void (async () => {
+      const local = await S.writeMark(userId, track.id, position, recordedAt);
+      try {
+        await this.timed(() =>
+          postPlayback({ track_id: track.id, position, recorded_at: recordedAt, podcast_only: true, mark_only: true }),
+        );
+        if (local) await S.markMarkSynced(track.id, recordedAt);
+        if (userId === this.userId) this.markOverrideSynced(track.id, recordedAt);
+      } catch (err) {
+        // Offline: replayed from IndexedDB later, like any other progress.
+        if (userId !== this.userId) return;
+        this.noteSyncFailure(err);
+        this.replayPending = true;
+      }
+    })();
+  };
+
+  setStopAtEnd = (on: boolean): void => {
+    this.update({ stopAtEnd: on });
   };
 
   toggleShuffle = (): void => {
     const shuffle = !this.snap.shuffle;
-    this.q = L.toggleQueueOrder(this.q, shuffle, this.snap.track?.id ?? null);
+    // While a hand-queued track plays, the playlist goes on from q.index.
+    const current = this.playingQueued ? this.q.queue[this.q.index]?.id : this.snap.track?.id;
+    // A fresh order that starts from the current track, so everything else
+    // in the playlist is still to come.
+    if (shuffle) this.q = { ...this.q, shuffled: L.startWith(shuffleArray(this.q.original), current) };
+    this.q = L.toggleQueueOrder(this.q, shuffle, current ?? null);
     this.markAction();
     this.update({ shuffle, queue: this.q.queue, index: this.q.index });
     this.schedulePost();
@@ -303,8 +414,50 @@ export class PlayerEngine {
     // defaultPlaybackRate too: load() resets playbackRate to it, which used
     // to drop the chosen speed on every track change.
     if (audio) audio.playbackRate = audio.defaultPlaybackRate = rate;
+    this.savePrefs({ [rateKey(this.snap.track?.type)]: rate });
     this.update({ playbackRate: rate });
   };
+
+  cycleRepeat = (): void => {
+    const next: Record<L.RepeatMode, L.RepeatMode> = { off: 'all', all: 'one', one: 'off' };
+    const repeat = next[this.snap.repeat];
+    this.savePrefs({ repeat });
+    this.update({ repeat });
+  };
+
+  setVolume = (volume: number): void => {
+    const v = Math.min(1, Math.max(0, volume));
+    this.savePrefs({ volume: v, muted: false });
+    this.update({ volume: v, muted: false });
+    this.applyVolume();
+  };
+
+  toggleMute = (): void => {
+    // Unmuting at volume 0 would still be silent.
+    const muted = !(this.snap.muted || this.snap.volume === 0);
+    const volume = !muted && this.snap.volume === 0 ? 0.5 : this.snap.volume;
+    this.savePrefs({ volume, muted });
+    this.update({ volume, muted });
+    this.applyVolume();
+  };
+
+  private savePrefs(patch: Partial<PlaybackPrefs>): void {
+    this.prefs = { ...this.prefs, ...patch };
+    savePrefs(this.prefs);
+  }
+
+  private applyVolume(): void {
+    if (!this.audio) return;
+    this.audio.volume = this.snap.volume;
+    this.audio.muted = this.snap.muted;
+  }
+
+  /** Switch to the speed remembered for this kind of track. */
+  private applyRateFor(track: PlayableTrack): void {
+    const rate = this.prefs[rateKey(track.type)];
+    if (this.audio) this.audio.playbackRate = this.audio.defaultPlaybackRate = rate;
+    this.update({ playbackRate: rate });
+  }
 
   getPodcastPosition = (trackId: number, fallback: number, fallbackRecordedAtMs?: number | null): number =>
     this.podcastOverride(trackId, fallback, fallbackRecordedAtMs) ?? fallback;
@@ -347,6 +500,7 @@ export class PlayerEngine {
   private replaceQueue(q: L.Queue): void {
     this.queueToken++;
     this.q = q;
+    this.playingQueued = false;
     this.update({ queue: q.queue, index: q.index });
   }
 
@@ -430,19 +584,20 @@ export class PlayerEngine {
     return res;
   }
 
-  private stepTo(index: number): void {
+  private stepTo(index: number, autoplay = true): void {
     this.saveOutgoing();
+    this.playingQueued = false;
     this.q = { ...this.q, index };
     this.update({ index });
     const track = this.q.queue[index];
-    this.startTrack(track, this.startPositionFor(track));
+    this.startTrack(track, this.startPositionFor(track), autoplay);
   }
 
   /** A user-chosen track: take over from any remote device and play it. */
-  private startTrack(track: PlayableTrack, startPosition: number): void {
+  private startTrack(track: PlayableTrack, startPosition: number, autoplay = true): void {
     this.markAction();
     this.takeOver(false);
-    this.loadSource(track, startPosition, true);
+    this.loadSource(track, startPosition, autoplay);
     // Report the track change even if autoplay is blocked (no 'play' event then).
     this.schedulePost();
   }
@@ -458,6 +613,7 @@ export class PlayerEngine {
     this.loadToken++;
     this.pending = { position: startPosition, mode: autoplay ? 'afterPlay' : 'onReady' };
     this.update({ track });
+    this.applyRateFor(track);
     // Stop any current playback and fully disassociate the old source
     // before setting the new one.
     this.pauseQuietly();
@@ -581,15 +737,31 @@ export class PlayerEngine {
     const track = this.snap.track;
     if (!track) return;
     this.markAction();
-    const isPodcast = track.type === 'podcast';
-    // A finished podcast starts over next time; the next track (if any)
-    // starts right away, so don't flash "paused" to other devices.
+    const spoken = isSpoken(track.type);
+    const { stopAtEnd, repeat } = this.snap;
+    // Repeat-one replays a song; repeat-all does too when there is nothing
+    // else to go to.
+    const replay = !spoken && !stopAtEnd && (repeat === 'one' || (repeat === 'all' && !L.canGoNext(this.snap)));
+    // A finished podcast or chapter is saved at its end, which is what marks
+    // it as played (it starts over next time: applyNearEndRestart). The next
+    // track (if any) starts right away, so don't flash "paused" to other
+    // devices.
     void this.persist('state', {
-      position: isPodcast ? 0 : undefined,
-      isPlaying: L.hasNext(this.q.queue.length, this.q.index),
+      position: spoken ? this.duration() : undefined,
+      isPlaying: replay || (!stopAtEnd && L.canGoNext(this.snap)),
     });
-    if (isPodcast) this.bumpPositions();
-    this.next();
+    if (spoken) this.bumpPositions();
+    if (replay) {
+      this.seekQuietly(0);
+      this.startPlayback();
+      return;
+    }
+    if (stopAtEnd) {
+      this.update({ stopAtEnd: false });
+      this.toast('Playback stopped by sleep timer.');
+    }
+    // With stopAtEnd the next one is only made ready, so play goes on from there.
+    this.goNext(!stopAtEnd);
   };
 
   private handleTimeUpdate = (): void => {
@@ -702,14 +874,14 @@ export class PlayerEngine {
     const c = opts.capture ?? this.capture(opts);
     if (!userId || !c) return;
     if (mode === 'state' && !this.isActive()) return;
-    if (c.track.type === 'podcast') this.setOverride(c.track.id, c.position, c.recordedAt, false);
+    if (isSpoken(c.track.type)) this.setOverride(c.track.id, c.position, c.recordedAt, false);
     const wrote = S.writeCapture(userId, c);
 
     let body: PlaybackUpdate | null = null;
     if (mode === 'state') {
       body = S.stateBody(c, this.device(), opts.seenRecordedAtMs);
       this.lastPostMs = Date.now();
-    } else if (mode === 'podcast' && c.track.type === 'podcast') {
+    } else if (mode === 'podcast' && isSpoken(c.track.type)) {
       body = { track_id: c.track.id, position: c.position, recorded_at: c.recordedAt, podcast_only: true };
     }
     if (!body) return;
@@ -720,7 +892,7 @@ export class PlayerEngine {
       const [local, res] = await Promise.all([wrote, this.timed(() => postPlayback(update, { keepalive: opts.keepalive }))]);
       if (local) await S.markCaptureSynced(c, mode === 'state' ? 'all' : 'podcast');
       if (userId !== this.userId) return;
-      if (c.track.type === 'podcast') this.markOverrideSynced(c.track.id, c.recordedAt);
+      if (isSpoken(c.track.type)) this.markOverrideSynced(c.track.id, c.recordedAt);
       this.noteRemoteState(res.state);
       if (mode === 'state') this.afterStateReport(c, res, opts.seenRecordedAtMs != null);
       this.noteSyncSuccess();
@@ -887,8 +1059,9 @@ export class PlayerEngine {
     const position = L.estimateRemotePosition({ ...state, is_playing: playing }, serverTimeMs, track.duration);
     // Pages show (and playTrack resumes from) the other device's progress.
     // It came from the server: a synced override, as of the remote report.
-    if (track.type === 'podcast') this.setOverride(track.id, position, state.recorded_at_ms, true);
+    if (isSpoken(track.type)) this.setOverride(track.id, position, state.recorded_at_ms, true);
     this.noteRemoteState(state);
+    const shown = playing ? position : L.restartIfEnded(position, track.duration);
     // While the other device plays, tick its position locally rather than
     // seeking the idle element on every report; the element catches up on
     // takeover or when the other device pauses.
@@ -903,7 +1076,7 @@ export class PlayerEngine {
         : null;
     this.applyState({
       track,
-      position,
+      position: shown,
       playlist: state.playlist,
       shuffle: state.shuffle,
       autoplay: false,
@@ -918,7 +1091,7 @@ export class PlayerEngine {
     this.update({
       remoteDevice: unchanged ? current : fromOther ? { deviceId: state.device_id, name, isPlaying: playing } : null,
     });
-    this.emitTime(position);
+    this.emitTime(shown);
   }
 
   private takeOver(seekToEstimate: boolean): void {
@@ -960,6 +1133,7 @@ export class PlayerEngine {
     if (!audio) return;
     const sameSource = s.reuseSource && this.snap.track?.id === s.track.id && !!audio.getAttribute('src');
     if (!sameSource) this.saveOutgoing();
+    this.playingQueued = false;
     this.setQueueFor(s.playlist, s.shuffle, s.track.id);
     // Keep the current object for an unchanged playlist (adoption repeats every few seconds).
     const current = this.snap.playlist;
@@ -1036,7 +1210,7 @@ export class PlayerEngine {
         const s = local.state;
         this.applyState({
           track: s.track,
-          position: L.restoreStartPosition(s.track.type, s.position, false),
+          position: L.restartIfEnded(L.restoreStartPosition(s.track.type, s.position, false), s.track.duration),
           playlist: s.playlist ?? null,
           shuffle: !!s.shuffle,
           autoplay: false,
@@ -1049,7 +1223,10 @@ export class PlayerEngine {
           this.lastAdoptedMs = Math.max(this.lastAdoptedMs, cloudState.recorded_at_ms);
           this.applyState({
             track: cloudState.track,
-            position: L.restoreStartPosition(cloudState.track.type, cloudState.position, false),
+            position: L.restartIfEnded(
+              L.restoreStartPosition(cloudState.track.type, cloudState.position, false),
+              cloudState.track.duration,
+            ),
             playlist: cloudState.playlist,
             shuffle: cloudState.shuffle,
             autoplay: false,
@@ -1104,6 +1281,7 @@ export class PlayerEngine {
     this.pending = null;
     this.remoteBase = null;
     this.q = L.EMPTY_QUEUE;
+    this.playingQueued = false;
     this.overrides.clear();
     this.otherDeviceActivityMs = 0;
     this.replayPending = false;
@@ -1119,8 +1297,10 @@ export class PlayerEngine {
       playlist: null,
       queue: L.EMPTY_QUEUE.queue,
       index: -1,
+      upNext: [],
       shuffle: false,
       isPlaying: false,
+      stopAtEnd: false,
       remoteDevice: null,
       audioError: null,
     });

@@ -40,7 +40,10 @@ class Track(models.Model):
     TYPE_CHOICES = (
         ('song', 'Song'),
         ('podcast', 'Podcast'),
+        ('audiobook', 'Audiobook'),
     )
+    # Types that resume where the listener left off (PodcastProgress rows).
+    RESUMABLE_TYPES = ('podcast', 'audiobook')
     name = models.CharField(max_length=255)
     artist = models.CharField(max_length=255, blank=True, null=True)
     type = models.CharField(max_length=10, choices=TYPE_CHOICES)
@@ -56,6 +59,10 @@ class Track(models.Model):
     updated_at = models.DateTimeField(auto_now=True)
 
     objects = TrackQuerySet.as_manager()
+
+    @property
+    def is_resumable(self):
+        return self.type in self.RESUMABLE_TYPES
 
     def __str__(self):
         return self.name
@@ -107,6 +114,8 @@ class UserPlaybackState(models.Model):
 
 
 class PodcastProgress(models.Model):
+    """Where a user is in a podcast episode or audiobook chapter. A finished
+    one is stored at (or within seconds of) its full duration."""
     user = models.ForeignKey(User, on_delete=models.CASCADE)
     track = models.ForeignKey(Track, on_delete=models.CASCADE)
     position = models.FloatField()

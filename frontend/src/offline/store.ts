@@ -14,6 +14,7 @@
 // createOfflineStore() takes its dependencies so tests can drive it with
 // fakes; src/offline/index.ts creates the app-wide instance.
 
+import { toTrackType } from '../lib/media';
 import type { TrackType } from '../api/types';
 import type { OfflineTrack } from './db';
 
@@ -144,7 +145,7 @@ export function toDownloadTrack(t: {
     artist: t.artist || null,
     icon_url: t.icon_url || null,
     stream_url: t.stream_url,
-    type: t.type === 'podcast' ? 'podcast' : 'song',
+    type: toTrackType(t.type),
     duration: Number(t.duration) || 0,
   };
 }

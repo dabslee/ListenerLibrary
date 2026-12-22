@@ -15,9 +15,10 @@ import {
   SleepTimerContext,
   type PlayerActions,
   type PlayerApi,
+  type SleepTimerApi,
 } from './context';
 import { PlayerEngine } from './engine';
-import { hasNext, hasPrev } from './logic';
+import { canGoNext, hasPrev } from './logic';
 import { useSleepTimer } from './useSleepTimer';
 
 export function PlayerProvider({ children }: { children: ReactNode }) {
@@ -43,12 +44,33 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     engine.pause();
     toast('Playback paused by sleep timer.');
   }, [engine, toast]);
-  const sleep = useSleepTimer(onSleepTimerExpired, toast);
+  const timer = useSleepTimer(onSleepTimerExpired, toast);
+  // The minutes countdown and "end of track" replace each other.
+  const { state, start, cancel, togglePause } = timer;
+  const { stopAtEnd } = snap;
+  const sleep = useMemo<SleepTimerApi>(
+    () => ({
+      state,
+      cancel,
+      togglePause,
+      stopAtEnd,
+      start: (minutes) => {
+        engine.setStopAtEnd(false);
+        start(minutes);
+      },
+      setStopAtEnd: (on) => {
+        if (on && state.endsAt !== null) cancel();
+        engine.setStopAtEnd(on);
+      },
+    }),
+    [engine, state, start, cancel, togglePause, stopAtEnd],
+  );
   const seek = useCallback((seconds: number) => engine.seek(seconds), [engine]);
 
   const actions = useMemo<PlayerActions>(
     () => ({
       playTrack: engine.playTrack,
+      toggleIfCurrent: engine.toggleIfCurrent,
       playPlaylist: engine.playPlaylist,
       loadPlaybackState: engine.loadPlaybackState,
       play: engine.play,
@@ -59,7 +81,15 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       next: engine.next,
       prev: engine.prev,
       toggleShuffle: engine.toggleShuffle,
+      cycleRepeat: engine.cycleRepeat,
       setPlaybackRate: engine.setPlaybackRate,
+      setVolume: engine.setVolume,
+      toggleMute: engine.toggleMute,
+      jumpTo: engine.jumpTo,
+      enqueue: engine.enqueue,
+      removeFromUpNext: engine.removeFromUpNext,
+      clearUpNext: engine.clearUpNext,
+      markPlayed: engine.markPlayed,
     }),
     [engine, seek],
   );
@@ -70,11 +100,15 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       playlist: snap.playlist,
       queue: snap.queue,
       queueIndex: snap.index,
+      upNext: snap.upNext,
       isPlaying: snap.isPlaying,
       shuffle: snap.shuffle,
+      repeat: snap.repeat,
       playbackRate: snap.playbackRate,
+      volume: snap.volume,
+      muted: snap.muted,
       hasPrev: hasPrev(snap.queue.length, snap.index),
-      hasNext: hasNext(snap.queue.length, snap.index),
+      hasNext: canGoNext(snap),
       remoteDevice: snap.remoteDevice,
       audioError: snap.audioError,
       deviceId: engine.deviceId,
@@ -86,15 +120,10 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       getPodcastPosition: (trackId: number, fallback: number, fallbackRecordedAtMs?: number | null) =>
         engine.getPodcastPosition(trackId, fallback, fallbackRecordedAtMs),
 
-      startSleepTimer: sleep.start,
-      cancelSleepTimer: sleep.cancel,
-      toggleSleepTimerPause: sleep.togglePause,
-
       setDeviceName: engine.setDeviceName,
       clearAudioError: engine.clearAudioError,
     }),
-    // sleep.start/cancel/togglePause are stable.
-    [engine, snap, actions, sleep.start, sleep.cancel, sleep.togglePause],
+    [engine, snap, actions],
   );
 
   return (

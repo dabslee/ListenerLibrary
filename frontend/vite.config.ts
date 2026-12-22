@@ -4,7 +4,17 @@ import react from '@vitejs/plugin-react';
 // Django serves the built bundles through collectstatic at /static/, and
 // returns dist/index.html for every SPA route (see player/spa.py).
 const DJANGO = process.env.DJANGO_URL || 'http://127.0.0.1:8000';
-const proxied = ['/api', '/track', '/media', '/static', '/accounts', '/admin', '/sw.js', '/manifest.webmanifest'];
+// '/track' is a pattern because /tracks/ and /track/<id>/edit/ are SPA pages.
+const proxied = [
+  '/api',
+  '^/track/\\d+/(stream|download|transcript/export)',
+  '/media',
+  '/static',
+  '/accounts',
+  '/admin',
+  '/sw.js',
+  '/manifest.webmanifest',
+];
 
 export default defineConfig(({ command }) => ({
   base: command === 'build' ? '/static/' : '/',

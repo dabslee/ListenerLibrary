@@ -12,7 +12,7 @@ interface Props {
   onDeleted(id: number): void;
 }
 
-/** Confirm + delete a playlist (replaces the old delete_playlist.html page). */
+/** Confirm + delete a playlist. */
 export default function DeletePlaylistModal({ playlist, onHide, onDeleted }: Props) {
   const toast = useToast();
   const [busy, setBusy] = useState(false);
@@ -39,13 +39,13 @@ export default function DeletePlaylistModal({ playlist, onHide, onDeleted }: Pro
   return (
     <ConfirmModal
       show={playlist !== null}
-      title="Delete Playlist"
-      confirmLabel="Confirm Delete"
+      title="Delete playlist"
+      confirmLabel="Delete"
       busy={busy}
       onConfirm={confirm}
       onHide={onHide}
     >
-      Are you sure you want to delete the playlist "<strong>{shown?.name}</strong>"?
+      Delete the playlist "<strong>{shown?.name}</strong>"? Its tracks stay in your library.
     </ConfirmModal>
   );
 }

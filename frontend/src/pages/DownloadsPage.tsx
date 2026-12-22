@@ -1,18 +1,25 @@
 // Offline library: tracks saved on this device, plus downloads in flight
-// (in this tab or another) with live progress. Port of downloads.html and
-// offline.js's renderDownloadsPage. Works offline: the list comes from
+// (in this tab or another) with live progress. Works offline: the list comes from
 // IndexedDB and the service worker serves the saved audio.
 
 import { memo, useMemo, useState } from 'react';
 import { Link } from 'react-router';
+import { useAuth } from '../auth/AuthContext';
+import CoverArt from '../components/CoverArt';
+import { EmptyState, Meter, SearchBox } from '../components/PageParts';
+import RowPlayOverlay from '../components/tracks/NowPlaying';
+import { countLabel } from '../lib/media';
 import type { OfflineTrack } from '../offline/db';
 import { useOfflineSnapshot, useOfflineTrack } from '../offline';
-import type { DownloadTrack, ProgressEntry } from '../offline/store';
+import type { ProgressEntry } from '../offline/store';
 import { formatTime } from '../lib/format';
 import { isRowActivationKey } from '../lib/rowKeys';
 import { usePlayerActions, type PlayableTrack } from '../player/context';
 
-/** Sizes as the old Downloads page showed them: "12.3 MB", "1.25 GB". */
+/** A short list needs no filter. */
+const FILTER_FROM = 8;
+
+/** Sizes in megabytes or more: "12.3 MB", "1.25 GB". */
 function formatStoredBytes(bytes: number | undefined): string {
   if (!bytes) return '0 MB';
   const mb = bytes / (1024 * 1024);
@@ -20,40 +27,16 @@ function formatStoredBytes(bytes: number | undefined): string {
   return `${mb.toFixed(1)} MB`;
 }
 
-function TrackIcon({ track }: { track: Pick<DownloadTrack, 'icon_url'> }) {
-  const [broken, setBroken] = useState(false);
-  const box = { width: 50, height: 50, borderRadius: 5 };
-  if (track.icon_url && !broken) {
-    return (
-      <img src={track.icon_url} alt="" className="me-3 flex-shrink-0" style={{ ...box, objectFit: 'cover' }} onError={() => setBroken(true)} />
-    );
-  }
-  return (
-    <div className="bg-secondary me-3 d-flex align-items-center justify-content-center flex-shrink-0" style={box}>
-      <i className="fas fa-music text-white"></i>
-    </div>
-  );
-}
-
 function DownloadingItem({ id, entry }: { id: number; entry: ProgressEntry }) {
   const pct = entry.fraction == null ? null : Math.round(entry.fraction * 100);
   return (
-    <div className="list-group-item">
-      <div className="d-flex align-items-center">
-        <TrackIcon track={entry.track} />
-        <div className="flex-grow-1">
-          <h6 className="mb-1">{entry.track.name || `Track ${id}`}</h6>
-          <small className="text-muted">Downloading… {pct == null ? '…' : `${pct}%`}</small>
-          <div className="progress mt-1" style={{ height: 5 }}>
-            <div
-              className={`progress-bar${pct == null ? ' progress-bar-striped progress-bar-animated' : ''}`}
-              role="progressbar"
-              style={{ width: `${pct == null ? 100 : pct}%` }}
-              aria-valuenow={pct ?? undefined}
-              aria-valuemin={0}
-              aria-valuemax={100}
-            ></div>
-          </div>
+    <div className="track-row">
+      <div className="track-body pe-2">
+        <CoverArt src={entry.track.icon_url} size={48} />
+        <div className="flex-grow-1 min-w-0">
+          <div className="track-name">{entry.track.name || `Track ${id}`}</div>
+          <div className="track-sub mb-1">{pct == null ? 'Downloading…' : `Downloading, ${pct}%`}</div>
+          <Meter fraction={entry.fraction ?? 0} label={`Downloading ${entry.track.name}`} />
         </div>
       </div>
     </div>
@@ -75,53 +58,55 @@ function toPlayable(track: OfflineTrack): PlayableTrack {
 // Memoized, and only uses the stable player actions: download progress
 // re-renders the page often, and the saved rows needn't follow.
 const SavedItem = memo(function SavedItem({ track }: { track: OfflineTrack }) {
-  const { playTrack } = usePlayerActions();
+  const { playTrack, toggleIfCurrent } = usePlayerActions();
   const playable = useMemo(() => toPlayable(track), [track]);
   const { remove } = useOfflineTrack(playable);
-  // Podcasts resume from the player's best-known position (no `position`
-  // passed), like the old page's playTrack(..., 0, ...) did.
-  const play = () => playTrack(playable);
+  const activate = () => {
+    // No position is passed: podcasts and books resume from the player's
+    // best-known one.
+    if (!toggleIfCurrent(track.id)) playTrack(playable);
+  };
 
   return (
-    <div className="list-group-item d-flex justify-content-between align-items-center">
+    <div className="track-row">
       <div
-        className="d-flex align-items-center flex-grow-1"
-        style={{ cursor: 'pointer', minWidth: 0 }}
+        className="track-body"
         role="button"
         tabIndex={0}
-        onClick={play}
+        onClick={activate}
         onKeyDown={(e) => {
           if (e.target === e.currentTarget && isRowActivationKey(e)) {
             e.preventDefault();
-            play();
+            activate();
           }
         }}
       >
-        <TrackIcon track={track} />
-        <div style={{ minWidth: 0 }}>
-          <h6 className="mb-1">
-            {track.name}
-            {track.type === 'podcast' && <i className="fas fa-book ms-1 text-secondary"></i>}
-          </h6>
-          {track.artist && <small className="text-muted">By {track.artist}</small>}
-          <div>
-            <small className="text-muted">
-              {formatTime(track.duration)} • {formatStoredBytes(track.size)}
-            </small>
-          </div>
-        </div>
+        <span className="track-lead">
+          <CoverArt src={track.icon_url} size={48} kind={track.type} />
+          <RowPlayOverlay trackId={track.id} />
+        </span>
+        <span className="flex-grow-1 min-w-0">
+          <span className="track-name d-block">{track.name}</span>
+          <span className="track-sub">
+            {track.artist && (
+              <>
+                <span className="grow">{track.artist}</span>
+                <span aria-hidden="true">·</span>
+              </>
+            )}
+            <span>{formatStoredBytes(track.size)}</span>
+          </span>
+        </span>
+        <span className="track-time tabular">{formatTime(track.duration)}</span>
       </div>
-      <button type="button" className="btn btn-sm btn-outline-primary ms-2" title="Play" aria-label={`Play ${track.name}`} onClick={play}>
-        <i className="fas fa-play"></i>
-      </button>
       <button
         type="button"
-        className="btn btn-sm btn-outline-danger ms-2"
+        className="icon-btn"
         title="Remove download"
         aria-label={`Remove download of ${track.name}`}
         onClick={() => void remove()}
       >
-        <i className="fas fa-trash"></i>
+        <i className="fas fa-trash" aria-hidden="true"></i>
       </button>
     </div>
   );
@@ -129,6 +114,8 @@ const SavedItem = memo(function SavedItem({ track }: { track: OfflineTrack }) {
 
 export default function DownloadsPage() {
   const snap = useOfflineSnapshot();
+  const { user } = useAuth();
+  const [query, setQuery] = useState('');
 
   const saved = useMemo(() => [...snap.tracks].sort((a, b) => (b.savedAt || 0) - (a.savedAt || 0)), [snap.tracks]);
   // In-flight downloads that aren't saved yet (here or in another tab).
@@ -144,42 +131,52 @@ export default function DownloadsPage() {
   let summary = '';
   if (saved.length || active.length) {
     const totalSize = saved.reduce((sum, t) => sum + (t.size || 0), 0);
-    summary = `${saved.length} track${saved.length === 1 ? '' : 's'} • ${formatStoredBytes(totalSize)} stored on this device`;
-    if (active.length) summary += ` • ${active.length} downloading`;
+    summary = `${countLabel(saved.length)} · ${formatStoredBytes(totalSize)} on this device`;
+    if (active.length) summary += ` · ${active.length} downloading`;
   }
+
+  const term = query.trim().toLowerCase();
+  const shown = term ? saved.filter((t) => `${t.name} ${t.artist ?? ''}`.toLowerCase().includes(term)) : saved;
 
   return (
     <>
-      <div className="d-flex justify-content-between align-items-center mb-2">
-        <h2 className="mb-0">
-          <i className="fas fa-download me-2"></i>Downloads
-        </h2>
+      <div className="page-head">
+        <h1>Downloads</h1>
+        <span className="text-muted">{summary}</span>
       </div>
-      <p className="text-muted small mb-4">{summary}</p>
 
       {empty && (
-        <div className="text-center text-muted py-5">
-          <i className="fas fa-cloud-arrow-down fa-2x mb-3"></i>
-          <p className="mb-1">No tracks saved for offline yet.</p>
-          <p className="small">
-            Open a track's menu on the Tracks page and choose <strong>Save for offline</strong>, or use the{' '}
-            <strong>Save for offline</strong> button on a playlist page to save all of its tracks at once.
-          </p>
-          <Link to="/" className="btn btn-primary mt-2">
-            Go to Tracks
-          </Link>
+        <EmptyState
+          icon="fa-circle-down"
+          title="Nothing saved on this device yet"
+          actions={
+            user && (
+              <Link to="/playlists/" className="btn btn-primary">
+                Choose a playlist
+              </Link>
+            )
+          }
+        >
+          Save a playlist, or a single track from its menu, to play it without a connection.
+        </EmptyState>
+      )}
+
+      {saved.length >= FILTER_FROM && (
+        <div className="d-flex mb-3">
+          <SearchBox id="downloads-search" label="Find a download" value={query} onChange={setQuery} />
         </div>
       )}
 
-      <div className="list-group">
+      <div className="track-list">
         {/* In-flight downloads first, with a live progress bar. */}
         {active.map(({ id, entry }) => (
           <DownloadingItem key={`dl-${id}`} id={id} entry={entry} />
         ))}
-        {saved.map((track) => (
+        {shown.map((track) => (
           <SavedItem key={track.id} track={track} />
         ))}
       </div>
+      {term && !shown.length && <EmptyState icon="fa-filter" title="No downloads match" />}
     </>
   );
 }

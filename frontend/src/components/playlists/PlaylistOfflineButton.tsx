@@ -4,7 +4,7 @@ import { useOfflinePlaylist } from '../../offline';
 /**
  * "Save for offline" / "Save remaining (N)" / "Remove downloads" for the
  * tracks shown on the playlist page, with "Saving 2/5 — 40%" progress text
- * while a save run is going (port of the old #playlist-offline-btn).
+ * while a save run is going.
  */
 export default function PlaylistOfflineButton({ tracks }: { tracks: Track[] }) {
   const offline = useOfflinePlaylist(tracks);
@@ -20,7 +20,7 @@ export default function PlaylistOfflineButton({ tracks }: { tracks: Track[] }) {
     icon = 'fas fa-circle-check';
     label = 'Remove downloads';
   } else {
-    icon = 'fas fa-download';
+    icon = 'fas fa-circle-down';
     label = offline.savedCount > 0 ? `Save remaining (${offline.total - offline.savedCount})` : 'Save for offline';
   }
 
@@ -31,12 +31,14 @@ export default function PlaylistOfflineButton({ tracks }: { tracks: Track[] }) {
   return (
     <button
       type="button"
-      className="btn btn-outline-secondary"
+      className="btn btn-secondary"
+      title={label}
+      aria-label={label}
       disabled={run !== null || offline.total === 0}
       onClick={onClick}
     >
       <i className={`${icon} me-2`}></i>
-      <span className="offline-label">{label}</span>
+      <span className="offline-label btn-label">{label}</span>
     </button>
   );
 }

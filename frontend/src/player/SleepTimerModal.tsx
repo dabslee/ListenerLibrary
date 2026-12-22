@@ -1,30 +1,29 @@
-// Sleep timer modal (port of raw_base.html's #sleep-timer-modal): set a
-// timer, or pause/resume/cancel the running one.
+// Sleep timer dialog: pick a preset, the end of the current track, or any
+// number of minutes; pause, extend or cancel the running one.
 
 import { useState } from 'react';
 import { Modal } from 'react-bootstrap';
 import { useToast } from '../components/Toasts';
-import { useSleepTimerControls } from './context';
+import { usePlayer, useSleepTimerControls } from './context';
 import { formatCountdown } from './logic';
 
+const PRESETS = [5, 10, 15, 30, 45, 60];
+const EXTEND_MINUTES = 5;
+
 export default function SleepTimerModal({ show, onHide }: { show: boolean; onHide: () => void }) {
-  const {
-    state: sleepTimer,
-    start: startSleepTimer,
-    cancel: cancelSleepTimer,
-    togglePause: toggleSleepTimerPause,
-  } = useSleepTimerControls();
+  const { state, start, cancel, togglePause, stopAtEnd, setStopAtEnd } = useSleepTimerControls();
+  const { currentTrack } = usePlayer();
   const toast = useToast();
   const [minutes, setMinutes] = useState('');
-  const active = sleepTimer.endsAt !== null || sleepTimer.paused;
+  const active = state.endsAt !== null || state.paused;
+  const endLabel = currentTrack?.type === 'audiobook' ? 'End of chapter' : currentTrack?.type === 'podcast' ? 'End of episode' : 'End of track';
 
-  const start = () => {
-    const value = parseInt(minutes, 10);
+  const begin = (value: number) => {
     if (isNaN(value) || value <= 0) {
       toast('Please enter a valid number of minutes.', 'error');
       return;
     }
-    startSleepTimer(value);
+    start(value);
     setMinutes('');
     onHide();
   };
@@ -33,55 +32,77 @@ export default function SleepTimerModal({ show, onHide }: { show: boolean; onHid
     <Modal show={show} onHide={onHide} centered aria-labelledby="sleep-timer-modal-label">
       <Modal.Header closeButton>
         <Modal.Title as="h5" id="sleep-timer-modal-label">
-          Sleep Timer
+          Sleep timer
         </Modal.Title>
       </Modal.Header>
       <Modal.Body>
         {active ? (
-          <div id="active-timer-view">
-            <p>
-              Time remaining: <span id="sleep-timer-countdown">{formatCountdown(sleepTimer.remainingMs)}</span>
+          <div id="active-timer-view" className="text-center">
+            <p className="text-muted mb-1">{state.paused ? 'Paused, with this left' : 'Playback stops in'}</p>
+            <p className="display-5 fw-bold tabular mb-3" id="sleep-timer-countdown">
+              {formatCountdown(state.remainingMs)}
             </p>
-            <button
-              type="button"
-              className="btn btn-secondary"
-              id="pause-resume-sleep-timer"
-              onClick={() => {
-                toggleSleepTimerPause();
-                onHide();
-              }}
-            >
-              {sleepTimer.paused ? 'Resume' : 'Pause'}
-            </button>{' '}
-            <button
-              type="button"
-              className="btn btn-danger"
-              id="cancel-sleep-timer"
-              onClick={() => {
-                cancelSleepTimer();
-                setMinutes('');
-                onHide();
-              }}
-            >
-              Cancel Timer
-            </button>
+            <div className="d-flex flex-wrap justify-content-center gap-2">
+              <button
+                type="button"
+                className="btn btn-secondary"
+                onClick={() => start(Math.ceil(state.remainingMs / 60_000) + EXTEND_MINUTES)}
+              >
+                Add {EXTEND_MINUTES} min
+              </button>
+              <button type="button" className="btn btn-secondary" id="pause-resume-sleep-timer" onClick={togglePause}>
+                {state.paused ? 'Resume' : 'Pause'}
+              </button>
+              <button
+                type="button"
+                className="btn btn-outline-danger"
+                id="cancel-sleep-timer"
+                onClick={() => {
+                  cancel();
+                  onHide();
+                }}
+              >
+                Turn off
+              </button>
+            </div>
           </div>
         ) : (
           <div id="setup-timer-view">
-            <p>Set a timer to stop playback after a certain amount of time.</p>
+            <p className="text-muted">Stop playback after:</p>
+            <div className="d-flex flex-wrap gap-2 mb-3">
+              {PRESETS.map((m) => (
+                <button key={m} type="button" className="chip" onClick={() => begin(m)}>
+                  {m === 60 ? '1 hour' : `${m} min`}
+                </button>
+              ))}
+              <button
+                type="button"
+                className="chip"
+                id="sleep-end-of-track"
+                aria-pressed={stopAtEnd}
+                disabled={!currentTrack}
+                onClick={() => {
+                  setStopAtEnd(!stopAtEnd);
+                  onHide();
+                }}
+              >
+                {endLabel}
+              </button>
+            </div>
             <form
-              className="input-group"
+              className="d-flex gap-2"
               noValidate
               onSubmit={(e) => {
                 e.preventDefault();
-                start();
+                begin(parseInt(minutes, 10));
               }}
             >
               <input
                 type="number"
+                inputMode="numeric"
                 id="sleep-timer-minutes"
                 className="form-control"
-                placeholder="Minutes"
+                placeholder="Other number of minutes"
                 min="1"
                 value={minutes}
                 onChange={(e) => setMinutes(e.target.value)}
