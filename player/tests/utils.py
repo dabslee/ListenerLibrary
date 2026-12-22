@@ -29,11 +29,12 @@ def wav_bytes(seconds=1.0, rate=8000):
     return buffer.getvalue()
 
 
-def png_bytes():
-    """A valid 1x1 PNG (ImageField runs it through Pillow)."""
+def png_bytes(color=(0, 0, 0)):
+    """A valid 1x1 PNG (ImageField runs it through Pillow); different colors
+    give different bytes."""
     from PIL import Image
     buffer = io.BytesIO()
-    Image.new('RGB', (1, 1)).save(buffer, format='PNG')
+    Image.new('RGB', (1, 1), color).save(buffer, format='PNG')
     return buffer.getvalue()
 
 

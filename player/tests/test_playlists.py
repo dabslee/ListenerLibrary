@@ -145,7 +145,7 @@ class UploadPlaylistTests(ApiTestCase):
     def audio(self, name):
         return SimpleUploadedFile(name, wav_bytes(1.0), content_type='audio/wav')
 
-    def test_upload_creates_tracks_with_default_icon_copies(self):
+    def test_upload_creates_tracks_sharing_the_default_icon(self):
         response = self.client.post('/api/playlists/upload/', {
             'name': 'Audiobook',
             'default_track_type': 'podcast',
@@ -158,9 +158,10 @@ class UploadPlaylistTests(ApiTestCase):
         self.assertEqual([t.name for t in tracks], ['01 Intro', '02 Chapter'])
         self.assertTrue(all(t.type == 'podcast' for t in tracks))
         self.assertTrue(all(abs(t.duration - 1.0) < 0.01 for t in tracks))
-        # Each track gets its own icon file.
-        self.assertNotEqual(tracks[0].icon.name, tracks[1].icon.name)
-        self.assertTrue(all(t.icon for t in tracks))
+        # The default icon is stored once and shared by every track.
+        self.assertTrue(tracks[0].icon.name.startswith('track_icons/'))
+        self.assertEqual(tracks[0].icon.name, tracks[1].icon.name)
+        self.assertTrue(tracks[0].icon.storage.exists(tracks[0].icon.name))
 
     def test_upload_requires_files(self):
         response = self.client.post('/api/playlists/upload/', {'name': 'Empty', 'default_track_type': 'song'})

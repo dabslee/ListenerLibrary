@@ -139,7 +139,7 @@ class StoredFileCleanupTests(ApiTestCase):
         with self.captureOnCommitCallbacks(execute=True):
             response = self.client.post(f'/api/tracks/{track.id}/', {
                 'file': SimpleUploadedFile('new.wav', wav_bytes(1.0), content_type='audio/wav'),
-                'icon': SimpleUploadedFile('new.png', png_bytes(), content_type='image/png'),
+                'icon': SimpleUploadedFile('new.png', png_bytes((255, 0, 0)), content_type='image/png'),
             })
         self.assertEqual(response.status_code, 200)
         track.refresh_from_db()

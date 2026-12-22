@@ -8,6 +8,8 @@ from django.dispatch import receiver
 from django.conf import settings
 from django.core.validators import MinValueValidator
 
+from .storage import deduped_storage
+
 class UserProfile(models.Model):
     user = models.OneToOneField(User, on_delete=models.CASCADE)
     storage_limit_gb = models.FloatField(default=settings.DEFAULT_USER_STORAGE_LIMIT_GB, validators=[MinValueValidator(0.0)])
@@ -43,7 +45,7 @@ class Track(models.Model):
     artist = models.CharField(max_length=255, blank=True, null=True)
     type = models.CharField(max_length=10, choices=TYPE_CHOICES)
     file = models.FileField(upload_to='tracks/')
-    icon = models.ImageField(upload_to='track_icons/', null=True, blank=True)
+    icon = models.ImageField(upload_to='track_icons/', storage=deduped_storage, null=True, blank=True)
     owner = models.ForeignKey(User, on_delete=models.CASCADE)
     duration = models.FloatField(default=0)
     file_size = models.BigIntegerField(default=0)
@@ -136,7 +138,7 @@ class Playlist(models.Model):
         related_name='accessible_playlists',
         help_text='Users who can view and play (but not edit) this playlist.',
     )
-    image = models.ImageField(upload_to='playlist_images/', null=True, blank=True)
+    image = models.ImageField(upload_to='playlist_images/', storage=deduped_storage, null=True, blank=True)
     tracks = models.ManyToManyField(Track, through='PlaylistItem', related_name='playlists')
     # Bumped on save and by touch() when the track list changes.
     updated_at = models.DateTimeField(auto_now=True)

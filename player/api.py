@@ -20,7 +20,7 @@ from django.conf import settings
 from django.contrib.auth import login as auth_login, logout as auth_logout
 from django.contrib.auth.forms import AuthenticationForm, UserCreationForm
 from django.core.exceptions import RequestDataTooBig, SuspiciousOperation
-from django.core.files.base import ContentFile, File
+from django.core.files.base import File
 from django.core.paginator import Paginator
 from django.db import models, transaction
 from django.db.models.functions import Lower
@@ -900,27 +900,25 @@ def upload_playlist(request):
             with transaction.atomic():
                 playlist = Playlist.objects.create(name=form.cleaned_data['name'], owner=user, image=form.cleaned_data['image'])
 
-                # Each track gets its own copy of the default icon file.
+                # The default icon is stored once and shared by every track
+                # (icons are content-addressed: see player/storage.py).
                 default_icon = form.cleaned_data['default_track_icon']
                 default_type = form.cleaned_data['default_track_type']
                 artist = _one_line(form.cleaned_data['artist']) or None
-                default_icon_bytes = None
-                default_icon_name = None
+                icon_name = None
                 if default_icon:
-                    default_icon_bytes = default_icon.read()
-                    default_icon_name = os.path.basename(default_icon.name)
-                    default_icon.seek(0)
+                    icon_field = Track._meta.get_field('icon')
+                    icon_name = icon_field.storage.save(
+                        icon_field.generate_filename(None, os.path.basename(default_icon.name)), default_icon,
+                    )
 
                 for order, entry in enumerate(entries):
-                    icon_file = None
-                    if default_icon_bytes is not None:
-                        icon_file = ContentFile(default_icon_bytes, name=default_icon_name)
                     track = Track.objects.create(
                         name=entry['name'],
                         artist=artist or entry['artist'],
                         owner=user,
                         file=entry['file'],
-                        icon=icon_file,
+                        icon=icon_name,
                         duration=entry['duration'],
                         file_size=entry['size'],
                         type=default_type,
