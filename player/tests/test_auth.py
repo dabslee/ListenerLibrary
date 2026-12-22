@@ -123,6 +123,20 @@ class RegisterTests(ApiTestCase):
         self.assertFalse(User.objects.filter(username='newbie').exists())
 
 
+class DefaultStorageLimitTests(ApiTestCase):
+    """A new account's allowance is read from this server's settings when it
+    is created, not fixed in a migration."""
+
+    @override_settings(DEFAULT_USER_STORAGE_LIMIT_GB=0.5)
+    def test_new_profile_uses_the_current_setting(self):
+        user = User.objects.create_user('half', password='pw')
+        self.assertEqual(UserProfile.objects.get(user=user).storage_limit_gb, 0.5)
+
+    @override_settings(DEFAULT_USER_STORAGE_LIMIT_GB=7)
+    def test_a_different_setting_gives_a_different_default(self):
+        self.assertEqual(UserProfile().storage_limit_gb, 7)
+
+
 class CsrfTests(ApiTestCase):
     """Session auth means CSRF stays enforced on unsafe API requests."""
 

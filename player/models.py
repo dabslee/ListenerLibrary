@@ -10,9 +10,17 @@ from django.core.validators import MinValueValidator
 
 from .storage import background_storage, deduped_storage
 
+
+def default_storage_limit_gb():
+    """The storage allowance of a new account, read from this server's
+    settings when the profile is created. A callable, so the migration names
+    this function instead of baking in one machine's value."""
+    return settings.DEFAULT_USER_STORAGE_LIMIT_GB
+
+
 class UserProfile(models.Model):
     user = models.OneToOneField(User, on_delete=models.CASCADE)
-    storage_limit_gb = models.FloatField(default=settings.DEFAULT_USER_STORAGE_LIMIT_GB, validators=[MinValueValidator(0.0)])
+    storage_limit_gb = models.FloatField(default=default_storage_limit_gb, validators=[MinValueValidator(0.0)])
     avatar = models.ImageField(upload_to='avatars/', storage=deduped_storage, null=True, blank=True)
     # How the app looks for this user; the keys are the frontend's
     # (src/lib/look.ts). Null until they first change something.
