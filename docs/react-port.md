@@ -195,7 +195,7 @@ interface HomeFeed {         // at most 12 per shelf
   }>;
   recent_playlists: PlaylistSummary[];
   audiobooks: PlaylistSummary[]; // playlists with audiobook tracks
-  new_episodes: Track[];     // podcasts never played
+  new_episodes: Track[];     // podcasts never played or marked as played
   recent_songs: Track[];
   new_playlists: PlaylistSummary[];
 }
@@ -214,7 +214,7 @@ interface StorageInfo { usage: number; limit: number; percentage: number; }
 | `POST /api/profile/avatar/` | multipart `picture` (an image under 10 MB; stored like covers, at most 512 px) | `{user: User}` |
 | `DELETE /api/profile/avatar/` | | `{user: User}` |
 | `POST`, `DELETE /api/profile/background/` | as for the avatar, but kept larger | `{user: User}` |
-| `PUT /api/profile/appearance/` | `{appearance}` | `{success: true}` |
+| `PUT /api/profile/appearance/` | `{appearance}`: the options that changed; the others stay | `{success: true}` |
 | `GET /api/profile/` | | `{user: User, storage: StorageInfo, track_count, playlist_count}` |
 
 ### Tracks
@@ -282,7 +282,8 @@ the old views, plus:
 | `POST /api/playlists/<id>/tracks/` | `{track_id, action?: 'add'\|'remove'}`; without `action` it toggles | `{status, action: 'added'\|'removed', message}` |
 | `DELETE /api/playlists/<id>/tracks/<track_id>/` | | `{status, message}` |
 
-`tracks` and `track_ids` take at most 5000 ids (`400` above that).
+`tracks` and `track_ids` take at most 5000 ids (`400` above that), and a
+playlist upload at most 500 files.
 
 `.m4b` audiobooks in `POST /api/playlists/upload/` (`player/m4b.py`, needs
 ffprobe/ffmpeg on the server): each one is split at its chapter markers
@@ -316,6 +317,10 @@ build its queue (`items` in order, with each podcast's or chapter's `position`).
 | `GET /api/playback/` | | `{state: PlaybackState \| null, server_time_ms}` |
 | `POST /api/playback/` | `{track_id, position, playlist_id?, shuffle?, is_playing?, device_id?, device_name?, recorded_at? (ms), podcast_only?, mark_only?, seen_recorded_at_ms?}` | `{status, applied_state, applied_podcast, state, server_time_ms}` |
 | `POST /api/update_playback_state/` | same, `application/json` only (`415` otherwise); `is_playing`, `device_id`, `device_name` and `seen_recorded_at_ms` are ignored | same (legacy alias for clients cached before the port) |
+
+A `playlist_id` that was deleted, or is no longer shared with the user, is
+recorded as no playlist (bookmarks do the same); an unreachable track is a
+`404`.
 
 The legacy alias stays CSRF-exempt for pages cached by the old service
 worker, which may post without a valid token. Requiring a JSON body takes
@@ -408,12 +413,16 @@ Client rules (PlayerProvider):
     "Playing on <device_name>" while the other device is playing, and
     pressing play takes over.
 
+Another window of this browser is the same device, so nothing says it is
+playing there; an idle window still adopts its newer state when it polls.
+
 Player rules on this device (not synced):
 
 - Speed (one for music, one for podcasts and audiobooks), volume and repeat
   are kept in `localStorage` (`ll-playback-prefs`).
 - "Next in queue" is a list of its own, played before the playlist goes on.
-  It lasts until the page is closed.
+  It lasts until the page is closed. The local capture remembers which track
+  of the playlist to go on from (`waiting`).
 - Repeat applies to songs only. "End of track" in the sleep timer pauses
   with the next track loaded.
 
@@ -489,7 +498,11 @@ Unchanged in behavior from the template version:
 - A download is saved only when the response is audio: a redirect, or an
   HTML, text, JSON or XML body (the login page after the session expired),
   fails the download. The worker also skips any such record saved before
-  this check and goes to the network instead.
+  this check and goes to the network instead. Downloads are requested with
+  `cache: 'reload'`, which makes the worker pass them to the server; that is
+  how a track that got new audio replaces its saved copy.
+- A `502`, `503` or `504` (nginx without the app behind it) counts as being
+  offline wherever there is a cached copy.
 - Django serves `/sw.js` with `Service-Worker-Allowed: /` and
   `Cache-Control: no-cache`, and stamps a version (hash of `index.html`) into
   it. Only a frontend deploy (new bundle hashes) changes that version and

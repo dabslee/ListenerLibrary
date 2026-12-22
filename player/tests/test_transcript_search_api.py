@@ -43,6 +43,19 @@ Searching for the keyword apple here.
         response = self.client.get(self.url, {'q': 'apple', 'playlist_id': other_playlist.id})
         self.assertEqual(response.json(), [])
 
+    def test_numbers_are_looked_for_in_the_text_only(self):
+        def srt(number, text):
+            return f'{number}\n00:00:01,000 --> 00:00:02,000\n{text}\n'
+
+        # Enough of these to use up the search on their own.
+        for i in range(12):
+            other = self.make_track(self.user, f'Long {i}')
+            Transcript.objects.create(track=other, content=srt(1984, 'Nothing here'), status='completed')
+        book = self.make_track(self.user, 'Orwell')
+        Transcript.objects.create(track=book, content=srt(1, 'It was') + '\n' + srt(2, '1984'), status='completed')
+        hits = self.client.get(self.url, {'q': '1984'}).json()
+        self.assertEqual([(h['track']['name'], h['text']) for h in hits], [('Orwell', '1984')])
+
     def test_search_transcripts_min_length(self):
         response = self.client.get(self.url, {'q': 'a'})
         self.assertEqual(response.status_code, 200)

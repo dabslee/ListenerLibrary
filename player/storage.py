@@ -44,10 +44,14 @@ def normalize_image(name, content, max_size=MAX_IMAGE_SIZE):
             if image.format == 'WEBP' and max(image.size) <= max_size and not has_metadata:
                 content.seek(0)
                 return name, content
-            image = ImageOps.exif_transpose(image)  # also loads the first frame
             has_alpha = image.mode in ('RGBA', 'LA', 'PA') or 'transparency' in image.info
-            image = image.convert('RGBA' if has_alpha else 'RGB')
+            if image.mode not in ('RGB', 'RGBA', 'L', 'CMYK') or 'transparency' in image.info:
+                # Can't be scaled smoothly as it is.
+                image = ImageOps.exif_transpose(image).convert('RGBA' if has_alpha else 'RGB')
+            # Shrunk before anything else: a JPEG is then decoded at a reduced
+            # size, where a whole 100-megapixel photo would take over 1 GB.
             image.thumbnail((max_size, max_size), Image.LANCZOS)
+            image = ImageOps.exif_transpose(image).convert('RGBA' if has_alpha else 'RGB')
             buffer = io.BytesIO()
             image.save(buffer, format='WEBP', quality=WEBP_QUALITY, method=6)
     except Exception:

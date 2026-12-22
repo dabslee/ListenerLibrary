@@ -12,13 +12,24 @@ class Command(BaseCommand):
     def handle(self, *args, **options):
         self.stdout.write("Starting track duration fixer...")
 
+        # {track id: file name} already looked at. One that can't be read is
+        # not tried again until its file changes or the worker restarts.
+        tried = {}
         while True:
-            track = Track.objects.filter(duration=0, file_size__gt=0).first()
+            track = self.next_track(tried)
             if not track:
                 time.sleep(5)
                 continue
 
+            tried[track.pk] = track.file.name
             self.process_track(track)
+
+    def next_track(self, tried):
+        waiting = Track.objects.filter(duration=0, file_size__gt=0).order_by('pk').values_list('pk', 'file')
+        for pk, name in waiting:
+            if tried.get(pk) != name:
+                return Track.objects.filter(pk=pk).first()
+        return None
 
     def process_track(self, track):
         try:
@@ -72,11 +83,10 @@ class Command(BaseCommand):
                     self.stdout.write(self.style.WARNING(f'Pydub failed for track {track.id}: {e}'))
 
             if duration > 0:
-                track.duration = duration
                 # Only touch duration: a metadata repair isn't a user edit, so
                 # leave updated_at (the "Last Modified" sort) alone.
-                track.save(update_fields=['duration'])
-                self.stdout.write(self.style.SUCCESS(f'Updated duration for track {track.id}: {track.duration}s'))
+                Track.objects.filter(pk=track.pk, file=track.file.name).update(duration=duration)
+                self.stdout.write(self.style.SUCCESS(f'Updated duration for track {track.id}: {duration}s'))
             else:
                 self.stdout.write(self.style.WARNING(f'Could not determine duration for track {track.id} (path: {file_path})'))
         except Exception as e:

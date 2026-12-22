@@ -5,6 +5,7 @@ import subprocess
 import warnings
 import tempfile
 from django.core.management.base import BaseCommand
+from django.db import transaction
 from django.utils import timezone
 from player.models import Transcript
 
@@ -16,6 +17,8 @@ class Command(BaseCommand):
 
     def handle(self, *args, **options):
         self.stdout.write("Starting transcription worker with slim subprocess support...")
+
+        self.requeue_interrupted()
 
         while True:
             # Re-fetch to avoid stale objects
@@ -29,11 +32,37 @@ class Command(BaseCommand):
             self.process_transcript(pending)
             self.stdout.flush()
 
+    def requeue_interrupted(self):
+        # There is one worker, so whatever is "processing" when it starts was
+        # cut off by a restart.
+        count = Transcript.objects.filter(status='processing').update(status='pending', updated_at=timezone.now())
+        if count:
+            self.stdout.write(f'Requeued {count} interrupted transcription(s).')
+
+    def finish(self, transcript, content=None, error=None):
+        """Save the outcome, unless the job was canceled, replaced by an
+        uploaded transcript or deleted with its track meanwhile."""
+        with transaction.atomic():
+            current = Transcript.objects.select_for_update().filter(pk=transcript.pk, status='processing').first()
+            if current is None:
+                return False
+            if error is None:
+                current.content = content
+                current.status = 'completed'
+                current.error_message = None
+            else:
+                current.give_up(error)
+            current.save()
+        return True
+
     def process_transcript(self, transcript):
-        self.stdout.write(f"Processing transcript for {transcript.track.name}...")
-        transcript.status = 'processing'
-        transcript.processing_started_at = timezone.now()
-        transcript.save()
+        name = transcript.track.name
+        self.stdout.write(f"Processing transcript for {name}...")
+        now = timezone.now()
+        if not Transcript.objects.filter(pk=transcript.pk, status='pending').update(
+            status='processing', processing_started_at=now, updated_at=now,
+        ):
+            return
 
         audio_path = transcript.track.file.path
 
@@ -52,10 +81,9 @@ class Command(BaseCommand):
 
             cancelled = False
             while process.poll() is None:
-                # Check if user cancelled in the DB
-                transcript.refresh_from_db()
-                if transcript.status != 'processing':
-                    self.stdout.write(self.style.WARNING(f"Transcription for {transcript.track.name} was cancelled. Terminating subprocess..."))
+                # Canceled, or deleted along with its track?
+                if not Transcript.objects.filter(pk=transcript.pk, status='processing').exists():
+                    self.stdout.write(self.style.WARNING(f"Transcription for {name} was canceled. Terminating subprocess..."))
                     process.terminate()
                     try:
                         process.wait(timeout=10)
@@ -74,27 +102,20 @@ class Command(BaseCommand):
                         with open(tmp_srt_path, 'r', encoding='utf-8') as f:
                             srt_content = f.read()
 
-                        transcript.content = srt_content
-                        transcript.status = 'completed'
-                        transcript.error_message = None
-                        transcript.save()
-                        self.stdout.write(self.style.SUCCESS(f"Successfully transcribed {transcript.track.name}"))
+                        if self.finish(transcript, content=srt_content):
+                            self.stdout.write(self.style.SUCCESS(f"Successfully transcribed {name}"))
+                        else:
+                            self.stdout.write(self.style.WARNING(f"Transcription for {name} is no longer wanted; discarded."))
                     else:
                         raise FileNotFoundError("SRT output file not found after successful subprocess completion.")
                 else:
                     # Subprocess failed
-                    transcript.refresh_from_db()
-                    if transcript.status == 'processing':
-                        transcript.give_up(f"Transcription subprocess failed with return code {return_code}.")
-                        transcript.save()
-                    self.stdout.write(self.style.ERROR(f"Error processing {transcript.track.name}: return code {return_code}"))
+                    self.finish(transcript, error=f"Transcription subprocess failed with return code {return_code}.")
+                    self.stdout.write(self.style.ERROR(f"Error processing {name}: return code {return_code}"))
 
         except Exception as e:
-            transcript.refresh_from_db()
-            if transcript.status == 'processing':
-                transcript.give_up(f"Worker error: {str(e)}")
-                transcript.save()
-            self.stdout.write(self.style.ERROR(f"Worker exception processing {transcript.track.name}: {e}"))
+            self.finish(transcript, error=f"Worker error: {str(e)}")
+            self.stdout.write(self.style.ERROR(f"Worker exception processing {name}: {e}"))
 
         finally:
             # Clean up the temporary file

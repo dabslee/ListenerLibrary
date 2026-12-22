@@ -173,6 +173,13 @@ class PlaybackSyncTests(ApiTestCase):
         self.assertEqual(self.post_state(track_id=foreign.id, position=1).status_code, 404)
         self.assertEqual(self.post_state(track_id=999999, position=1).status_code, 404)
 
+    def test_progress_is_saved_when_the_playlist_is_gone(self):
+        response = self.post_state(track_id=self.podcast.id, position=42, playlist_id=999999)
+        self.assertEqual(response.status_code, 200)
+        state = UserPlaybackState.objects.get(user=self.user)
+        self.assertEqual((state.track_id, state.playlist_id), (self.podcast.id, None))
+        self.assertEqual(PodcastProgress.objects.get(user=self.user, track=self.podcast).position, 42)
+
     def test_playlist_is_stored(self):
         playlist = Playlist.objects.create(name='Mix', owner=self.user)
         self.post_state(track_id=self.song.id, position=1, playlist_id=playlist.id, shuffle=True)

@@ -232,3 +232,36 @@ class StoredFileCleanupTests(ApiTestCase):
             })
             self.assertEqual(response.status_code, 400)
             self.assertIn('source_file', response.json()['errors'])
+
+
+class BigFormsTests(ApiTestCase):
+    def setUp(self):
+        self.user = self.make_user()
+        self.client.force_login(self.user)
+
+    def test_a_folder_of_hundreds_of_files(self):
+        response = self.client.post('/api/playlists/upload/', {
+            'name': 'Lectures', 'default_track_type': 'podcast',
+            'tracks': [SimpleUploadedFile(f'{i}.mp3', b'x') for i in range(150)],
+        })
+        self.assertEqual(response.status_code, 201, response.content)
+        self.assertEqual(response.json()['playlist']['track_count'], 150)
+
+    def test_a_playlist_of_over_a_thousand_tracks(self):
+        tracks = Track.objects.bulk_create([Track(name=str(i), owner=self.user, file='tracks/x.mp3') for i in range(1100)])
+        response = self.client.post('/api/playlists/', {'name': 'All', 'tracks': [t.pk for t in tracks]})
+        self.assertEqual(response.status_code, 201, response.content)
+
+
+class ReplacedCoverTests(ApiTestCase):
+    def test_the_old_cover_is_deleted(self):
+        user = self.make_user()
+        self.client.force_login(user)
+        playlist = Playlist.objects.create(name='P', owner=user, image=SimpleUploadedFile('a.png', png_bytes()))
+        old = playlist.image.name
+        for picture in (png_bytes((9, 9, 9)), png_bytes((9, 9, 9))):  # the same one twice is kept
+            with self.captureOnCommitCallbacks(execute=True):
+                self.client.post(f'/api/playlists/{playlist.pk}/', {'image': SimpleUploadedFile('b.png', picture)})
+            playlist.refresh_from_db()
+            self.assertFalse(stored(old))
+            self.assertTrue(stored(playlist.image))

@@ -51,6 +51,26 @@ class ImageConversionTests(ApiTestCase):
         self.assertEqual(image.format, 'WEBP')
         self.assertEqual(image.size, (MAX_IMAGE_SIZE, MAX_IMAGE_SIZE // 2))
 
+    def test_a_phone_photo_is_turned_upright(self):
+        for mode in ('RGB', 'L'):
+            photo = Image.new(mode, (3000, 2000), 255 if mode == 'L' else (255, 255, 255))
+            photo.paste(0, (0, 0, 3000, 1000))  # the top half is black
+            exif = Image.Exif()
+            exif[0x0112] = 6  # to be shown turned a quarter clockwise
+            buffer = io.BytesIO()
+            photo.save(buffer, format='JPEG', exif=exif)
+            image = open_stored(self.icon(buffer.getvalue(), f'{mode}.jpg'))
+            self.assertEqual(image.size, (341, MAX_IMAGE_SIZE))
+            self.assertLess(max(image.convert('L').getpixel((300, y)) for y in (10, 500)), 20)
+            self.assertGreater(min(image.convert('L').getpixel((40, y)) for y in (10, 500)), 235)
+
+    def test_images_with_a_palette_keep_their_transparency(self):
+        buffer = io.BytesIO()
+        image = Image.new('P', (1000, 1000), 0)
+        image.putpalette([255, 0, 0, 0, 0, 255])
+        image.save(buffer, format='PNG', transparency=0)
+        self.assertEqual(open_stored(self.icon(buffer.getvalue())).getpixel((5, 5))[3], 0)
+
     def test_small_images_are_never_upscaled(self):
         image = open_stored(self.icon(image_bytes((300, 200))))
         self.assertEqual(image.format, 'WEBP')

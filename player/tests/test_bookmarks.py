@@ -27,6 +27,13 @@ class BookmarkTests(ApiTestCase):
         self.assertEqual(bookmark['playlist'], {'id': self.playlist.id, 'name': 'Show'})
         self.assertTrue(bookmark['shuffle'])
 
+    def test_create_while_playing_a_deleted_playlist(self):
+        response = self.post_json('/api/bookmarks/', {
+            'name': 'Here', 'track_id': self.track.id, 'position': 5, 'playlist_id': 999999,
+        })
+        self.assertEqual(response.status_code, 201)
+        self.assertIsNone(response.json()['bookmark']['playlist'])
+
     def test_create_from_stored_playback_state(self):
         UserPlaybackState.objects.create(
             user=self.user, track=self.track, last_played_position=123.45, playlist=self.playlist,
