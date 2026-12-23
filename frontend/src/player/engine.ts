@@ -17,7 +17,7 @@ import type { AudioErrorInfo, PlayableTrack, PlayerTime, PlayOptions, RemoteDevi
 import { getDeviceId, getDeviceName, setDeviceName as saveDeviceName } from './device';
 import * as L from './logic';
 import {
-  keepMediaHandlers, refreshMediaHandlers, renewMediaHandlers, setMediaHandlers, setMediaPlaybackState, updateMediaMetadata,
+  keepMediaHandlers, refreshMediaHandlers, renewMediaHandlers, setMediaHandlers, updateMediaMetadata,
 } from './mediaSession';
 import { loadPrefs, rateKey, savePrefs, type PlaybackPrefs } from './prefs';
 import * as S from './sync';
@@ -826,7 +826,6 @@ export class PlayerEngine {
     // State first, so a 'pause' event (however soon it fires) finds it known.
     if (this.snap.isPlaying) {
       this.update({ isPlaying: false });
-      setMediaPlaybackState('paused');
     }
     if (audio && !audio.paused) audio.pause();
   }
@@ -842,7 +841,6 @@ export class PlayerEngine {
 
   private handlePlay = (): void => {
     this.update({ isPlaying: true });
-    setMediaPlaybackState('playing');
     // Also covers play from the lock screen / OS controls (default handler).
     this.markAction();
     this.takeOver(true);
@@ -881,7 +879,6 @@ export class PlayerEngine {
     // accounted for this one.
     const wasPlaying = this.snap.isPlaying;
     this.update({ isPlaying: false });
-    setMediaPlaybackState('paused');
     // They stay on the lock screen, and nothing runs here for long after this.
     refreshMediaHandlers();
     if (!wasPlaying) return;

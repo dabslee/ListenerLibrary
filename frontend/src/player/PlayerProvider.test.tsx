@@ -134,6 +134,23 @@ describe('PlayerProvider', () => {
     expect(typeof posts.at(-1)?.device_id).toBe('string');
   });
 
+  it('leaves mediaSession.playbackState alone, which costs iOS its skip buttons', () => {
+    const mediaSession = { metadata: null, playbackState: 'none', setActionHandler: vi.fn() };
+    Object.defineProperty(navigator, 'mediaSession', { configurable: true, value: mediaSession });
+    vi.stubGlobal('MediaMetadata', class {});
+    try {
+      renderApp('bar');
+      fireEvent.click(screen.getByText('play book'));
+      expect(mediaSession.setActionHandler).toHaveBeenCalledWith('seekforward', expect.any(Function));
+      expect(mediaSession.playbackState).toBe('none');
+      fireEvent.click(document.getElementById('play-pause-btn')!);
+      expect(mediaSession.playbackState).toBe('none');
+    } finally {
+      cleanup();
+      delete (navigator as unknown as Record<string, unknown>).mediaSession;
+    }
+  });
+
   it('steps through a playlist queue', async () => {
     renderApp('bar');
     await waitFor(() => expect(vi.mocked(fetch).mock.calls.length).toBeGreaterThan(1));

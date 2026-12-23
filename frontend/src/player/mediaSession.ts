@@ -35,10 +35,11 @@ export function updateMediaMetadata(track: PlayableTrack | null, playlist: Playl
   else applyTrackButtons(ms);
 }
 
-export function setMediaPlaybackState(state: MediaSessionPlaybackState): void {
-  const ms = session();
-  if (ms) ms.playbackState = state;
-}
+// Never set mediaSession.playbackState: browsers know from the <audio> element.
+// Since iOS 27, 'playing' makes WebKit start a media session of the page's own
+// (MediaSession::setPlaybackState), which can't be seeked. Set on 'play', it came
+// after the audio's and so became the current one, and the lock screen lost its
+// skip buttons until the next pause and play.
 
 export interface MediaHandlers {
   seekBy(deltaSeconds: number): void;
@@ -120,10 +121,9 @@ export function refreshMediaHandlers(): void {
 }
 
 /**
- * Playback starts, or the phone is locked while it goes on. Right then is too
- * early on an iPhone (iOS 27.3: still greyed out seconds later, fine within a
- * minute), and nothing tells when it isn't, so keepMediaHandlers tries again,
- * often at first.
+ * Playback starts, or the phone is locked while it goes on. That may be before
+ * iOS knows that the audio can be seeked, and nothing tells when it does, so
+ * keepMediaHandlers tries again, often at first.
  */
 export function renewMediaHandlers(): void {
   refreshMediaHandlers();
