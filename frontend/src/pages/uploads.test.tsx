@@ -341,7 +341,7 @@ describe('UploadPlaylistPage with an EPUB', () => {
     expect(type()).toBe('song');
 
     fireEvent.change(folder, { target: { files: [mp3, epub].map(inFolder) } });
-    fireEvent.click(screen.getByRole('button', { name: "Don't use it" }));
+    fireEvent.click(screen.getByRole('button', { name: 'Clear' }));
     expect(type()).toBe('song');
     submit();
     expect(sentForm().get('ebook')).toBeNull();

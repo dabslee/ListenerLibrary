@@ -22,7 +22,7 @@ export default function EbookField({
   return (
     <div className="mb-3">
       <label htmlFor="id_ebook" className="form-label">
-        {hasBook ? 'Replace the EPUB (optional)' : 'EPUB (optional)'}
+        {hasBook ? 'Replace EPUB (optional)' : 'EPUB (optional)'}
       </label>
       <div className="d-flex gap-2">
         <input
@@ -32,7 +32,7 @@ export default function EbookField({
           accept=".epub,application/epub+zip"
           className={`form-control${errors?.length ? ' is-invalid' : ''}`}
           aria-invalid={errors?.length ? true : undefined}
-          aria-describedby={errors?.length ? 'id_ebook-errors ebook-help' : 'ebook-help'}
+          aria-describedby={errors?.length ? 'id_ebook-errors' : undefined}
           disabled={remove}
           onChange={(e) => onPick(e.target.files?.[0] ?? null)}
         />
@@ -46,13 +46,10 @@ export default function EbookField({
               inputRef.current?.focus();
             }}
           >
-            Don't use it
+            Clear
           </button>
         )}
       </div>
-      <small id="ebook-help" className="form-text text-muted">
-        The book of an audiobook, to read along in the player. Tracks without a transcript are transcribed to line it up.
-      </small>
       <FieldErrors id="id_ebook" messages={errors} />
       {hasBook && (
         <div className="form-check mt-2">
@@ -64,7 +61,7 @@ export default function EbookField({
             onChange={(e) => onRemove?.(e.target.checked)}
           />
           <label htmlFor="id_remove_ebook" className="form-check-label">
-            Remove the book this playlist has
+            Remove EPUB
           </label>
         </div>
       )}

@@ -680,7 +680,7 @@ def _parse_epub(file):
         scrambled = {archive.find(path): how for path, how in _scrambled(archive, opf).items()}
 
     if not sentence_count:
-        raise EpubError("There is no text in this EPUB that can be read. Books made of page pictures can't be lined up.")
+        raise EpubError('This EPUB has no text.')
 
     # Chapters start where the table of contents says. Converters cut long
     # chapters into several files, so files only count when it is missing.

@@ -238,7 +238,7 @@ export function useOfflinePlaylist(tracks: PlayableTrack[], playlistId: number, 
       savingBooks--;
     }
     if (!bookSaved) {
-      toast(`Couldn't save the book for offline.${result.failed ? ` ${result.failed} of the tracks failed, too.` : ' The tracks are saved.'}`, 'error');
+      toast(`Couldn't save the EPUB${result.failed ? ` and ${result.failed} track${result.failed === 1 ? '' : 's'}` : ''} for offline.`, 'error');
     } else if (result.failed) {
       toast(`Playlist saved with ${result.failed} failed track${result.failed === 1 ? '' : 's'}.`, 'error');
     } else {

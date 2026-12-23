@@ -29,27 +29,27 @@ afterEach(() => {
 it('asks if it is the right book when none of the audio is in it', async () => {
   answer('unmatched', 'unmatched');
   await open();
-  expect(screen.getByText(/None of the audio was found/)).toBeTruthy();
+  expect(screen.getByText(/audio doesn't match/)).toBeTruthy();
   cleanup();
   answer('ready', 'unmatched');
   await open();
-  expect(screen.queryByText(/None of the audio was found/)).toBeNull();
-  expect(screen.getByText(/such as credits/)).toBeTruthy();
+  expect(screen.queryByText(/audio doesn't match/)).toBeNull();
+  expect(screen.getByText(/not in the EPUB/)).toBeTruthy();
 });
 
 it('links to the EPUB', async () => {
   answer('ready');
   await open();
-  expect(screen.getByRole('button', { name: /Download EPUB/ }).getAttribute('href')).toBe('/ebook/7/download/');
+  expect(screen.getByRole('button', { name: 'Download' }).getAttribute('href')).toBe('/ebook/7/download/');
 });
 
 it('asks again soon while tracks are being lined up, and then stops', async () => {
   answer('ready', 'aligning');
   await open();
-  expect(screen.getByText(/being lined up/)).toBeTruthy();
+  expect(screen.getByText(/syncing/)).toBeTruthy();
   answer('ready', 'ready');
   await act(() => vi.advanceTimersByTimeAsync(2000));
-  expect(screen.queryByText(/being lined up/)).toBeNull();
+  expect(screen.queryByText(/syncing/)).toBeNull();
   await act(() => vi.advanceTimersByTimeAsync(60_000));
   expect(endpoints.getEbook).toHaveBeenCalledTimes(2);
 });

@@ -18,7 +18,7 @@ export default function PlaylistOfflineButton({ playlist }: { playlist: Playlist
     label += run.currentFraction == null ? '…' : ` — ${Math.round(run.currentFraction * 100)}%`;
   } else if (offline.savingBook) {
     icon = 'fas fa-spinner fa-spin';
-    label = 'Saving the book…';
+    label = 'Saving EPUB…';
   } else if (offline.allSaved) {
     icon = 'fas fa-circle-check';
     label = 'Remove downloads';

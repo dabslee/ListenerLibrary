@@ -27,25 +27,25 @@ function EbookStatus({ ebook, onTranscribe }: { ebook: Ebook; onTranscribe: () =
     <ul className="ebook-status">
       <li>
         <i className="fas fa-check" aria-hidden="true"></i>
-        {ready} of {chapters(ebook.tracks.length)} lined up with the book
+        {ready} of {chapters(ebook.tracks.length)} synced
       </li>
       {aligning > 0 && (
         <li>
           <i className="fas fa-spinner fa-spin" aria-hidden="true"></i>
-          {chapters(aligning)} being lined up.
+          {chapters(aligning)} syncing
         </li>
       )}
       {waiting > 0 && (
         <li>
           <i className="fas fa-hourglass-half" aria-hidden="true"></i>
-          {chapters(waiting)} waiting for a transcript. This can take hours for a long book.
+          {chapters(waiting)} waiting for a transcript
         </li>
       )}
       {missing > 0 && (
         <li>
           <i className="fas fa-circle-exclamation" aria-hidden="true"></i>
           <span>
-            {chapters(missing)} without a transcript.{' '}
+            {chapters(missing)} without a transcript{' '}
             <button
               type="button"
               className="btn btn-link p-0 align-baseline"
@@ -63,9 +63,7 @@ function EbookStatus({ ebook, onTranscribe }: { ebook: Ebook; onTranscribe: () =
       {unmatched > 0 && (
         <li>
           <i className="fas fa-circle-question" aria-hidden="true"></i>
-          {isWrong
-            ? 'None of the audio was found in this book. Is it the right one, and in the same language?'
-            : `${chapters(unmatched)} not found in the book, such as credits.`}
+          {isWrong ? "The audio doesn't match this EPUB" : `${chapters(unmatched)} not in the EPUB`}
         </li>
       )}
     </ul>
@@ -105,7 +103,7 @@ function UploadForm({ playlistId, replacing, onBusy, onUploaded }: {
       onUploaded(ebook);
     } catch (err) {
       if (controller.signal.aborted) return;
-      setErrors(err instanceof ApiError ? err.allMessages : ["Couldn't upload the book. Try again."]);
+      setErrors(err instanceof ApiError ? err.allMessages : ["Couldn't upload the EPUB."]);
     }
     setPercent(null);
     onBusy(false);
@@ -113,8 +111,8 @@ function UploadForm({ playlistId, replacing, onBusy, onUploaded }: {
 
   return (
     <form onSubmit={submit} aria-busy={busy}>
-      <label htmlFor="ebook-file" className="form-label">
-        {replacing ? 'Replace it with another EPUB' : 'EPUB file'}
+      <label htmlFor="ebook-file" className={replacing ? 'form-label' : 'visually-hidden'}>
+        {replacing ? 'Replace' : 'EPUB file'}
       </label>
       <div className="d-flex gap-2">
         <input
@@ -186,16 +184,16 @@ export default function EbookModal({ playlist, onHide, onChange }: Props) {
   };
 
   const remove = async () => {
-    if (!window.confirm('Remove the book from this playlist? The audio and transcripts stay.')) return;
+    if (!window.confirm('Remove this EPUB?')) return;
     setBusy(true);
     try {
       await deleteEbook(id!);
       invalidate();
       setEbook(null);
       onChange(null);
-      toast('Book removed.', 'success');
+      toast('EPUB removed.', 'success');
     } catch (err) {
-      toast(err instanceof ApiError ? err.message : "Couldn't remove the book.", 'error');
+      toast(err instanceof ApiError ? err.message : "Couldn't remove the EPUB.", 'error');
     } finally {
       setBusy(false);
     }
@@ -205,27 +203,22 @@ export default function EbookModal({ playlist, onHide, onChange }: Props) {
     <Modal show={playlist !== null} onHide={busy ? undefined : onHide} centered aria-labelledby="ebook-modal-label">
       <Modal.Header closeButton={!busy}>
         <Modal.Title as="h5" id="ebook-modal-label">
-          Read along
+          EPUB
         </Modal.Title>
       </Modal.Header>
       <Modal.Body>
         {failed ? (
-          <ErrorAlert message="Couldn't load the book." onRetry={() => setAttempt((n) => n + 1)} />
+          <ErrorAlert message="Couldn't load the EPUB." onRetry={() => setAttempt((n) => n + 1)} />
         ) : ebook === undefined ? (
           <p className="text-muted mb-0">Loading…</p>
         ) : (
           <>
-            {ebook ? (
+            {ebook && (
               <>
                 <div className="fw-semibold">{ebook.title || 'Untitled'}</div>
                 {ebook.author && <div className="text-muted">{ebook.author}</div>}
                 <EbookStatus ebook={ebook} onTranscribe={transcribe} />
               </>
-            ) : (
-              <p>
-                Add this audiobook's EPUB to read it while you listen, with the sentence being read highlighted. Chapters without a
-                transcript are transcribed first, which can take hours for a long book.
-              </p>
             )}
             {id !== undefined && (
               <UploadForm
@@ -237,7 +230,7 @@ export default function EbookModal({ playlist, onHide, onChange }: Props) {
                   invalidate();
                   setEbook(uploaded);
                   onChange(uploaded.id);
-                  toast('Book added.', 'success');
+                  toast('EPUB added.', 'success');
                 }}
               />
             )}
@@ -248,10 +241,10 @@ export default function EbookModal({ playlist, onHide, onChange }: Props) {
         <Modal.Footer>
           {/* A real link: the attachment response doesn't leave the page. */}
           <Button variant="outline-secondary" href={ebookDownloadUrl(ebook.id)} disabled={busy} className="me-auto">
-            Download EPUB
+            Download
           </Button>
           <Button variant="outline-danger" onClick={remove} disabled={busy}>
-            Remove book
+            Remove
           </Button>
         </Modal.Footer>
       )}
