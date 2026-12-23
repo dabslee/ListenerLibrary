@@ -14,6 +14,8 @@ import type { RepeatMode } from './logic';
  */
 export type PlayableTrack = Pick<Track, 'id' | 'name' | 'artist' | 'type' | 'duration' | 'icon_url' | 'stream_url'> & {
   position?: number;
+  /** Missing on a saved track. */
+  transcript_status?: Track['transcript_status'];
   /**
    * When the server recorded `position` (epoch ms, server clock), if the API
    * says. Lets newest-wins decide between it and this device's saved

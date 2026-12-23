@@ -107,21 +107,26 @@ const TranscriptLine = memo(function TranscriptLine({
 const NO_SEGMENTS: TranscriptSegment[] = [];
 
 /** The track's transcript lines; [] until loaded, and when there is none. */
-function useTranscript(trackId: number | undefined): TranscriptSegment[] {
+function useTranscript(trackId: number | undefined): { loading: boolean; segments: TranscriptSegment[] } {
   const [loaded, setLoaded] = useState(() => keptTranscript(trackId));
+  const [failed, setFailed] = useState<number>();
   useEffect(() => {
     if (trackId === undefined) return;
     let left = false;
     loadTranscript(trackId)
       .then((transcript) => !left && setLoaded(transcript))
       // Unavailable (no transcript, not the owner, offline): nothing new to show.
-      .catch((err) => !left && console.error('Failed to load transcript', err));
+      .catch((err) => {
+        if (left) return;
+        console.error('Failed to load transcript', err);
+        setFailed(trackId);
+      });
     return () => {
       left = true;
     };
   }, [trackId]);
   const transcript = loaded?.trackId === trackId ? loaded : keptTranscript(trackId);
-  return transcript?.segments ?? NO_SEGMENTS;
+  return { loading: !transcript && failed !== trackId, segments: transcript?.segments ?? NO_SEGMENTS };
 }
 
 /** One track's transcript (remounted per track, so search and following reset). */
@@ -256,7 +261,7 @@ function Player({ close }: { close: () => void }) {
   const { openBookmarks } = useAppModals();
   const panelRef = useRef<HTMLDivElement>(null);
   const [picked, setPicked] = useState<Tab | null>(null);
-  const segments = useTranscript(track?.id);
+  const { loading: transcriptLoading, segments } = useTranscript(track?.id);
   const artwork = cleanIconUrl(track?.icon_url);
   const tint = useCoverTint(artwork);
 
@@ -266,10 +271,12 @@ function Player({ close }: { close: () => void }) {
   // The book replaces the transcript, so nothing is shown before it is known which.
   const hasTranscript = !loading && (inBook || segments.length > 0);
   const isWaiting = !hasTranscript && !!track && !!book?.sync.waiting.includes(track.id);
-  const hasText = hasTranscript || isWaiting;
+  // There is going to be something, so its tab is there from the start.
+  const isLoading = !hasTranscript && !isWaiting && (loading || transcriptLoading) && track?.transcript_status === 'completed';
+  const hasText = hasTranscript || isWaiting || isLoading;
   const hasQueue = !!playlist || upNext.length > 0;
   const hasPanel = !!track && (hasText || hasQueue);
-  const tab: Tab = (picked === 'transcript' ? hasText : hasTranscript) && picked !== 'queue' ? 'transcript' : 'queue';
+  const tab: Tab = (picked === 'transcript' ? hasText : hasTranscript || isLoading) && picked !== 'queue' ? 'transcript' : 'queue';
   const queueLabel = isBook ? 'Chapters' : 'Up next';
 
   return (
@@ -361,7 +368,7 @@ function Player({ close }: { close: () => void }) {
               ) : tab === 'transcript' ? (
                 <div className="focus-panel-body">
                   <p className="text-muted p-3 mb-0" role="status">
-                    The book shows up here once this track is transcribed.
+                    {isLoading ? 'Loading…' : 'The book shows up here once this track is transcribed.'}
                   </p>
                 </div>
               ) : (

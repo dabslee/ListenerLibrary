@@ -222,6 +222,24 @@ describe('the transcript box', () => {
     expect(now()).toEqual(['It was ', 'late', '.']);
   });
 
+  it('has the tab from the start for a track with a transcript', async () => {
+    mocks.player.currentTrack = { ...queue[0], transcript_status: 'completed' };
+    const view = open();
+    expect(screen.getByRole('tab', { name: 'Transcript' }).getAttribute('aria-selected')).toBe('true');
+    expect(screen.getByText('Loading…')).toBeTruthy();
+    await waitFor(() => expect(now()).toEqual(['It was ', 'late', '.']));
+    expect(screen.queryByText('Loading…')).toBeNull();
+    // Not for good, when it turns out there is nothing.
+    view.unmount();
+    forgetPlayerText();
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    vi.mocked(endpoints.getTranscriptSegments).mockRejectedValue(new Error('offline'));
+    vi.mocked(endpoints.getEbookSync).mockResolvedValue({ id: null, tracks: [], waiting: [] });
+    open();
+    await screen.findByText('the queue');
+    expect(screen.queryByRole('tab', { name: 'Transcript' })).toBeNull();
+  });
+
   it('says that a track is waiting, and shows the book once it is lined up', async () => {
     vi.useFakeTimers();
     vi.mocked(endpoints.getTranscriptSegments).mockResolvedValue({ status: 'none', transcript: [] } as never);

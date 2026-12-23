@@ -1,9 +1,9 @@
 """Keeps a book lined up with the tracks of its playlist.
 
 Lining up needs the tracks' transcripts, which can take hours to make and may
-be replaced later, and playlists change. So nothing is told to line up a
-track: whoever asks for the book first does what is missing (refresh), and the
-result is stored for everyone after.
+be replaced later, and playlists change. The transcription worker lines up
+what it has transcribed. Anything else that is missing is done by whoever asks
+for the book first (refresh), and the result is stored for everyone after.
 """
 import time
 

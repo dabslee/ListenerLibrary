@@ -5,7 +5,7 @@ from unittest import mock
 from django.core.files.base import ContentFile
 
 from player.management.commands import fix_track_durations, run_transcription_worker
-from player.models import Track, Transcript
+from player.models import Ebook, EbookContent, Playlist, PlaylistItem, Track, Transcript
 
 from .utils import ApiTestCase, wav_bytes
 
@@ -61,6 +61,23 @@ class TranscriptionWorkerTest(ApiTestCase):
         self.transcript.refresh_from_db()
         self.assertEqual(self.transcript.status, 'failed')
         self.assertIn('return code 1', self.transcript.error_message)
+
+    def test_lines_up_the_book_right_away(self):
+        playlist = Playlist.objects.create(name='Talks', owner=self.track.owner)
+        PlaylistItem.objects.create(playlist=playlist, track=self.track, order=0)
+        ebook = Ebook.objects.create(playlist=playlist, file='ebooks/a.epub', file_size=1, files=[])
+        EbookContent.objects.create(ebook=ebook, data={'documents': [], 'chapters': [], 'styles': [], 'fonts': []})
+        with mock.patch('player.readalong.align', return_value=[[0, 1.0]]):
+            self.run_job()
+        self.assertEqual(ebook.syncs.get().cues, [[0, 1.0]])
+
+        # The transcript stays when that goes wrong.
+        ebook.syncs.all().delete()
+        Transcript.objects.update(status='pending', content='')
+        with mock.patch('player.readalong.align', side_effect=ValueError):
+            self.run_job()
+        self.transcript.refresh_from_db()
+        self.assertEqual(self.transcript.status, 'completed')
 
     def test_a_transcript_uploaded_meanwhile_is_kept(self):
         self.run_job(during=lambda: Transcript.objects.update(status='completed', content='uploaded'))

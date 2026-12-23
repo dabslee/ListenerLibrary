@@ -7,7 +7,8 @@ import tempfile
 from django.core.management.base import BaseCommand
 from django.db import transaction
 from django.utils import timezone
-from player.models import Transcript
+from player import readalong
+from player.models import Ebook, Transcript
 
 # Suppress warnings
 warnings.filterwarnings("ignore")
@@ -54,6 +55,14 @@ class Command(BaseCommand):
                 current.give_up(error)
             current.save()
         return True
+
+    def line_up(self, track_id):
+        """Do it now, or whoever opens the book next waits for it."""
+        for ebook in Ebook.objects.filter(playlist__playlistitem__track=track_id).distinct():
+            try:
+                readalong.refresh(ebook)
+            except Exception as e:  # the transcript is fine, and it is tried again when the book is opened
+                self.stdout.write(self.style.ERROR(f'Could not line up track {track_id} with book {ebook.pk}: {e}'))
 
     def process_transcript(self, transcript):
         name = transcript.track.name
@@ -104,6 +113,7 @@ class Command(BaseCommand):
 
                         if self.finish(transcript, content=srt_content):
                             self.stdout.write(self.style.SUCCESS(f"Successfully transcribed {name}"))
+                            self.line_up(transcript.track_id)
                         else:
                             self.stdout.write(self.style.WARNING(f"Transcription for {name} is no longer wanted; discarded."))
                     else:
