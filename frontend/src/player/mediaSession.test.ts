@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { PlayableTrack } from './context';
 import {
-  FIRST_RENEWAL_MS, keepMediaHandlers, mediaPlaybackStarted, refreshMediaHandlers, RENEW_GAP_MS, RENEWAL_MS, setMediaHandlers,
+  keepMediaHandlers, refreshMediaHandlers, RENEW_GAP_MS, renewMediaHandlers, RENEWALS_MS, setMediaHandlers,
   updateMediaMetadata,
   type MediaHandlers,
 } from './mediaSession';
@@ -142,35 +142,39 @@ describe('lock-screen controls', () => {
       setMediaHandlers(h);
       vi.advanceTimersByTime(1000);
       expect(buttons).toEqual([]); // the same handlers again are not enough
-      mediaPlaybackStarted();
+      renewMediaHandlers();
       vi.advanceTimersByTime(1000);
       expect(buttons).toEqual(skipButtons);
     });
 
-    it('gets them a little later when it takes iOS longer, and does not go on all the time', () => {
-      mediaPlaybackStarted();
-      vi.advanceTimersByTime(1000);
-      seekable = true;
-      keepMediaHandlers();
-      vi.advanceTimersByTime(1000);
-      expect(buttons).toEqual([]);
-      vi.advanceTimersByTime(FIRST_RENEWAL_MS);
-      keepMediaHandlers();
-      vi.advanceTimersByTime(1000);
-      expect(buttons).toEqual(skipButtons);
+    /** Playback goes on for `ms`, with a timeupdate every 250 ms. */
+    const play = (ms: number) => {
+      for (let t = 0; t < ms; t += 250) {
+        vi.advanceTimersByTime(250);
+        keepMediaHandlers();
+      }
+    };
 
-      buttons = [];
-      keepMediaHandlers();
-      vi.advanceTimersByTime(1000);
+    it.each([800, 3000, 7000])('gets them soon after iOS is ready, %i ms into playback', (ready) => {
+      renewMediaHandlers();
+      play(ready);
       expect(buttons).toEqual([]);
-      vi.advanceTimersByTime(RENEWAL_MS);
-      keepMediaHandlers();
-      vi.advanceTimersByTime(1000);
+      seekable = true;
+      play(Math.max(2000, ready + 1000));
+      expect(buttons).toEqual(skipButtons);
+    });
+
+    it('goes on now and then, for when iOS loses them later', () => {
+      seekable = true;
+      renewMediaHandlers();
+      play(120_000);
+      buttons = [];
+      play(RENEWALS_MS[RENEWALS_MS.length - 1] + 1000);
       expect(buttons).toEqual(skipButtons);
     });
 
     it('never puts the scrubber back after the player is gone', () => {
-      mediaPlaybackStarted();
+      renewMediaHandlers();
       vi.advanceTimersByTime(RENEW_GAP_MS + 1);
       setMediaHandlers(null);
       vi.advanceTimersByTime(5000);

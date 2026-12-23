@@ -58,13 +58,13 @@ function setHandler(ms: MediaSession, action: MediaSessionAction, handler: Media
 let handlers: MediaHandlers | null = null;
 let isPodcast = false;
 let renewTimer: ReturnType<typeof setTimeout> | undefined;
+let renewals: number[] = [];
 let nextRenewal = 0;
 
 /** Long enough for WebKit's processes to have seen the change before. */
 export const RENEW_GAP_MS = 300;
-/** When keepMediaHandlers does it again: after playback started, and from then on. */
-export const FIRST_RENEWAL_MS = 5000;
-export const RENEWAL_MS = 60_000;
+/** The waits before keepMediaHandlers does it again; it goes on with the last one. */
+export const RENEWALS_MS = [1000, 1000, 2000, 4000, 8000, 15_000, 30_000];
 
 /**
  * Previous/next track for songs; none for podcasts and audiobooks, which get
@@ -119,18 +119,22 @@ export function refreshMediaHandlers(): void {
   }, RENEW_GAP_MS);
 }
 
-/** Playback starts: soon enough after it, iOS knows that the audio can be seeked. */
-export function mediaPlaybackStarted(): void {
+/**
+ * Playback starts, or the phone is locked while it goes on. Right then is too
+ * early on an iPhone (iOS 27.3: still greyed out seconds later, fine within a
+ * minute), and nothing tells when it isn't, so keepMediaHandlers tries again,
+ * often at first.
+ */
+export function renewMediaHandlers(): void {
   refreshMediaHandlers();
-  nextRenewal = Date.now() + FIRST_RENEWAL_MS;
+  renewals = [...RENEWALS_MS];
+  nextRenewal = Date.now() + renewals[0];
 }
 
-/**
- * Called on every timeupdate: once more a little later, for when it took iOS
- * longer, and then now and then, for when it restarted its media process.
- */
+/** Called on every timeupdate. */
 export function keepMediaHandlers(now = Date.now()): void {
   if (now < nextRenewal) return;
-  nextRenewal = now + RENEWAL_MS;
+  if (renewals.length > 1) renewals.shift();
+  nextRenewal = now + (renewals[0] ?? RENEWALS_MS[RENEWALS_MS.length - 1]);
   refreshMediaHandlers();
 }
