@@ -30,9 +30,11 @@ is read aloud. They have a tag of their own so that a book's rules for its
 """
 import codecs
 import hashlib
+import io
 import logging
 import posixpath
 import re
+import struct
 import time
 import unicodedata
 import zipfile
@@ -99,6 +101,63 @@ class _Zip(zipfile.ZipFile):
             for other in self.NameToInfo:
                 self._similar.setdefault(_folded(other), other)
         return self._similar.get(_folded(name))
+
+
+class _WithIndex(io.RawIOBase):
+    """A zip that was cut off (a download that stopped, say), up to its last
+    whole file, with the index that a zip has at its end written anew."""
+
+    def __init__(self, file):
+        self.file, self.position = file, 0
+        size = file.seek(0, io.SEEK_END)
+        index, count, at = [], 0, 0
+        while count < 0xFFFF:
+            file.seek(at)
+            header = file.read(30)
+            if len(header) < 30 or header[:4] != b'PK\x03\x04':
+                break
+            flags, = struct.unpack('<H', header[6:8])
+            packed, _, name_length, extra_length = struct.unpack('<IIHH', header[18:30])
+            end = at + 30 + name_length + extra_length + packed
+            # Bit 3: how long it is comes after it, so where it ends can't be told.
+            if flags & 8 or end > size:
+                break
+            name = file.read(name_length)
+            index.append(b'PK\x01\x02' + header[4:6] + header[4:28] + struct.pack('<HHHHII', 0, 0, 0, 0, 0, at) + name)
+            count, at = count + 1, end
+        self.end, index = at, b''.join(index)
+        self.index = index + struct.pack('<4sHHHHIIH', b'PK\x05\x06', 0, 0, count, count, len(index), at, 0)
+
+    def readable(self):
+        return True
+
+    def seekable(self):
+        return True
+
+    def tell(self):
+        return self.position
+
+    def seek(self, offset, whence=io.SEEK_SET):
+        self.position = max(0, offset + {io.SEEK_SET: 0, io.SEEK_CUR: self.position, io.SEEK_END: self.end + len(self.index)}[whence])
+        return self.position
+
+    def readinto(self, buffer):
+        if self.position < self.end:
+            self.file.seek(self.position)
+            data = self.file.read(min(len(buffer), self.end - self.position))
+        else:
+            start = self.position - self.end
+            data = self.index[start:start + len(buffer)]
+        buffer[:len(data)] = data
+        self.position += len(data)
+        return len(data)
+
+
+def _open(file):
+    try:
+        return _Zip(file)
+    except zipfile.BadZipFile:
+        return _Zip(io.BufferedReader(_WithIndex(file)))
 
 
 def _folded(name):
@@ -621,7 +680,7 @@ def parse_epub(file):
 
 def _parse_epub(file):
     try:
-        archive = _Zip(file)
+        archive = _open(file)
     except (zipfile.BadZipFile, OSError, ValueError, NotImplementedError) as e:
         raise EpubError("This isn't an EPUB, or it is damaged.") from e
     with archive:
@@ -709,7 +768,7 @@ def read_file(file, files, number):
     if number >= len(files):
         return None
     path = files[number]['path']
-    with _Zip(file) as archive:
+    with _open(file) as archive:
         data = _read(archive, path, MAX_FILE_BYTES)
     if data is None:
         return None

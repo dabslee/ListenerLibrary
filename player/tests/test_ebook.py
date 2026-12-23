@@ -317,6 +317,22 @@ class ParseTests(PlainTestCase):
             with self.subTest(message), self.assertRaisesRegex(epub.EpubError, message):
                 epub.parse_epub(io.BytesIO(data))
 
+    def test_a_file_that_was_cut_off(self):
+        pages = {'one.xhtml': '<p>First page.</p><img src="a.png"/>', 'two.xhtml': '<p>Second page.</p>'}
+        data = make_epub(pages, extra={'OEBPS/a.png': png_bytes(), 'OEBPS/z.txt': 'last'})
+        with zipfile.ZipFile(io.BytesIO(data)) as z:
+            two, last = z.getinfo('OEBPS/two.xhtml').header_offset, z.infolist()[-1].header_offset
+        # Without its index, and in the middle of the last file: all of the book is there.
+        for end in (data.index(b'PK\x01\x02'), last + 20):
+            book = epub.parse_epub(io.BytesIO(data[:end]))
+            self.assertEqual([d['sentences'] for d in book['content']['documents']], [['First page.'], ['Second page.']])
+            self.assertEqual(epub.read_file(io.BytesIO(data[:end]), book['files'], 0), (png_bytes(), 'image/png'))
+        # In the middle of a page: the pages before it.
+        book = epub.parse_epub(io.BytesIO(data[:two + 40]))
+        self.assertEqual([d['sentences'] for d in book['content']['documents']], [['First page.']])
+        with self.assertRaisesRegex(epub.EpubError, "isn't an EPUB"):
+            epub.parse_epub(io.BytesIO(data[:60]))
+
     def test_limits_what_a_file_unpacks_to(self):
         with mock.patch.object(epub, 'MAX_TEXT_BYTES', 300), self.assertRaisesRegex(epub.EpubError, 'too long'):
             parse()
