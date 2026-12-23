@@ -1,7 +1,8 @@
 // Full-screen player: large artwork and controls, the current track's
 // transcript when it has one (the current line highlighted and followed,
 // click-to-seek and search) or the pages of the playlist's EPUB instead, and
-// what plays next or a book's chapters.
+// what plays next or a book's chapters. With an EPUB it can also be an e-reader
+// (reader/ReaderView.tsx).
 // It is a sheet over the page it was opened from (lib/pageCover.ts).
 
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
@@ -10,8 +11,9 @@ import type { TranscriptSegment } from '../api/types';
 import AppBackground from '../components/AppBackground';
 import { useAppModals } from '../components/AppModals';
 import CoverArt from '../components/CoverArt';
-import { PageErrorBoundary } from '../components/ErrorBoundary';
+import { ErrorBoundary, PageErrorBoundary } from '../components/ErrorBoundary';
 import { EmptyState } from '../components/PageParts';
+import { useToast } from '../components/Toasts';
 import { useCoverTint } from '../lib/coverColor';
 import { formatLong } from '../lib/format';
 import { isSpoken } from '../lib/media';
@@ -24,24 +26,32 @@ import ArtistLink from '../player/ArtistLink';
 import BookView from '../player/BookView';
 import { usePlayer, usePlayerTime, useSleepTimerControls } from '../player/context';
 import { RemoteDeviceNote, SeekBar, SpeedSelect, Transport, useSleepActive } from '../player/Controls';
+import { endJumpBack, offerAudioJumpBack, PositionKeeper } from '../player/jumpBack';
+import JumpBackButton from '../player/JumpBackButton';
 import { cleanIconUrl, formatCountdown } from '../player/logic';
 import { keptTranscript, loadTranscript } from '../player/playerText';
 import { QueueList } from '../player/Queue';
+import { useScrubbing, useTextTime } from '../player/scrub';
 import { activeSegmentIndex, matchesTerm, splitHighlight } from '../player/transcript';
 import TranscriptBox from '../player/TranscriptBox';
 import { useBook } from '../player/useBook';
+// Not loaded when it is needed: the service worker only saves the bundles named
+// in index.html for offline, which is when a saved book has to open.
+import ReaderView from '../reader/ReaderView';
+import { setReaderPrefs, useReaderPrefs } from '../reader/prefs';
 
-/** Center line `index` in the scrollable transcript. */
+/** Center line `index` in the scrollable transcript, or the last one before it that the search shows. */
 function scrollToLine(container: HTMLElement | null, index: number, behavior: ScrollBehavior = scrollBehavior()) {
-  const line = container?.querySelector<HTMLElement>(`[data-index="${index}"]`);
+  let line = container?.querySelector<HTMLElement>(`[data-index="${index}"]`);
+  while (line?.matches('.d-none')) line = line.previousElementSibling as HTMLElement | null;
   if (!container || !line) return;
   container.scrollTo({ top: line.offsetTop - container.clientHeight / 2 + line.clientHeight / 2, behavior });
 }
 
 /**
- * Follows playback time (about 4 times a second) and reports the active
- * line only when it changes, so the transcript itself doesn't re-render
- * on every timeupdate.
+ * Follows playback time (about 4 times a second) and the seek bar, and
+ * reports the active line only when it changes, so the transcript itself
+ * doesn't re-render on every timeupdate.
  */
 function ActiveLineWatcher({
   segments,
@@ -50,9 +60,9 @@ function ActiveLineWatcher({
   segments: readonly TranscriptSegment[];
   onChange: (index: number) => void;
 }) {
-  const { position } = usePlayerTime();
-  const index = useMemo(() => activeSegmentIndex(segments, position), [segments, position]);
-  useEffect(() => onChange(index), [index, onChange]);
+  const { time } = useTextTime();
+  const index = useMemo(() => activeSegmentIndex(segments, time), [segments, time]);
+  useLayoutEffect(() => onChange(index), [index, onChange]);
   return null;
 }
 
@@ -130,16 +140,23 @@ function useTranscript(trackId: number | undefined): { loading: boolean; segment
 }
 
 /** One track's transcript (remounted per track, so search and following reset). */
-function TranscriptView({ segments }: { segments: TranscriptSegment[] }) {
+function TranscriptView({ trackId, segments }: { trackId: number; segments: TranscriptSegment[] }) {
   const { seek, play } = usePlayer();
   const [query, setQuery] = useState('');
-  const [activeIndex, setActiveIndex] = useState(-1);
+  /** -1 before the first line; null until it is known. */
+  const [line, setLine] = useState<number | null>(null);
+  const activeIndex = line ?? -1;
   const contentRef = useRef<HTMLDivElement>(null);
+  const position = useRef(0);
+  const scrubbing = useScrubbing();
   const term = query.toLowerCase();
+  // Dragging the seek bar to before the first line leads to that, too.
+  const followed = line === null ? -1 : Math.max(0, line);
   const follow = useFollow(
-    activeIndex,
-    (behavior) => scrollToLine(contentRef.current, activeIndex, behavior),
+    followed,
+    (behavior) => scrollToLine(contentRef.current, followed, behavior),
     () => contentRef.current?.scrollTop ?? 0,
+    scrubbing,
   );
   const { setFollowing } = follow;
 
@@ -152,11 +169,12 @@ function TranscriptView({ segments }: { segments: TranscriptSegment[] }) {
 
   const jumpTo = useCallback(
     (segment: TranscriptSegment) => {
+      offerAudioJumpBack({ trackId, position: position.current }, { trackId, position: segment.start });
       seek(segment.start);
       play();
       setFollowing(true);
     },
-    [seek, play, setFollowing],
+    [trackId, seek, play, setFollowing],
   );
 
   // Rebuilt only when the active line, the search or the segments change.
@@ -190,7 +208,8 @@ function TranscriptView({ segments }: { segments: TranscriptSegment[] }) {
       follow={follow}
       isCurrent={(el) => Number(el.dataset.index) === activeIndex}
     >
-      <ActiveLineWatcher segments={segments} onChange={setActiveIndex} />
+      <PositionKeeper at={position} />
+      <ActiveLineWatcher segments={segments} onChange={setLine} />
       {lines}
     </TranscriptBox>
   );
@@ -256,6 +275,16 @@ function SleepTool() {
   );
 }
 
+/** The e-reader crashed: it would again the next time the player is opened. */
+function ReaderFailed() {
+  const toast = useToast();
+  useEffect(() => {
+    toast("Couldn't open the book", 'error');
+    setReaderPrefs({ view: 'player' });
+  }, [toast]);
+  return null;
+}
+
 function Player({ close }: { close: () => void }) {
   const { currentTrack: track, playlist, upNext } = usePlayer();
   const { openBookmarks } = useAppModals();
@@ -266,7 +295,7 @@ function Player({ close }: { close: () => void }) {
   const tint = useCoverTint(artwork);
 
   const isBook = track?.type === 'audiobook' && !!playlist;
-  const { loading, book } = useBook(playlist?.id, track?.id);
+  const { loading, book, reload } = useBook(playlist?.id, track?.id);
   const inBook = !!book?.content && book.sync.tracks.some((t) => t.track_id === track?.id);
   // The book replaces the transcript, so nothing is shown before it is known which.
   const hasTranscript = !loading && (inBook || segments.length > 0);
@@ -278,6 +307,27 @@ function Player({ close }: { close: () => void }) {
   const hasPanel = !!track && (hasText || hasQueue);
   const tab: Tab = (picked === 'transcript' ? hasText : hasTranscript || isLoading) && picked !== 'queue' ? 'transcript' : 'queue';
   const queueLabel = isBook ? 'Chapters' : 'Up next';
+
+  const content = book?.content;
+  const reading = useReaderPrefs().view === 'reader' && !!track && !!content;
+  const wasReading = useRef(false);
+  useEffect(() => {
+    // The button that was pressed went with the view it was in. (A player that
+    // opens gets the focus from PageAnnouncer.)
+    const main = document.querySelector<HTMLElement>('.focus-sheet main');
+    if (reading !== wasReading.current && !main?.contains(document.activeElement)) main?.focus({ preventScroll: true });
+    wasReading.current = reading;
+    // Its pages are gone, and so is the way back to one.
+    if (reading) return () => endJumpBack('page');
+  }, [reading]);
+
+  if (reading) {
+    return (
+      <ErrorBoundary fallback={() => <ReaderFailed />}>
+        <ReaderView key={content.id} content={content} sync={book.sync} onClose={close} onLeave={() => setReaderPrefs({ view: 'player' })} onGone={reload} />
+      </ErrorBoundary>
+    );
+  }
 
   return (
     <main className="focus" style={tint} tabIndex={-1}>
@@ -292,6 +342,11 @@ function Player({ close }: { close: () => void }) {
             </Link>
           )}
         </div>
+        {track && content && (
+          <button type="button" className="icon-btn" title="Read the book" aria-label="Read the book" onClick={() => setReaderPrefs({ view: 'reader' })}>
+            <i className="fas fa-book-open" aria-hidden="true"></i>
+          </button>
+        )}
       </div>
 
       {!track ? (
@@ -364,7 +419,7 @@ function Player({ close }: { close: () => void }) {
               {tab === 'transcript' && inBook ? (
                 <BookView key={`${track.id}-${book.content!.id}`} trackId={track.id} content={book.content!} sync={book.sync} />
               ) : tab === 'transcript' && hasTranscript ? (
-                <TranscriptView key={track.id} segments={segments} />
+                <TranscriptView key={track.id} trackId={track.id} segments={segments} />
               ) : tab === 'transcript' ? (
                 <div className="focus-panel-body">
                   <p className="text-muted p-3 mb-0" role="status">
@@ -374,7 +429,7 @@ function Player({ close }: { close: () => void }) {
               ) : (
                 <div className="focus-panel-body">
                   <div className="overflow-auto px-2 pt-2">
-                    <QueueList key={isBook ? playlist.id : 'queue'} chapters={isBook} />
+                    {isBook ? <QueueList key={playlist.id} chapters /> : <QueueList key="queue" />}
                   </div>
                 </div>
               )}
@@ -400,6 +455,7 @@ export default function FocusPlayerPage() {
     <div className="focus-sheet" ref={sheetRef}>
       <AppBackground />
       <OfflineNotice />
+      <JumpBackButton />
       <PageErrorBoundary resetKey="">
         <Player close={close} />
       </PageErrorBoundary>

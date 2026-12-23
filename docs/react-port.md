@@ -323,15 +323,43 @@ read it; only the owner can change it.
 | `POST /api/playlists/<id>/ebook/` | multipart `file` (`.epub`, at most 100 MB; replaces the one there is) | `201 {ebook: Ebook}` |
 | `DELETE /api/playlists/<id>/ebook/` | | `{status: 'success'}` |
 | `POST /api/playlists/<id>/ebook/transcribe/` | | `{ebook: Ebook}`; queues the tracks without a transcript, or whose transcription failed |
-| `GET /api/ebooks/<ebook id>/content/` | | `EbookContent`: the pages and their styles (has an `ETag`) |
+| `GET /api/ebooks/<ebook id>/content/` | | `EbookContent`: the pages, their styles and the table of contents (has an `ETag`) |
 | `GET /api/playlists/<id>/ebook/sync/` | | `EbookSync`: when each track reads which sentences; `id` is null without a book |
 | `GET /api/tracks/<id>/ebook/sync/` | | The same for a track played on its own, from the book of a playlist it is in |
 | `GET /api/ebooks/<ebook id>/files/<n>/` | | A picture or font in the book |
 | `GET /ebook/<ebook id>/download/` | | The EPUB as it was uploaded, for the owner only (a page of Django's, like the track download) |
+| `GET /api/ebooks/<ebook id>/annotations/` | | `EbookNotes`: `{annotations: EbookAnnotation[], reading: EbookReading \| null}`, the asker's own, in the book's order |
+| `PUT /api/ebooks/<ebook id>/annotations/<uuid>/` | an `EbookAnnotation` without its `id` | `{annotation: EbookAnnotation}` as stored; `400` for the 5001st in a book |
+| `DELETE /api/ebooks/<ebook id>/annotations/<uuid>/` | | `{status: 'success'}`, also when there is none |
+| `PUT /api/ebooks/<ebook id>/reading/` | `EbookReading` | `{reading: EbookReading}` as stored |
 
 Uploading, creating and editing a playlist take the EPUB, too, as the optional
 file `ebook`; editing also takes `remove_ebook=1`. The types are in
-`frontend/src/api/types.ts`.
+`frontend/src/api/types.ts`; these came with the e-reader:
+
+```ts
+interface EbookContent {
+  // ... documents, styles, fonts, files
+  title: string; author: string;
+  contents: EbookChapter[];    // the book's own table of contents; [] without one
+}
+interface EbookChapter {
+  title: string;               // at most 300 characters; at most 5000 lines
+  level: number;               // 0 and up
+  document: number;            // index in documents
+  sentence: number;            // the first one there; after the last page's text, the number of sentences
+}
+type EbookPoint = [sentence: number, offset: number];
+interface EbookAnnotation {
+  id: string;                  // a UUID made by the client
+  kind: 'highlight' | 'bookmark';
+  start: EbookPoint; end: EbookPoint;   // the same for a bookmark
+  color: 'yellow' | 'blue' | 'pink' | 'orange';
+  note: string; text: string;  // at most 10000 characters each
+  created_at_ms: number; updated_at_ms: number;
+}
+interface EbookReading { document: number; sentence: number; following: boolean; recorded_at_ms: number; }
+```
 
 - **Pages.** The book keeps its layout and fonts, but it is a stranger's file
   shown on this site's origin. So `player/epub.py` takes each page apart and
@@ -339,6 +367,27 @@ file `ebook`; editing also takes `remove_ebook=1`. The types are in
   `player/epub_css.py` does the same with the CSS: nothing in it can load a
   file or reach outside its box, and colors are left to the theme. Sentences
   are numbered through the whole book and wrapped in `<x-s data-s="n">`.
+- **Links.** Only those to a page of the book are kept, and not as an address:
+  `<a data-to="3#id">` leads to the element `id` in document 3 (`3#`, or an id
+  that isn't there: to its start). With `data-note` it is a footnote's number.
+  A place marked with `<a name="x">` gets `id="x"`.
+- **Books stored by an older version** lack `contents` and links. The first
+  time one is asked for (`readalong.current_content`), its file is read again.
+  If that gives other sentences, the notes are moved and the tracks lined up
+  anew. If the file can't be read any more, `contents` stays empty. The number
+  at the end of the `ETag` goes up when what is made of a book changes.
+- **Notes.** Highlights, notes, bookmarks and the place in the book belong to
+  the reader, not to the playlist's owner: whoever can open the playlist can
+  keep them, and nobody else sees them. Of two versions the one with the newest
+  `updated_at_ms` (`recorded_at_ms`) counts, and a `PUT` answers with what is
+  stored, which may be another device's. Times more than 10 s ahead of the
+  server's clock are taken for that. Replacing the book with another file
+  gives it a new id; notes go along to where their sentences are in it
+  (compared by letters and digits, so other quotes or dashes don't matter), and
+  those whose text is gone are dropped (`player/booknotes.py`). Removing the
+  book removes them. A device that still has the old book gets a 404: it keeps
+  what it couldn't send, and once it opens the new book looks for the text in
+  it (`frontend/src/reader/carry.ts`).
 - **Showing it.** `frontend/src/player/BookView.tsx` takes the place of the
   transcript for tracks that are lined up. Each page is drawn in a shadow root,
   so its styles don't touch the app. Fonts have to be added to the document
@@ -356,7 +405,8 @@ file `ebook`; editing also takes `remove_ebook=1`. The types are in
 - **Offline.** "Save for offline" puts the book in a cache of its own
   (`frontend/src/offline/book.ts`), which the service worker answers the
   player from. It is brought up to date when the playlist is opened, and
-  removed with the last of its tracks.
+  removed with the last of its tracks. A copy without `contents` is fetched
+  anew then. Notes aren't in that cache: the worker leaves them to the server.
 - **Storage.** The file counts towards the owner's storage limit. It is stored
   under a random name in `media/ebooks/`, which nginx should refuse to serve
   directly, like `media/tracks/`.

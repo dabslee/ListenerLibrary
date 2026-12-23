@@ -63,12 +63,16 @@ async function save(cache: Cache, playlistId: number): Promise<void> {
   const { id } = (await answer.clone().json()) as EbookSync;
   if (id === null) return remove(cache, playlistId);
 
-  let content = await cache.match(ebookContentUrl(id), { ignoreVary: true });
-  if (!content) {
-    content = await ask(ebookContentUrl(id));
-    await cache.put(ebookContentUrl(id), content.clone());
+  const saved = await cache.match(ebookContentUrl(id), { ignoreVary: true });
+  let content = saved && ((await saved.json()) as EbookContent);
+  // An older version of the app saved it without `contents`. It stays until the
+  // new one is here; 'reload', or the service worker answers with it.
+  if (!content?.contents) {
+    const newest = await ask(ebookContentUrl(id), content ? { cache: 'reload' } : undefined);
+    await cache.put(ebookContentUrl(id), newest.clone());
+    content = (await newest.json()) as EbookContent;
   }
-  const { files } = (await content.json()) as EbookContent;
+  const { files } = content;
   const missing: string[] = [];
   for (let n = 0; n < files; n++) {
     if (!(await cache.match(ebookFileUrl(id, n), { ignoreVary: true }))) missing.push(ebookFileUrl(id, n));

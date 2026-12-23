@@ -7,6 +7,7 @@ import * as endpoints from '../api/endpoints';
 import type { User } from '../api/types';
 import { flushLook, forgetLook, lookVersion, syncLook } from '../lib/look';
 import { forgetPlayerText } from '../player/playerText';
+import { forgetBookNotes } from '../reader/notes';
 import { setDownloadsViewer, useOnlineStatus } from '../offline';
 
 interface AuthState {
@@ -220,6 +221,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         } finally {
           forgetLook();
           forgetPlayerText();
+          forgetBookNotes();
           setEnded('logout');
           applyUser(null);
           // Re-fetch a fresh CSRF cookie for the next login.

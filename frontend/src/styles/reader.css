@@ -1,0 +1,495 @@
+/* The e-reader (reader/ReaderView.tsx). The pages themselves are in shadow
+   roots, with their own styles (reader/pageStyles.ts); the tokens reach those. */
+
+/* --- Themes: the same tokens as in themes.css ---------------------------- */
+
+[data-reader-theme='white'] {
+  color-scheme: light;
+  --ll-bg: #ffffff;
+  --ll-surface: #ffffff;
+  --ll-surface-2: #eeeff1;
+  --ll-surface-3: #dfe1e5;
+  --ll-text: #16181c;
+  --ll-muted: #5b616b;
+  --ll-muted-strong: #42474f;
+  --ll-border: #dcdfe4;
+  --ll-accent: #295bd0;
+  --ll-accent-strong: #1f4bb3;
+  --ll-on-accent: #ffffff;
+  --ll-accent-soft: #e1eafc;
+  --ll-danger: #c22f3d;
+  --ll-success: #1b7a4b;
+  --ll-warning: #8f5400;
+  --ll-shadow: 0 8px 28px rgba(20, 24, 32, 0.16);
+}
+[data-reader-theme='sepia'] {
+  color-scheme: light;
+  --ll-bg: #f6ecd8;
+  --ll-surface: #fcf6e9;
+  --ll-surface-2: #eadec6;
+  --ll-surface-3: #dccdae;
+  --ll-text: #3a2d1c;
+  --ll-muted: #6b5a42;
+  --ll-muted-strong: #4f402c;
+  --ll-border: #dfd1b6;
+  --ll-accent: #95480f;
+  --ll-accent-strong: #74370a;
+  --ll-on-accent: #ffffff;
+  --ll-accent-soft: #f1dfc2;
+  --ll-danger: #ab2a2a;
+  --ll-success: #3d6b2c;
+  --ll-warning: #865000;
+  --ll-shadow: 0 8px 28px rgba(77, 52, 18, 0.2);
+}
+[data-reader-theme='green'] {
+  color-scheme: light;
+  --ll-bg: #d9e8d3;
+  --ll-surface: #eaf4e6;
+  --ll-surface-2: #c8dbc1;
+  --ll-surface-3: #b5cdad;
+  --ll-text: #1d2e1c;
+  --ll-muted: #46593f;
+  --ll-muted-strong: #33452d;
+  --ll-border: #bdd2b5;
+  --ll-accent: #1d6333;
+  --ll-accent-strong: #134a25;
+  --ll-on-accent: #ffffff;
+  --ll-accent-soft: #c6dfc0;
+  --ll-danger: #a32530;
+  --ll-success: #1d6333;
+  --ll-warning: #744600;
+  --ll-shadow: 0 8px 28px rgba(26, 52, 24, 0.2);
+}
+[data-reader-theme='gray'] {
+  color-scheme: dark;
+  --ll-bg: #3a3d42;
+  --ll-surface: #45494f;
+  --ll-surface-2: #52565d;
+  --ll-surface-3: #636870;
+  --ll-text: #eceef0;
+  --ll-muted: #c3c8ce;
+  --ll-muted-strong: #d8dce0;
+  --ll-border: #575c63;
+  --ll-accent: #a9c7ff;
+  --ll-accent-strong: #c6daff;
+  --ll-on-accent: #0f1c35;
+  --ll-accent-soft: #475a7c;
+  --ll-danger: #ffaaae;
+  --ll-success: #86dfb2;
+  --ll-warning: #f5c67f;
+  --ll-shadow: 0 10px 32px rgba(0, 0, 0, 0.45);
+}
+[data-reader-theme='black'] {
+  color-scheme: dark;
+  --ll-bg: #000000;
+  --ll-surface: #141517;
+  --ll-surface-2: #212327;
+  --ll-surface-3: #31343a;
+  /* Pure white on black glares in the dark. */
+  --ll-text: #d3d6da;
+  --ll-muted: #9aa0a8;
+  --ll-muted-strong: #bcc1c8;
+  --ll-border: #2a2c31;
+  --ll-accent: #85aeff;
+  --ll-accent-strong: #a6c4ff;
+  --ll-on-accent: #0c1833;
+  --ll-accent-soft: #1b2744;
+  --ll-danger: #ff8a8f;
+  --ll-success: #62cf99;
+  --ll-warning: #f0b45c;
+  --ll-shadow: 0 10px 32px rgba(0, 0, 0, 0.7);
+}
+/* themes.css and look.css work these out on <html>, from the app's colors. */
+[data-reader-theme] {
+  color: var(--ll-text);
+  --ll-edge: color-mix(in srgb, var(--ll-text) 24%, transparent);
+  --bs-body-bg: var(--ll-bg);
+  --bs-body-color: var(--ll-text);
+  --bs-emphasis-color: var(--ll-text);
+  --bs-secondary-color: var(--ll-muted);
+  --bs-secondary-bg: var(--ll-surface-2);
+  --bs-tertiary-bg: var(--ll-surface-2);
+  --bs-border-color: var(--ll-border);
+  --bs-border-color-translucent: var(--ll-border);
+  --bs-primary: var(--ll-accent);
+  --bs-link-color: var(--ll-accent);
+  --bs-link-hover-color: var(--ll-accent-strong);
+}
+
+/* --- Highlights ---------------------------------------------------------- */
+
+:root,
+[data-reader-theme] {
+  --mark-yellow: #ffd23f;
+  --mark-blue: #6cb2ff;
+  --mark-pink: #ff8fbd;
+  --mark-orange: #ff9f45;
+  --mark-strength: 52%;
+}
+/* Behind light text they have to be darker. */
+[data-bs-theme='dark'],
+[data-reader-theme='black'] {
+  --mark-strength: 36%;
+}
+[data-reader-theme='gray'] {
+  --mark-strength: 28%;
+}
+
+/* --- The page ------------------------------------------------------------ */
+
+.reader {
+  /* Kept free above and below the text, for the ribbon and the footer. */
+  --safe-t: env(safe-area-inset-top, 0px);
+  --reader-top: calc(var(--safe-t) + 2.5rem);
+  --reader-foot: 2.25rem;
+  --reader-bottom: calc(max(var(--ll-safe-b) - 0.75rem, 0px) + var(--reader-foot));
+  --safe-l: env(safe-area-inset-left, 0px);
+  --safe-r: env(safe-area-inset-right, 0px);
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--ll-bg);
+  color: var(--ll-text);
+}
+.reader-area {
+  position: absolute;
+  inset: var(--reader-top) var(--safe-r) var(--reader-bottom) var(--safe-l);
+  overflow-wrap: break-word;
+  -webkit-user-select: text;
+  user-select: text;
+}
+.reader.is-opening .reader-area {
+  visibility: hidden;
+}
+/* A finger that goes sideways turns the page. */
+.reader-area.is-paged {
+  transition: transform 0.18s ease-out; /* reader/useClearLine.ts */
+  touch-action: none;
+}
+.reader-box {
+  position: absolute;
+  overflow: hidden;
+  contain: strict;
+}
+.reader-sheet {
+  position: relative;
+  column-fill: auto;
+}
+.reader-rest {
+  position: absolute;
+  top: 0;
+  width: 1px;
+  height: 1px;
+}
+.reader-scroller {
+  position: absolute;
+  inset: 0;
+  overflow: hidden auto;
+  overscroll-behavior: contain;
+  /* The text is kept in its place by hand (pageScrolled.ts), as Safari has no way to. */
+  overflow-anchor: none;
+  touch-action: pan-y;
+  outline: none;
+}
+.reader-section {
+  margin: 0 auto;
+  /* So that the margins of what is in it count as part of its height. */
+  display: flow-root;
+  contain: layout style;
+}
+.reader-section:last-child {
+  padding-bottom: 3rem;
+}
+
+/* --- What stays: the ribbon and the line at the bottom ------------------- */
+
+.reader-ribbon {
+  position: absolute;
+  z-index: 4;
+  top: var(--safe-t);
+  right: calc(var(--safe-r) + 0.35rem);
+  color: var(--ll-muted);
+}
+.reader:not(.has-controls) .reader-ribbon:not(.on, :hover, :focus-visible) {
+  opacity: 0.4;
+}
+.reader-footer {
+  position: absolute;
+  inset: auto 0 0;
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  height: var(--reader-bottom);
+  padding: 0 calc(var(--safe-r) + 0.9rem) calc(var(--reader-bottom) - var(--reader-foot)) calc(var(--safe-l) + 0.45rem);
+  color: var(--ll-muted);
+  font-size: 0.8rem;
+}
+.reader-info {
+  flex: 1;
+  min-width: 0;
+  align-self: stretch;
+  overflow: hidden;
+  padding: 0 0.25rem;
+  border: 0;
+  background: none;
+  color: inherit;
+  text-align: center;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.reader-percent {
+  min-width: 2rem;
+  text-align: right;
+}
+.reader-audio-buttons {
+  display: flex;
+  justify-content: center;
+  gap: 0.5rem;
+}
+.reader-footer .btn {
+  --bs-btn-padding-x: 0.6rem;
+  --bs-btn-padding-y: 0.15rem;
+  --bs-btn-font-size: 0.78rem;
+  white-space: nowrap;
+}
+.reader-footer .reader-audio-buttons {
+  flex-shrink: 0;
+}
+/* No room for both: where the audio is matters more, while it plays. */
+@media (max-width: 575.98px) {
+  .reader-footer .reader-audio-buttons {
+    flex: 1;
+  }
+  .reader-footer .reader-audio-buttons + .reader-info {
+    display: none;
+  }
+}
+.reader-show:focus {
+  position: absolute !important;
+  z-index: 5;
+  bottom: var(--reader-bottom);
+  left: 50%;
+  transform: translateX(-50%);
+}
+
+/* --- What comes and goes: it lies over the page, which stays as it is ---- */
+
+.reader-header,
+.reader-controls {
+  position: absolute;
+  z-index: 3;
+  right: 0;
+  left: 0;
+  background: var(--ll-surface);
+  box-shadow: 0 0 0 1px var(--ll-border), var(--ll-shadow);
+  transition: transform 0.18s ease-out, opacity 0.18s, visibility 0.18s;
+}
+.reader-header {
+  top: 0;
+  display: flex;
+  align-items: center;
+  gap: 0.15rem;
+  padding: var(--safe-t) calc(var(--safe-r) + 0.35rem + 40px) 0 calc(var(--safe-l) + 0.35rem);
+  min-height: calc(var(--safe-t) + 48px);
+}
+.has-controls .reader-ribbon {
+  top: calc(var(--safe-t) + 4px);
+}
+.reader-header .icon-btn {
+  color: var(--ll-text);
+}
+.reader-header .icon-btn[aria-expanded='true'],
+.reader-ribbon.on {
+  color: var(--ll-accent);
+}
+.reader-title {
+  flex: 1;
+  min-width: 0;
+  padding: 0 0.35rem;
+  line-height: 1.25;
+}
+.reader-title > * {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.reader-title h1 {
+  margin: 0;
+  font-size: 0.95rem;
+  letter-spacing: -0.01em;
+}
+.reader-title div {
+  color: var(--ll-muted);
+  font-size: 0.8rem;
+}
+.reader-tools {
+  display: flex;
+  gap: 0.15rem;
+}
+.reader-aa {
+  font: 700 1.05rem/1 Georgia, serif;
+  letter-spacing: -0.02em;
+}
+.reader-controls {
+  bottom: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  padding: 0.6rem calc(var(--safe-r) + 1rem) calc(max(var(--ll-safe-b) - 0.5rem, 0px) + 0.6rem) calc(var(--safe-l) + 1rem);
+}
+.reader-controls > * {
+  width: 100%;
+  max-width: 640px;
+  margin-inline: auto;
+}
+.reader-controls #player-remote-device {
+  text-align: center;
+}
+.reader-controls .slider {
+  height: 28px;
+}
+.reader-slider {
+  position: relative;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+}
+/* All of the width: it is for the whole book. */
+.reader-slider .slider {
+  grid-column: 1 / -1;
+  grid-row: 1;
+  width: 100%;
+}
+.reader-slider .time-label {
+  text-align: left;
+}
+.reader-slider .time-label ~ .time-label {
+  text-align: right;
+}
+.reader-slider-label {
+  position: absolute;
+  bottom: 100%;
+  left: 50%;
+  transform: translateX(-50%);
+  max-width: 100%;
+  overflow: hidden;
+  padding: 0.3rem 0.8rem;
+  border-radius: calc(10px * var(--ll-r));
+  background: var(--ll-text);
+  color: var(--ll-bg);
+  font-size: 0.85rem;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  pointer-events: none;
+}
+.reader-transport {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.reader-transport > .speed-select {
+  min-width: 3.4rem;
+  height: 40px;
+}
+.reader-transport > .icon-btn {
+  width: 3.4rem;
+}
+.reader-transport .transport .icon-btn {
+  color: var(--ll-text);
+}
+.reader:not(.has-controls) .reader-header,
+.reader:not(.has-controls) .reader-controls {
+  visibility: hidden;
+  opacity: 0;
+}
+.reader:not(.has-controls) .reader-header {
+  transform: translateY(-12px);
+}
+.reader:not(.has-controls) .reader-controls {
+  transform: translateY(12px);
+}
+/* Too narrow for everything next to each other. */
+@media (max-width: 575.98px) {
+  .reader-header {
+    flex-wrap: wrap;
+  }
+  .has-controls .reader-ribbon {
+    top: calc(var(--safe-t) + 1px);
+  }
+  .reader-title {
+    /* What is left of the first row. */
+    flex-basis: calc(100% - 80px - 0.5rem);
+    width: 0;
+  }
+  .reader-tools {
+    order: 1;
+    width: calc(100% + 40px);
+    margin-right: -40px;
+    justify-content: space-around;
+    border-top: 1px solid var(--ll-border);
+  }
+  .reader-tools .icon-btn {
+    width: 25%;
+    height: 42px;
+  }
+}
+
+/* The way to turn pages for who has no swipe and doesn't know of the edges. */
+.reader .reader-turn {
+  position: absolute;
+  z-index: 1;
+  top: 50%;
+  /* As narrow as the margin of the page. */
+  width: 24px;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.12s;
+}
+.reader-turn.is-back {
+  left: var(--safe-l);
+}
+.reader-turn.is-forward {
+  right: var(--safe-r);
+}
+.reader .reader-turn:focus-visible {
+  opacity: 1;
+}
+@media (hover: hover) and (min-width: 768px) {
+  .reader .reader-turn {
+    pointer-events: auto;
+  }
+  .reader:hover .reader-turn:not(:disabled) {
+    opacity: 0.55;
+  }
+  .reader .reader-turn:hover:not(:disabled) {
+    opacity: 1;
+  }
+  .reader .reader-turn:disabled {
+    pointer-events: none;
+  }
+}
+
+/* The way back after a jump (style.css): below the ribbon, or the header. */
+.focus-sheet:has(.reader) .jump-back {
+  z-index: 5;
+}
+.focus-sheet:has(.reader) .jump-back-offer {
+  top: calc(env(safe-area-inset-top, 0px) + 1px);
+}
+.focus-sheet:has(.reader.has-controls) .jump-back-offer {
+  top: calc(env(safe-area-inset-top, 0px) + 60px);
+}
+@media (max-width: 575.98px) {
+  .focus-sheet:has(.reader.has-controls) .jump-back-offer {
+    top: calc(env(safe-area-inset-top, 0px) + 104px);
+  }
+}
+
+@media (forced-colors: active) {
+  .reader-header .icon-btn[aria-expanded='true'] {
+    forced-color-adjust: none;
+    background: Highlight;
+    color: HighlightText;
+  }
+}

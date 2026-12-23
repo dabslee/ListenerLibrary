@@ -135,6 +135,12 @@ describe('routeRequest', () => {
     expect(route('/api/ebooks/3/content/')).toBe('book');
     expect(route('/api/playlists/5/ebook/sync/')).toBe('book');
     expect(route('/api/tracks/5/ebook/sync/')).toBe('book');
+    // Not 'api', which would store them.
+    expect(route('/api/ebooks/3/annotations/')).toBe('book');
+    for (const method of ['PUT', 'DELETE']) {
+      expect(route('/api/ebooks/3/annotations/6f1c1d9e-0f0a-4a53-9d2b-1f0f6f9f7a01/', { method })).toBeNull();
+      expect(route('/api/ebooks/3/reading/', { method })).toBeNull();
+    }
     // Never cached, only given a deadline.
     expect(route('/api/session/')).toBe('session');
     expect(route('/api/playback/')).toBeNull();
@@ -184,6 +190,15 @@ describe('books', () => {
     expect(await (await ask('/api/ebooks/7/content/')).text()).toBe('saved');
     expect(await (await ask('/api/ebooks/8/content/')).text()).toBe('network');
     expect(env.stores.get(sw.BOOK_CACHE)!.size).toBe(2);
+  });
+
+  it('leaves the notes in a book to the server, and stores nothing of them', async () => {
+    env.fetch = async () => new Response('notes');
+    expect(await (await ask('/api/ebooks/7/annotations/')).text()).toBe('notes');
+    expect([...env.stores.keys()]).toEqual([sw.BOOK_CACHE]);
+    expect(env.stores.get(sw.BOOK_CACHE)!.size).toBe(2);
+    env.fetch = offline;
+    await expect(ask('/api/ebooks/7/annotations/')).rejects.toThrow('offline');
   });
 
   it('asks the server which book there is, and falls back to the saved one', async () => {

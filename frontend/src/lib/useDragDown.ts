@@ -8,8 +8,8 @@ const FLICK = 0.4;
 /** How far back the speed is measured (ms). */
 const RECENT = 100;
 const SLIDE_MS = 220;
-/** Has its own use for a drag. */
-const KEEPS_DRAG = 'input, select, textarea';
+/** Has its own use for a drag (`data-keeps-drag`: the pages of the e-reader). */
+const KEEPS_DRAG = 'input, select, textarea, [data-keeps-drag]';
 
 interface Drag {
   finger: number;

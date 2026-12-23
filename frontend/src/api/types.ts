@@ -83,6 +83,8 @@ export interface Ebook {
 /**
  * One page of the book, as harmless HTML (player/epub.py). Its sentences are in
  * <x-s data-s="number">, and pictures have a data-file number instead of a src.
+ * A link to a place in the book is <a data-to="document index#id">, with a
+ * data-note when it is the number of a footnote.
  */
 export interface EbookDocument {
   html: string;
@@ -105,8 +107,22 @@ export interface EbookFont {
   'unicode-range'?: string;
 }
 
+/** A line of the book's table of contents. `sentence` is the first one there. */
+export interface EbookChapter {
+  title: string;
+  /** 0 for a chapter, 1 for a section in it, and so on. */
+  level: number;
+  /** Index in EbookContent.documents. */
+  document: number;
+  sentence: number;
+}
+
 export interface EbookContent {
   id: number;
+  /** Missing in a book saved for offline by an older version of the app, as is `contents`. */
+  title?: string;
+  author?: string;
+  contents?: EbookChapter[];
   documents: EbookDocument[];
   /** CSS, without anything that loads a file. */
   styles: string[];
@@ -125,6 +141,44 @@ export interface EbookSync {
   tracks: Array<{ track_id: number; cues: EbookCue[] }>;
   /** Ids of the tracks that aren't yet, but are going to be. */
   waiting: number[];
+}
+
+/** A place in the text: a sentence, and how many characters into it. */
+export type EbookPoint = [sentence: number, offset: number];
+
+export type HighlightColor = 'yellow' | 'blue' | 'pink' | 'orange';
+
+/** Something the reader marked in a book. Only they see it. */
+export interface EbookAnnotation {
+  /** A UUID made by the app, so that saving it twice is harmless. */
+  id: string;
+  /** A bookmark is a point: `end` is its `start`. */
+  kind: 'highlight' | 'bookmark';
+  start: EbookPoint;
+  /** After the last character. */
+  end: EbookPoint;
+  color: HighlightColor;
+  /** '' when there is none. */
+  note: string;
+  /** What is highlighted, or how the page with the bookmark begins. */
+  text: string;
+  created_at_ms: number;
+  updated_at_ms: number;
+}
+
+/** Where someone is in a book. */
+export interface EbookReading {
+  document: number;
+  sentence: number;
+  /** The book was following the audio, so the audio says where they are. */
+  following: boolean;
+  recorded_at_ms: number;
+}
+
+export interface EbookNotes {
+  annotations: EbookAnnotation[];
+  /** null when it was never opened. */
+  reading: EbookReading | null;
 }
 
 export interface PlaybackState {

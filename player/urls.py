@@ -39,6 +39,9 @@ api_patterns = [
     path('api/tracks/<int:track_id>/ebook/sync/', api.track_ebook_sync, name='api_track_ebook_sync'),
     path('api/ebooks/<int:ebook_id>/content/', api.ebook_content, name='api_ebook_content'),
     path('api/ebooks/<int:ebook_id>/files/<int:number>/', api.ebook_file, name='api_ebook_file'),
+    path('api/ebooks/<int:ebook_id>/annotations/', api.ebook_notes, name='api_ebook_notes'),
+    path('api/ebooks/<int:ebook_id>/annotations/<uuid:annotation_id>/', api.ebook_annotation, name='api_ebook_annotation'),
+    path('api/ebooks/<int:ebook_id>/reading/', api.ebook_reading, name='api_ebook_reading'),
 
     path('api/playback/', api.playback, name='api_playback'),
     path('api/update_playback_state/', api.legacy_update_playback_state, name='update_playback_state'),

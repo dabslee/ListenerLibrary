@@ -63,6 +63,7 @@ export default function EbookField({
           <label htmlFor="id_remove_ebook" className="form-check-label">
             Remove EPUB
           </label>
+          {remove && <div className="form-text">Everyone&apos;s highlights and notes in it are deleted too.</div>}
         </div>
       )}
     </div>

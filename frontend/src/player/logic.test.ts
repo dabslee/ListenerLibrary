@@ -62,6 +62,9 @@ describe('start positions', () => {
     expect(resolveStartPosition(podcast, { override: 120, position: 30 })).toBe(120);
     expect(resolveStartPosition(podcast, { override: 120, position: 30, exact: true })).toBe(30);
     expect(resolveStartPosition(podcast, { override: 295 })).toBe(0);
+    // A place somebody chose is where it starts, also near the end.
+    expect(resolveStartPosition(podcast, { position: 295, exact: true })).toBe(295);
+    expect(resolveStartPosition(podcast, { position: 295 })).toBe(0);
   });
 
   it('ignores overrides for songs', () => {

@@ -1,7 +1,7 @@
 // Keeps the line being read aloud in view (the transcript, the book) until
 // the listener scrolls away from it.
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
 /** Scrolling this far by hand stops following; less is a tap that wasn't
  * quite still. */
@@ -12,9 +12,11 @@ const MANUAL_SCROLL_TAIL_MS = 1000;
 /**
  * `active` is the number of the current line, -1 when there is none.
  * `scrollToActive` puts it in view, and `getScrollTop` says how far what it
- * is in is scrolled. The handlers go on what the listener scrolls.
+ * is in is scrolled. The handlers go on what the listener scrolls. While the
+ * seek bar is dragged (`scrubbing`) the current line is always followed, and
+ * at once: smooth scrolling would lag behind.
  */
-export function useFollow(active: number, scrollToActive: (behavior?: ScrollBehavior) => void, getScrollTop: () => number) {
+export function useFollow(active: number, scrollToActive: (behavior?: ScrollBehavior) => void, getScrollTop: () => number, scrubbing = false) {
   const [following, setFollowing] = useState(true);
   /**
    * The listener's own scrolling: a finger on the text, or a wheel
@@ -27,10 +29,17 @@ export function useFollow(active: number, scrollToActive: (behavior?: ScrollBeha
   const manualEnded = useRef<(() => void) | null>(null);
 
   // Read by the catch-up and the handlers below, which run outside a render.
-  const latest = useRef({ following, active, scrollToActive, getScrollTop });
+  const latest = useRef({ following, active, scrollToActive, getScrollTop, scrubbing });
   useEffect(() => {
-    latest.current = { following, active, scrollToActive, getScrollTop };
+    latest.current = { following, active, scrollToActive, getScrollTop, scrubbing };
   });
+
+  // They are looking for another place now, wherever they had scrolled to.
+  useLayoutEffect(() => {
+    if (!scrubbing) return;
+    manual.current = null;
+    setFollowing(true);
+  }, [scrubbing]);
 
   const inManualScroll = useCallback(() => {
     const m = manual.current;
@@ -40,7 +49,7 @@ export function useFollow(active: number, scrollToActive: (behavior?: ScrollBeha
   const catchUp = useCallback(
     (behavior?: ScrollBehavior) => {
       const now = latest.current;
-      if (now.following && now.active >= 0 && !inManualScroll()) now.scrollToActive(behavior);
+      if (now.following && now.active >= 0 && !inManualScroll()) now.scrollToActive(now.scrubbing ? 'auto' : behavior);
     },
     [inManualScroll],
   );
@@ -48,7 +57,7 @@ export function useFollow(active: number, scrollToActive: (behavior?: ScrollBeha
   // Keep the current line in view until the listener scrolls or searches.
   // Not while they have a finger on it or are scrolling: that would move the
   // text under them (and read as their own scrolling).
-  useEffect(() => catchUp(), [following, active, catchUp]);
+  useEffect(() => catchUp(), [following, active, scrubbing, catchUp]);
 
   // Locking the phone or leaving the app: the touch that was under way may
   // never report its end (which would hold off following for good), and a
@@ -82,6 +91,7 @@ export function useFollow(active: number, scrollToActive: (behavior?: ScrollBeha
 
   const handlers = useMemo(() => {
     const begin = (touching: boolean) => {
+      if (latest.current.scrubbing) return;
       // A wheel keeps turning: measure from where this burst of it began.
       if (touching || !inManualScroll()) manual.current = { top: latest.current.getScrollTop(), touching, until: 0 };
       manual.current!.touching ||= touching;

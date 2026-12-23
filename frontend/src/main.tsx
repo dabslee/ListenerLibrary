@@ -6,6 +6,8 @@ import '@fortawesome/fontawesome-free/css/all.min.css';
 import './styles/style.css';
 import './styles/themes.css';
 import './styles/look.css';
+import './styles/reader.css';
+import './styles/reader-panels.css';
 import './lib/look';
 import App from './App';
 import { AuthProvider } from './auth/AuthContext';

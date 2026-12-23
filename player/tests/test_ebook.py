@@ -3,6 +3,7 @@ the API around both."""
 import hashlib
 import io
 import json
+import re
 import time
 import uuid
 import zipfile
@@ -180,7 +181,7 @@ class ParseTests(PlainTestCase):
             'See page <a>12</a> or 10<sup>6</sup>.</p><h2><a>7</a></h2>'
         )
         self.assertEqual(page['sentences'], ['It was so.', 'Then not.', 'The end came.', 'See page 12 or 106.', '7'])
-        self.assertIn('<sup><a>1</a></sup>', page['html'])
+        self.assertIn('<sup><a data-to="0#n1" data-note="">1</a></sup>', page['html'])
 
     def test_what_only_xhtml_has(self):
         page = page_of('<p>Before <![CDATA[a < b & <i>c</i>]]> after.</p><![CDATA[', head='<style><![CDATA[p > i{margin:0}]]></style><style>p &gt; b{margin:0}</style>')
@@ -281,6 +282,115 @@ class ParseTests(PlainTestCase):
         self.assertEqual(parse(documents, toc=toc)['content']['chapters'], [0, 1, 3])
         self.assertEqual(parse(documents)['content']['chapters'], [0, 1, 5])
 
+    def test_keeps_the_table_of_contents(self):
+        documents = {
+            'cover.xhtml': '<img src="a.png"/>',
+            'a.xhtml': '<h2 id="c1">1</h2><p>First.</p><h2><a name="c 2"></a>2</h2><p>Second.</p>',
+            'end.xhtml': '<img src="a.png"/>',
+        }
+        toc = [
+            ('Cover', 'cover.xhtml'), ('One &amp; &lt;b&gt;', 'a.xhtml#c1'), ('Two', 'a.xhtml#c%202'), ('No such place', 'a.xhtml#c3'),
+            ('Gone', 'gone.xhtml'), ('Elsewhere', 'http://evil/a.xhtml'), (' ', 'a.xhtml'), ('x' * 400, 'end.xhtml'),
+        ]
+        content = parse(documents, toc=toc, extra={'OEBPS/a.png': png_bytes()})['content']
+        self.assertEqual([(e['title'], e['level'], e['document'], e['sentence']) for e in content['contents']], [
+            ('Cover', 0, 0, 0), ('One & <b>', 0, 1, 0), ('Two', 0, 1, 2), ('No such place', 0, 1, 0), ('x' * 300, 0, 2, 4),
+        ])
+        self.assertEqual(content['chapters'], [0, 2])
+        self.assertEqual(parse()['content']['contents'], [])
+        with mock.patch('player.epub.MAX_CONTENTS', 2):
+            self.assertEqual(len(parse(documents, toc=toc)['content']['contents']), 2)
+
+    def test_levels_of_the_table_of_contents(self):
+        nav = '<nav epub:type="toc"><ol><li><a href="one.xhtml">Part</a><ol><li><a href="two.xhtml">Sub</a></li></ol></li></ol></nav>'
+        deep = f'<nav>{"<ol>" * 40}<a href="one.xhtml">Deep</a></nav>'
+        for body, levels in ((nav, [0, 1]), (deep, [epub.MAX_LEVEL])):
+            with zipfile.ZipFile(io.BytesIO(make_epub(toc=[]))) as source, zipfile.ZipFile(copy := io.BytesIO(), 'w') as z:
+                for name in source.namelist():
+                    z.writestr(name, document(body) if name.endswith('nav.xhtml') else source.read(name))
+            contents = epub.parse_epub(copy)['content']['contents']
+            self.assertEqual([entry['level'] for entry in contents], levels)
+
+    def test_links_lead_to_places_in_the_book(self):
+        documents = {
+            'a.xhtml': '<p><a href="#x">Here</a> <a class="l" href="sub/b.xhtml#y%20z">there</a> <a href="sub/b.xhtml">start</a>.</p>',
+            'gone.txt': '',
+            'sub/b.xhtml': '<p><a id="y z" href="../a.xhtml#">Back</a> <a href="../nav.xhtml">list</a> <a href="../a.png">map</a>.</p>',
+        }
+        # One that isn't a page, so it is left out of the documents.
+        extra = {'OEBPS/gone.txt': 'words', 'OEBPS/a.png': png_bytes()}
+        a, b = parse(documents, toc=[], extra=extra)['content']['documents']
+        self.assertEqual(re.findall('<a[^>]*>', a['html']), ['<a data-to="0#x">', '<a class="l" data-to="1#y z">', '<a data-to="1#">'])
+        self.assertEqual(re.findall('<a[^>]*>', b['html']), ['<a id="y z" data-to="0#">', '<a>', '<a>'])
+        self.assertEqual((a['sentences'], b['sentences']), (['Here there start.'], ['Back list map.']))
+        page = parse({'a.xhtml': '<p><a href="gone.txt#x">Gone</a>.</p>', 'gone.txt': ''}, extra=extra)['content']['documents']
+        self.assertEqual(page[0]['html'], '<p><a><x-s data-s="0">Gone</x-s></a><x-s data-s="0">.</x-s></p>')
+
+    def test_links_cannot_be_anything_else(self):
+        for href in (
+            'javascript:alert(1)', ' JavaScript:alert(1)//#one', 'java&#10;script:x()', '&#1;javascript:x()', '//evil/one.xhtml', '/one.xhtml',
+            '\\\\evil/one.xhtml', 'https://evil/../../../OEBPS/one.xhtml', 'data:text/html,x', '%6aavascript:x()', '../../one.xhtml', '',
+            'one.xhtml%00', 'mailto:a@b.c',
+        ):
+            with self.subTest(href):
+                self.assertEqual(page_of(f'<p><a href="{href}">Go</a></p>')['html'], '<p><a><x-s data-s="0">Go</x-s></a></p>')
+
+    def test_ids_of_links_stay_in_their_attribute(self):
+        for name, written in (
+            ('&quot; onclick=&quot;x()', '&quot; onclick=&quot;x()'),
+            ('%22%3E%3Cscript%3Ex()%3C/script%3E', '&quot;&gt;&lt;script&gt;x()&lt;/script&gt;'),
+            ("'&amp;quot;", '&#x27;&amp;quot;'),
+            ('a%00b&#0;\0', 'ab\ufffd'), ('a%ED%A0%80', 'a\ufffd\ufffd\ufffd'), ('&#xD800;', '\ufffd'), ('1#2', '1#2'),
+        ):
+            with self.subTest(name):
+                self.assertEqual(
+                    page_of(f'<p><a href="one.xhtml#{name}">Go</a></p>')['html'], f'<p><a data-to="0#{written}"><x-s data-s="0">Go</x-s></a></p>',
+                )
+
+    def test_links_cannot_be_imitated(self):
+        page = page_of(
+            '<p title="data-to=&quot;0#x&quot;"><a data-to="0#x" data-note="" name="&quot;&gt;&lt;script&gt;">One</a> &lt;a data-to="0#x"&gt; '
+            '<span data-to="0#x">(\'one.xhtml\', \'x\', False)</span></p>'
+        )
+        self.assertEqual(page['html'], (
+            '<p title="data-to=&quot;0#x&quot;"><a id="&quot;&gt;&lt;script&gt;"><x-s data-s="0">One</x-s></a><x-s data-s="0"> '
+            '&lt;a data-to="0#x"&gt; </x-s><span><x-s data-s="0">(\'one.xhtml\', \'x\', False)</x-s></span></p>'
+        ))
+
+    def test_a_place_marked_in_the_old_way(self):
+        html = page_of('<p><a name="x"></a>One <a name="y" id="z">two</a> <a name="w" id="">three</a>. <img name="v" src=""/></p>')['html']
+        self.assertEqual(re.findall('<a[^>]*>', html), ['<a id="x">', '<a id="z">', '<a id="w">'])
+
+    def test_links_that_are_the_numbers_of_footnotes(self):
+        def notes(body):
+            return ['data-note' in tag for tag in re.findall('<a[^>]*>', page_of(body)['html'])]
+        for body in (
+            '<p>So.<a epub:type="noteref" href="#n"><b>1</b></a></p>', '<p>So. <a role="doc-noteref" href="#n">1</a></p>',
+            '<p>So.<sup epub:type="noteref"><a href="#n">1</a></sup></p>', '<p>So.<sup><a href="#n">1</a></sup></p>',
+            '<p>So.<a href="#n"><sup>1</sup></a></p>', '<p>So <sup><i><a href="#n">1</a></i></sup></p>',
+            '<p>So <a href="#n"><i><sup>*</sup></i></a></p>', '<p>So<a href="#n">[12]</a></p>',
+        ):
+            with self.subTest(body):
+                self.assertEqual(notes(body), [True])
+        for body in (
+            # The note itself, whose number leads back; a page; and a chapter.
+            '<p><a href="#r">[1]</a> The note.</p>', '<p><sup><a href="#r">1</a></sup> The note.</p>', '<p>See page <a href="#p">12</a>.</p>',
+            '<p><a href="#c">7</a></p>', '<p>He <a href="#x">went</a> on.<sup>1</sup></p>', '<p>He <a href="#x">went<sup>1</sup></a> on.</p>',
+        ):
+            with self.subTest(body):
+                self.assertEqual(notes(body), [False])
+
+    def test_no_more_links_than_the_limit(self):
+        with mock.patch('player.epub.MAX_LINKS', 2):
+            html = page_of('<p>' + '<a href="#x">a</a>' * 4 + '</p>')['html']
+        self.assertEqual((html.count('data-to'), html.count('<a')), (2, 4))
+
+    def test_many_links_are_not_slow(self):
+        body = '<p>' + 'Word <a href="#x"><sup>1</sup></a>' * 20_000 + '</p>'
+        started = time.monotonic()
+        self.assertEqual(page_of(body)['html'].count('data-note'), 20_000)
+        self.assertLess(time.monotonic() - started, 10)
+
     def test_epub2_table_of_contents(self):
         ncx = (
             '<?xml version="1.0"?><!DOCTYPE ncx PUBLIC "-//NISO//DTD ncx 2005-1//EN" "http://x/ncx.dtd">'
@@ -288,7 +398,11 @@ class ParseTests(PlainTestCase):
             '<content src="one.xhtml"/><navPoint><navLabel><text>Sub</text></navLabel><content src="two.xhtml"/>'
             '</navPoint></navPoint></navMap></ncx>'
         )
-        self.assertEqual(parse(ncx=ncx)['content']['chapters'], [0, 5])
+        content = parse(ncx=ncx)['content']
+        self.assertEqual(content['chapters'], [0, 5])
+        self.assertEqual(content['contents'], [
+            {'title': 'Part', 'level': 0, 'document': 0, 'sentence': 0}, {'title': 'Sub', 'level': 1, 'document': 1, 'sentence': 5},
+        ])
 
     def test_pictures(self):
         extra = {'OEBPS/img/a b.png': png_bytes(), 'OEBPS/img/x.svg': '<svg/>'}

@@ -1,0 +1,475 @@
+/* What opens next to the page in the e-reader (reader/ReaderPanel.tsx): in the
+   reader's own colors, and solid whatever the look, as there is text under it. */
+
+.reader-panel {
+  position: fixed;
+  z-index: 30;
+  inset: auto 0 var(--keyboard, 0px);
+  max-height: min(70dvh, calc(100% - var(--keyboard, 0px) - env(safe-area-inset-top, 0px) - 0.5rem));
+  display: flex;
+  flex-direction: column;
+  border-radius: calc(20px * var(--ll-r)) calc(20px * var(--ll-r)) 0 0;
+  background: var(--ll-surface);
+  color: var(--ll-text);
+  box-shadow: 0 0 0 1px var(--ll-border), var(--ll-shadow);
+  font-family: var(--ll-font);
+  overflow-wrap: anywhere;
+  animation: reader-panel-up 0.22s ease-out;
+}
+/* The page has to stay in view, to see what changes. */
+.reader-panel.reader-settings {
+  max-height: min(48dvh, 26rem);
+}
+/* No jumping up and down with the number of results. */
+.reader-panel.reader-search {
+  height: 70dvh;
+}
+.reader-panel:focus,
+.reader-list:focus {
+  outline: none;
+}
+@keyframes reader-panel-up {
+  from {
+    transform: translateY(100%);
+  }
+}
+.reader-panel-head {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 0.6rem 0.6rem 0.4rem 1.25rem;
+}
+.reader-panel-head h2 {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  font-size: 1.15rem;
+}
+.reader-panel-top {
+  padding: 0.1rem 1.25rem 0.75rem;
+  border-bottom: 1px solid var(--ll-border);
+}
+.reader-panel-body {
+  position: relative; /* or the hidden radio buttons don't scroll along */
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 0.5rem 1.25rem calc(1.25rem + var(--ll-safe-b));
+}
+.reader-panel .empty {
+  padding: 1.5rem 0;
+}
+@media (min-width: 768px) {
+  .reader-panel,
+  .reader-panel.reader-settings,
+  .reader-panel.reader-search {
+    inset: 0 0 0 auto;
+    width: min(380px, 100%);
+    height: auto;
+    max-height: none;
+    padding: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px) 0 0;
+    border-radius: 0;
+    animation-name: reader-panel-in;
+  }
+  /* A phone on its side. */
+  .reader-panel-body {
+    padding-bottom: calc(1.25rem + max(var(--ll-safe-b), var(--keyboard, 0px)));
+  }
+}
+@keyframes reader-panel-in {
+  from {
+    transform: translateX(100%);
+  }
+}
+
+/* --- Rows: chapters, results, notes --- */
+
+.reader-list {
+  margin: 0 -0.75rem;
+  padding: 0;
+  list-style: none;
+}
+.reader-list > li {
+  content-visibility: auto;
+  contain-intrinsic-height: auto 44px;
+}
+.reader-chapter,
+.reader-result,
+.notebook-text {
+  width: 100%;
+  padding: 0.6rem 0.75rem;
+  border: 0;
+  border-radius: calc(10px * var(--ll-r));
+  background: none;
+  color: inherit;
+  text-align: left;
+}
+.reader-chapter {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 1rem;
+  min-height: 44px;
+  padding-left: calc(0.75rem + var(--level) * 1.1rem);
+}
+.reader-chapter > .tabular {
+  flex-shrink: 0;
+  color: var(--ll-muted);
+  font-size: 0.85rem;
+}
+.reader-chapter[aria-current] {
+  background: var(--ll-surface-2);
+  color: var(--ll-accent);
+  font-weight: 600;
+}
+.reader-result,
+.notebook-text {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+}
+/* Within the row: what hides rows out of view would cut it off. */
+.reader-list button:focus-visible {
+  outline-offset: -2px;
+}
+@media (hover: hover) {
+  .reader-chapter:hover,
+  .reader-result:hover,
+  .notebook-text:hover {
+    background: var(--ll-surface-2);
+  }
+}
+.reader-result mark {
+  padding: 0;
+  background: #ffe27a;
+  color: #1c1600;
+}
+.reader-where {
+  display: flex;
+  gap: 0.75rem;
+  color: var(--ll-muted);
+  font-size: 0.8rem;
+}
+
+/* --- Display settings --- */
+
+.reader-settings .setting-row {
+  min-height: 44px;
+  margin: 0;
+}
+.reader-choice {
+  flex-wrap: wrap;
+  gap: 0.25rem 1rem;
+  padding: 0.25rem 0;
+}
+.reader-segments {
+  display: flex;
+  max-width: 100%;
+  padding: 3px;
+  border-radius: calc(10px * var(--ll-r));
+  background: var(--ll-surface-2);
+}
+.reader-segments label {
+  display: grid;
+  place-items: center;
+  min-height: 34px;
+  padding: 0.2rem 0.55rem;
+  border-radius: calc(8px * var(--ll-r));
+  font-size: 0.875rem;
+  text-align: center;
+  cursor: pointer;
+}
+.reader-segments label:has(input:checked) {
+  background: var(--ll-surface);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.25);
+  font-weight: 600;
+}
+.reader-segments label:has(input:focus-visible),
+.reader-fonts label:has(input:focus-visible) {
+  outline: 2px solid var(--ll-accent);
+  outline-offset: 2px;
+}
+/* In a light reader of a dark app, Bootstrap's knob is the dark one's: white on white. */
+.reader[data-bs-theme='light'] .form-switch .form-check-input:not(:checked):not(:focus) {
+  --bs-form-switch-bg: url("data:image/svg+xml,%3csvg xmlns='http://www.w3.org/2000/svg' viewBox='-4 -4 8 8'%3e%3ccircle r='3' fill='rgba%280, 0, 0, 0.35%29'/%3e%3c/svg%3e");
+}
+.reader-stepper {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+.reader-stepper .btn {
+  width: 56px;
+  height: 40px;
+  padding: 0;
+  line-height: 1;
+}
+.reader-stepper output {
+  min-width: 3.2rem;
+  text-align: center;
+}
+.reader-panel .btn[aria-disabled='true'] {
+  opacity: 0.45;
+}
+.reader-swatch {
+  width: 34px;
+  height: 34px;
+  font-weight: 600;
+}
+/* In the theme's own colors, but outlined in the panel's. */
+.reader-swatch > [data-reader-theme] {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: 100%;
+  border-radius: 50%;
+  background: var(--ll-bg);
+  box-shadow: inset 0 0 0 1px var(--ll-edge);
+}
+.reader-fonts {
+  padding: 0.5rem 0;
+}
+.reader-fonts > div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-top: 0.5rem;
+}
+.reader-fonts label {
+  display: grid;
+  place-items: center;
+  min-height: 40px;
+  padding: 0.25rem 0.8rem;
+  border: 2px solid var(--ll-border);
+  border-radius: calc(10px * var(--ll-r));
+  cursor: pointer;
+}
+.reader-fonts label:has(input:checked) {
+  border-color: var(--ll-accent);
+}
+
+/* --- Highlight colors: the notebook and the menu at a selection --- */
+
+.note-colors {
+  display: flex;
+}
+.note-color {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: #1c1600;
+  font-size: 0.7rem;
+}
+/* Easier to hit than it looks. */
+.note-color::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  width: 26px;
+  height: 26px;
+  margin: auto;
+  border-radius: 50%;
+  background: var(--note-color);
+  box-shadow: inset 0 0 0 1px rgba(128, 128, 128, 0.45);
+}
+.note-color > i {
+  position: relative;
+}
+.note-color[aria-pressed='true']::before {
+  outline: 2px solid var(--ll-text);
+  outline-offset: 2px;
+}
+[data-color='yellow'] {
+  --note-color: var(--mark-yellow);
+}
+[data-color='blue'] {
+  --note-color: var(--mark-blue);
+}
+[data-color='pink'] {
+  --note-color: var(--mark-pink);
+}
+[data-color='orange'] {
+  --note-color: var(--mark-orange);
+}
+
+/* --- Notebook --- */
+
+.notebook-filters {
+  display: flex;
+  gap: 0.4rem;
+  margin: 0 -1.25rem;
+  padding: 2px 1.25rem;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.notebook-entry {
+  padding: 0.4rem 0;
+}
+.notebook-entry + .notebook-entry {
+  border-top: 1px solid var(--ll-border);
+}
+.notebook-quote {
+  display: flex;
+  gap: 0.6rem;
+}
+.notebook-quote > span {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 6;
+  line-clamp: 6;
+}
+.notebook-quote > i {
+  margin-top: 0.3em;
+  color: var(--ll-accent);
+  font-size: 0.85rem;
+}
+.notebook-entry[data-color] .notebook-text {
+  border-radius: 0;
+  box-shadow: inset 4px 0 0 var(--note-color);
+}
+.notebook-note {
+  margin: 0.35rem 0.75rem 0;
+  font-size: 0.925rem;
+  white-space: pre-wrap;
+}
+.notebook-tools {
+  display: flex;
+  align-items: center;
+  padding: 0 0.25rem;
+}
+.notebook-entry .note-form {
+  padding: 0.5rem 0.75rem;
+}
+
+/* --- Look up, footnote --- */
+
+.reader-panel h3 {
+  margin: 0 0 0.4rem;
+  font-size: 1rem;
+}
+.reader-lookup ol {
+  margin: 0 0 0.9rem;
+  padding-left: 1.4rem;
+}
+.reader-lookup li {
+  margin-bottom: 0.3rem;
+}
+.lookup-part {
+  margin: 0 0 0.25rem;
+  color: var(--ll-muted);
+  font-style: italic;
+}
+.reader-lookup summary {
+  min-height: 40px;
+  color: var(--ll-accent);
+}
+.lookup-article {
+  margin-top: 0.5rem;
+  padding-top: 0.9rem;
+  border-top: 1px solid var(--ll-border);
+}
+.lookup-article p {
+  margin-bottom: 0.4rem;
+}
+.lookup-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin: 1rem 0 0;
+}
+.footnote-text {
+  font-family: Georgia, 'Iowan Old Style', serif;
+  line-height: 1.5;
+}
+
+/* --- The menu at a selection --- */
+
+.selection-menu {
+  position: fixed;
+  z-index: 30;
+  width: max-content;
+  max-width: min(26rem, calc(100vw - 16px));
+  padding: 0.3rem;
+  border-radius: calc(14px * var(--ll-r));
+  background: var(--ll-surface);
+  color: var(--ll-text);
+  box-shadow: 0 0 0 1px var(--ll-border), var(--ll-shadow);
+  font-family: var(--ll-font);
+  -webkit-user-select: none;
+  user-select: none;
+  animation: selection-menu-in 0.12s ease-out;
+}
+@keyframes selection-menu-in {
+  from {
+    opacity: 0;
+  }
+}
+.selection-menu .note-colors {
+  justify-content: space-evenly;
+  border-bottom: 1px solid var(--ll-border);
+  padding-bottom: 0.2rem;
+  margin-bottom: 0.2rem;
+}
+.selection-menu .note-color {
+  width: 48px;
+  height: 44px;
+}
+.selection-tools {
+  display: flex;
+  flex-wrap: wrap;
+}
+.selection-tool {
+  flex: 1 0 auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.25rem;
+  min-width: 52px;
+  min-height: 48px;
+  padding: 0.35rem 0.25rem;
+  border: 0;
+  border-radius: calc(10px * var(--ll-r));
+  background: none;
+  color: inherit;
+  font-size: 0.72rem;
+}
+.selection-tool > i {
+  font-size: 1rem;
+}
+@media (hover: hover) {
+  .selection-tool:hover {
+    background: var(--ll-surface-2);
+  }
+}
+.selection-menu .note-form {
+  width: min(22rem, calc(100vw - 16px - 0.6rem));
+  padding: 0.4rem;
+}
+.selection-menu textarea {
+  -webkit-user-select: text;
+  user-select: text;
+}
+
+@media (forced-colors: active) {
+  .reader-panel,
+  .selection-menu {
+    border: 1px solid;
+  }
+  .note-color::before {
+    forced-color-adjust: none;
+  }
+  .reader-segments label:has(input:checked),
+  .reader-chapter[aria-current] {
+    forced-color-adjust: none;
+    background: Highlight;
+    color: HighlightText;
+  }
+}

@@ -5,11 +5,13 @@ be replaced later, and playlists change. The transcription worker lines up
 what it has transcribed. Anything else that is missing is done by whoever asks
 for the book first (refresh), and the result is stored for everyone after.
 """
+import logging
 import time
 
 import pysrt
 from django.db import transaction
 
+from . import booknotes, epub
 from .align import BookIndex, align
 from .models import Ebook, EbookContent, EbookSync, PlaylistItem, Track, Transcript
 
@@ -17,9 +19,49 @@ from .models import Ebook, EbookContent, EbookSync, PlaylistItem, Track, Transcr
 # next one: the pages that show a book ask again while it has any.
 MAX_SECONDS = 5
 
+logger = logging.getLogger(__name__)
+
 
 def _segments(srt):
     return [(sub.start.ordinal / 1000.0, sub.end.ordinal / 1000.0, sub.text) for sub in pysrt.from_string(srt)]
+
+
+def _is_current(ebook):
+    return EbookContent.objects.filter(pk=ebook.pk, data__has_key='contents').exists()
+
+
+def current_content(ebook):
+    """The book's EbookContent.data. A book stored by an older version (without
+    'contents') is read again from its file first. None when it was deleted."""
+    content = EbookContent.objects.filter(pk=ebook.pk).values_list('data', flat=True).first()
+    if content is None or 'contents' in content:
+        return content
+    files = None
+    try:
+        with ebook.file.open('rb') as f:
+            book = epub.parse_epub(f)
+        new, files = book['content'], book['files']
+    except OSError as e:  # the file can't be reached now
+        logger.warning('Book %s could not be opened: %s', ebook.pk, e)
+        return content
+    except epub.EpubError as e:
+        # It won't do so another time either, and trying takes long.
+        logger.warning('Book %s could not be read again: %s', ebook.pk, e)
+        new = {**content, 'contents': []}
+    with transaction.atomic():
+        locked = Ebook.objects.select_for_update().filter(pk=ebook.pk).first()
+        if locked is None:
+            return None
+        if files is not None:
+            ebook.files = files
+        if _is_current(ebook):  # someone else asked for it at the same time
+            return new
+        if booknotes.sentences_of(new) != booknotes.sentences_of(content):
+            booknotes.keep(locked, booknotes.moved(locked, new))
+            locked.syncs.all().delete()
+        EbookContent.objects.filter(pk=ebook.pk).update(data=new)
+        Ebook.objects.filter(pk=ebook.pk).update(files=ebook.files)
+    return new
 
 
 def refresh(ebook):
@@ -45,6 +87,9 @@ def refresh(ebook):
         with transaction.atomic():
             # Either may have been deleted meanwhile.
             if Ebook.objects.select_for_update().filter(pk=ebook.pk).first() is None:
+                return
+            # Read again meanwhile, so the sentences may have other numbers.
+            if 'contents' not in content and _is_current(ebook):
                 return
             if Track.objects.select_for_update().filter(pk=track_id).first():
                 EbookSync.objects.update_or_create(ebook=ebook, track_id=track_id, defaults={

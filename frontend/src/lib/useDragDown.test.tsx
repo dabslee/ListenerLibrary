@@ -16,6 +16,9 @@ function Sheet({ link = true }: { link?: boolean }) {
         <p>Title</p>
         {link && <a href="/x">Playlist</a>}
         <input type="range" />
+        <section data-keeps-drag="">
+          <p>Page</p>
+        </section>
       </div>
     </div>
   );
@@ -96,8 +99,9 @@ describe('useDragDown', () => {
     expect(onClose).not.toHaveBeenCalled();
   });
 
-  it('leaves a slider alone', () => {
+  it('leaves a slider and the pages of the e-reader alone', () => {
     drag([[10, 0], [100, 300], [300, 900]], { on: screen.getByRole('slider') });
+    drag([[10, 1000], [100, 1300], [300, 1900]], { on: screen.getByText('Page') });
     settle();
     expect(onClose).not.toHaveBeenCalled();
   });

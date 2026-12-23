@@ -2,6 +2,7 @@ from django.contrib import admin
 from .models import (
     UserProfile, Track, UserPlaybackState, PodcastProgress, Bookmark,
     Transcript, UserTrackLastPlayed, Playlist, PlaylistItem, Ebook,
+    EbookAnnotation, EbookReading,
 )
 
 
@@ -41,6 +42,20 @@ class EbookAdmin(admin.ModelAdmin):
 
     def has_add_permission(self, request):
         return False
+
+
+@admin.register(EbookAnnotation)
+class EbookAnnotationAdmin(admin.ModelAdmin):
+    list_display = ('user', 'ebook', 'kind', 'start_sentence')
+    list_select_related = ('user', 'ebook__playlist')
+    raw_id_fields = ('user', 'ebook')
+
+
+@admin.register(EbookReading)
+class EbookReadingAdmin(admin.ModelAdmin):
+    list_display = ('user', 'ebook', 'sentence')
+    list_select_related = ('user', 'ebook__playlist')
+    raw_id_fields = ('user', 'ebook')
 
 
 admin.site.register(Track)

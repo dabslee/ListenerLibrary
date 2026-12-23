@@ -12,7 +12,7 @@ export interface LoadedTranscript {
 
 export interface LoadedBook {
   key: string;
-  /** null when there is no book, or none of it is lined up yet. */
+  /** null when there is no book, or it still has to be fetched. */
   content: EbookContent | null;
   sync: EbookSync;
 }
@@ -72,8 +72,15 @@ export function loadBook(playlistId: number | undefined, trackId: number): Promi
     key,
     async () => {
       const sync = await (playlistId === undefined ? getTrackEbookSync(trackId) : getEbookSync(playlistId));
-      const hasBook = sync.id !== null && sync.tracks.length > 0;
-      const content = !hasBook ? null : kept.content?.id === sync.id ? kept.content : await getEbookContent(sync.id!);
+      const { id } = sync;
+      if (id === null) return { key, content: null, sync };
+      if (kept.content?.id === id) return { key, content: kept.content, sync };
+      const content = await getEbookContent(id).catch((err: unknown) => {
+        // Before a track is lined up only the e-reader needs it: that is no
+        // reason not to know what the tracks are waiting for.
+        if (sync.tracks.length) throw err;
+        return null;
+      });
       return { key, content, sync };
     },
     (book) => {

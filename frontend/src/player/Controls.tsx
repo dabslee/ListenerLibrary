@@ -1,11 +1,13 @@
 // Pieces shared by the player bar and the full-screen player.
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef } from 'react';
 import { useAppModals } from '../components/AppModals';
 import { formatTime } from '../lib/format';
 import { isSpoken } from '../lib/media';
 import { usePlayer, usePlayerTime, useSleepTimerControls } from './context';
+import { offerAudioJumpBack } from './jumpBack';
 import type { RepeatMode } from './logic';
+import { getScrub, setScrub, useScrub } from './scrub';
 
 const SPEEDS = [0.5, 0.75, 0.9, 1, 1.1, 1.2, 1.25, 1.3, 1.4, 1.5, 1.75, 2, 2.5, 3];
 
@@ -31,28 +33,42 @@ export function SpeedSelect() {
   );
 }
 
+/** How far the arrow keys move the seek bar (seconds). */
+const KEY_STEPS: Record<string, number | undefined> = { ArrowLeft: -5, ArrowDown: -5, ArrowRight: 5, ArrowUp: 5 };
+
 /**
  * Elapsed time, seek bar and the length (podcasts and audiobooks: the time
- * left). Dragging only previews the time; the audio jumps on release, so it
- * doesn't stutter through every position on the way.
+ * left). Dragging only previews the time, and the text goes along (scrub.ts);
+ * the audio jumps on release, so it doesn't stutter through every position on
+ * the way. The same goes for holding down an arrow key.
  */
 export function SeekBar() {
   const { position, duration } = usePlayerTime();
-  const { seek, skip, currentTrack } = usePlayer();
-  const [scrub, setScrub] = useState<number | null>(null);
-  const scrubRef = useRef<number | null>(null);
+  const { seek, currentTrack } = usePlayer();
+  const scrub = useScrub();
   const inputRef = useRef<HTMLInputElement>(null);
-  const set = (value: number | null) => {
-    scrubRef.current = value;
-    setScrub(value);
-  };
+  /** Where the listener was when this bar began to be dragged; null while it isn't (the other one may be). */
+  const from = useRef<{ trackId: number; position: number } | null>(null);
+  const trackId = currentTrack?.id;
 
-  const commit = useCallback(() => {
-    if (scrubRef.current === null) return;
-    seek(scrubRef.current);
-    scrubRef.current = null;
+  const drag = (seconds: number) => {
+    if (trackId === undefined) return;
+    from.current ??= { trackId, position };
+    setScrub(seconds);
+  };
+  const drop = useCallback(() => {
+    if (!from.current) return;
+    from.current = null;
     setScrub(null);
-  }, [seek]);
+  }, []);
+  const commit = useCallback(() => {
+    const to = getScrub();
+    if (!from.current || to === null) return;
+    offerAudioJumpBack(from.current, { trackId: from.current.trackId, position: to });
+    // Before the drag ends, so that the text never goes back to the old time.
+    seek(to);
+    drop();
+  }, [seek, drop]);
 
   // React's onChange is the native "input" event; "change" is the release.
   useEffect(() => {
@@ -61,8 +77,9 @@ export function SeekBar() {
     return () => input?.removeEventListener('change', commit);
   }, [commit]);
 
-  // Another track started mid-drag: that drag was for the old one.
-  useEffect(() => set(null), [currentTrack?.id]);
+  // Another track started mid-drag: that drag was for the old one. Nor may one
+  // outlive its bar.
+  useLayoutEffect(() => drop, [trackId, drop]);
 
   const shown = Math.min(scrub ?? position, duration || Infinity);
   const pct = duration > 0 ? (shown / duration) * 100 : 0;
@@ -82,15 +99,18 @@ export function SeekBar() {
         step="any"
         value={duration > 0 ? shown : 0}
         disabled={!currentTrack || duration <= 0}
-        onChange={(e) => set(Number(e.target.value))}
+        onChange={(e) => drag(Number(e.target.value))}
         onPointerUp={commit}
-        onPointerCancel={() => set(null)}
+        onPointerCancel={drop}
         onKeyDown={(e) => {
-          const delta = { ArrowLeft: -5, ArrowDown: -5, ArrowRight: 5, ArrowUp: 5 }[e.key];
-          if (delta === undefined) return;
+          const step = KEY_STEPS[e.key];
+          if (step === undefined) return;
           e.preventDefault();
-          skip(delta);
+          drag(Math.min(duration, Math.max(0, (getScrub() ?? position) + step)));
         }}
+        onKeyUp={(e) => KEY_STEPS[e.key] !== undefined && commit()}
+        // The key may be let go somewhere else.
+        onBlur={commit}
         aria-label="Seek"
         aria-valuetext={`${formatTime(shown)} of ${formatTime(duration)}`}
       />

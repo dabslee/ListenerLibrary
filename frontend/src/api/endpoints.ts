@@ -5,7 +5,10 @@ import { api, qs, type RequestOptions } from './client';
 import type {
   Bookmark,
   Ebook,
+  EbookAnnotation,
   EbookContent,
+  EbookNotes,
+  EbookReading,
   EbookSync,
   HomeFeed,
   LibraryInfo,
@@ -169,6 +172,17 @@ export const getTrackEbookSync = (trackId: number, opts?: RequestOptions) =>
 export const ebookDownloadUrl = (ebookId: number) => `/ebook/${ebookId}/download/`;
 /** A picture or font in a book. */
 export const ebookFileUrl = (ebookId: number, file: number) => `/api/ebooks/${ebookId}/files/${file}/`;
+/** The highlights, notes and bookmarks of whoever asks, and where they are in the book. */
+export const getEbookNotes = (ebookId: number, opts?: RequestOptions) =>
+  api.get<EbookNotes>(`/api/ebooks/${ebookId}/annotations/`, { quiet401: true, ...opts });
+/** Add or change one. Of two changes the newest counts, so the answer can be another. */
+export const putEbookAnnotation = (ebookId: number, { id, ...rest }: EbookAnnotation, opts?: RequestOptions) =>
+  api.put<{ annotation: EbookAnnotation }>(`/api/ebooks/${ebookId}/annotations/${id}/`, rest, { quiet401: true, ...opts });
+export const deleteEbookAnnotation = (ebookId: number, id: string, opts?: RequestOptions) =>
+  api.del<{ status: string }>(`/api/ebooks/${ebookId}/annotations/${id}/`, { quiet401: true, ...opts });
+/** The newest counts, so the answer can be another device's. */
+export const putEbookReading = (ebookId: number, reading: EbookReading, opts?: RequestOptions) =>
+  api.put<{ reading: EbookReading }>(`/api/ebooks/${ebookId}/reading/`, reading, { quiet401: true, ...opts });
 
 // --- Playback sync ---
 // Background requests (heartbeat, polls, offline replay): a 401 here must not

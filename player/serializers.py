@@ -307,6 +307,31 @@ def ebook_dto(ebook, statuses):
     }
 
 
+def annotation_dto(annotation):
+    return {
+        'id': str(annotation.uuid),
+        'kind': annotation.kind,
+        'start': [annotation.start_sentence, annotation.start_offset],
+        'end': [annotation.end_sentence, annotation.end_offset],
+        'color': annotation.color,
+        'note': annotation.note,
+        'text': annotation.text,
+        'created_at_ms': annotation.created_at_ms,
+        'updated_at_ms': annotation.updated_at_ms,
+    }
+
+
+def reading_dto(reading):
+    if reading is None:
+        return None
+    return {
+        'document': reading.document,
+        'sentence': reading.sentence,
+        'following': reading.following,
+        'recorded_at_ms': reading.recorded_at_ms,
+    }
+
+
 # --- Playback state and bookmarks ---
 
 def playback_state_dto(state, user):

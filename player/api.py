@@ -23,7 +23,7 @@ from django.contrib.auth.forms import AuthenticationForm, UserCreationForm
 from django.core.exceptions import RequestDataTooBig, SuspiciousOperation
 from django.core.files.base import File
 from django.core.paginator import Paginator
-from django.db import models, transaction
+from django.db import connection, models, transaction
 from django.db.models.functions import Lower
 from django.http import Http404, HttpResponse, JsonResponse as DjangoJsonResponse, QueryDict
 from django.shortcuts import get_object_or_404
@@ -33,19 +33,20 @@ from django.views.csrf import csrf_failure as django_csrf_failure
 from django.views.decorators.csrf import csrf_exempt, ensure_csrf_cookie
 from mutagen import File as MutagenFile
 
-from . import epub, m4b, readalong
+from . import booknotes, epub, m4b, readalong
+from .epub_css import storable
 from .forms import (
     PictureForm, BookmarkForm, PlaylistForm, PlaylistUploadForm, TrackForm, TrackUploadForm, TranscriptUploadForm,
 )
 from .media_types import is_audio_filename, unsupported_audio_message
 from .models import (
-    Bookmark, Ebook, EbookContent, Playlist, PlaylistItem, PodcastProgress, Track, Transcript,
+    Bookmark, Ebook, EbookAnnotation, EbookContent, EbookReading, Playlist, PlaylistItem, PodcastProgress, Track, Transcript,
     UserPlaybackState, UserProfile, UserTrackLastPlayed, delete_file_if_unused,
 )
 from .serializers import (
-    accessible_playlist_ids, accessible_track_ids, bookmark_dto, ebook_dto, file_url, finite, is_finished,
+    accessible_playlist_ids, accessible_track_ids, annotation_dto, bookmark_dto, ebook_dto, file_url, finite, is_finished,
     matches, playback_state_dto, playlist_detail,
-    playlist_ref, playlist_summary_dto, serialize_tracks, storage_info, storage_limit, storage_usage,
+    playlist_ref, playlist_summary_dto, reading_dto, serialize_tracks, storage_info, storage_limit, storage_usage,
     track_dto, track_option_dto, transcript_dto, user_dto, with_playlist_stats, with_transcript_status,
 )
 
@@ -75,6 +76,13 @@ MAX_PLAYLIST_TRACKS = 5000
 # Largest transcript (.srt) upload read into memory. A multi-hour podcast's
 # SRT is well under 1 MB.
 MAX_SRT_BYTES = 10 * 1024 * 1024
+# Highlights, notes and bookmarks one user may have in one book, and the
+# characters in a note or in the text it is about.
+MAX_ANNOTATIONS = 5000
+MAX_NOTE_LENGTH = 10_000
+# How far ahead of the server's a device's clock may be. A note from later than
+# that is taken to be from now, or no other device could change it until then.
+MAX_CLOCK_AHEAD_MS = 10_000
 
 
 # --- Plumbing ---
@@ -1381,8 +1389,8 @@ def _ebook(request, playlist_id):
     return ebook
 
 
-def _ebook_by_id(request, ebook_id):
-    return get_object_or_404(Ebook, pk=ebook_id, playlist__in=Playlist.objects.accessible_by(request.user))
+def _ebook_by_id(request, ebook_id, books=Ebook.objects):
+    return get_object_or_404(books, pk=ebook_id, playlist__in=Playlist.objects.accessible_by(request.user))
 
 
 def _ebook_dto(ebook):
@@ -1428,13 +1436,17 @@ def _remove_book(playlist):
 
 def _set_book(playlist, book):
     """Give the playlist a book (from _uploaded_book) instead of the one it
-    has, and queue the transcripts it needs. Call it in a transaction."""
+    has, with everyone's notes in that, and queue the transcripts it needs.
+    Call it in a transaction."""
     # The lock keeps two uploads at once from both adding a book.
     Playlist.objects.select_for_update().get(pk=playlist.pk)
+    replaced = Ebook.objects.select_for_update().filter(playlist=playlist).first()
+    notes = booknotes.moved(replaced, book['content']) if replaced else []
     _remove_book(playlist)
     fields = {name: value for name, value in book.items() if name != 'content'}
     ebook = Ebook.objects.create(playlist=playlist, **fields)
     EbookContent.objects.create(ebook=ebook, data=book['content'])
+    booknotes.keep(ebook, notes)
     readalong.request_transcripts(playlist)
     return ebook
 
@@ -1476,12 +1488,18 @@ def ebook_content(request, ebook_id):
     """The whole book (see player/epub.py). It never changes under the same
     id, so a browser that has it is only told so (304)."""
     ebook = _ebook_by_id(request, ebook_id)
-    etag = f'"ebook-{ebook.id}"'
+    # Another number when what epub.py makes of a book changes.
+    etag = f'"ebook-{ebook.id}-2"'
     response = get_conditional_response(request, etag=etag)
     if response is None:
-        content = ebook.content.data
+        content = readalong.current_content(ebook)
+        if content is None:
+            raise Http404
         response = JsonResponse({
             'id': ebook.id,
+            'title': ebook.title,
+            'author': ebook.author,
+            'contents': content.get('contents', []),
             'documents': [
                 {**{key: d[key] for key in ('html', 'root', 'body', 'styles', 'first')}, 'count': len(d['sentences'])}
                 for d in content['documents']
@@ -1490,6 +1508,9 @@ def ebook_content(request, ebook_id):
             'fonts': content['fonts'],
             'files': len(ebook.files),
         })
+        if 'contents' not in content:  # it couldn't be read again, for now
+            response['Cache-Control'] = 'no-store'
+            return response
     response['ETag'] = etag
     response['Cache-Control'] = 'private, no-cache'
     return response
@@ -1542,6 +1563,137 @@ def ebook_file(request, ebook_id, number):
         'Content-Security-Policy': "sandbox; default-src 'none'; style-src 'unsafe-inline'",
         'Cache-Control': 'private, max-age=604800',
     })
+
+
+# --- Notes in a book: each reader's own ---
+
+def _count(value, maximum=MAX_ORDER):
+    """A whole number from 0 to `maximum`, else None."""
+    value = _int(value)
+    return value if value is not None and 0 <= value <= maximum else None
+
+
+def _time_ms(value):
+    """A device's epoch ms, at most a moment from now; None when invalid."""
+    value = _count(value, 2 ** 53 - 1)  # what JavaScript counts to
+    return None if value is None else min(value, _now_ms() + MAX_CLOCK_AHEAD_MS)
+
+
+def _point(value):
+    """[sentence, offset], or None when it isn't one."""
+    point = [_count(v) for v in value] if isinstance(value, list) and len(value) == 2 else [None]
+    return None if None in point else point
+
+
+def _annotation_fields(data):
+    """The fields of an EbookAnnotation in a request, or a 400."""
+    errors, fields = {}, {}
+    start, end = _point(data.get('start')), _point(data.get('end'))
+    for name, point in (('start', start), ('end', end)):
+        if point is None:
+            errors[name] = ['Expected [sentence, offset].']
+    for name, choices in (('kind', EbookAnnotation.KIND_CHOICES), ('color', EbookAnnotation.COLOR_CHOICES)):
+        fields[name] = data.get(name)
+        if fields[name] not in [value for value, _ in choices]:
+            errors[name] = ['Unknown value.']
+    for name in ('note', 'text'):
+        value = data.get(name, '')
+        if not isinstance(value, str):
+            errors[name] = ['Expected text.']
+        elif len(value) > MAX_NOTE_LENGTH:
+            errors[name] = [f'At most {MAX_NOTE_LENGTH} characters.']
+        else:
+            fields[name] = storable(value.replace('\0', ''))
+    for name in ('created_at_ms', 'updated_at_ms'):
+        fields[name] = _time_ms(data.get(name))
+        if fields[name] is None:
+            errors[name] = ['Expected a time.']
+    if start and end:
+        if start > end or (fields['kind'] == 'bookmark' and start != end):
+            errors['end'] = ['It ends before it starts.' if start > end else 'A bookmark has no length.']
+        fields.update(start_sentence=start[0], start_offset=start[1], end_sentence=end[0], end_offset=end[1])
+    if errors:
+        raise validation_error(errors)
+    return fields
+
+
+def _save_newest(rows, fields, time_field, created_with):
+    """Store `fields` in the only row of `rows`, or a new one, unless what is
+    there is newer. Returns the row. Lock its Ebook first."""
+    row = rows.first()
+    if row is None:
+        return rows.model.objects.create(**created_with, **fields)
+    if fields[time_field] >= getattr(row, time_field):
+        for name, value in fields.items():
+            setattr(row, name, value)
+        row.save()
+    return row
+
+
+def _locked_ebook(request, ebook_id):
+    """The book, until the end of the transaction: notes are saved one at a
+    time, and not in a book that is being replaced (_set_book)."""
+    if not connection.features.has_select_for_update:
+        # SQLite: two that read first and then both want to write fail. A write
+        # that changes nothing makes the second wait instead.
+        Ebook.objects.filter(pk=ebook_id).update(file_size=models.F('file_size'))
+    return _ebook_by_id(request, ebook_id, Ebook.objects.select_for_update())
+
+
+@api_view('GET')
+def ebook_notes(request, ebook_id):
+    """What the user marked in a book, in its order, and where they are in it."""
+    ebook = _ebook_by_id(request, ebook_id)
+    annotations = EbookAnnotation.objects.filter(user=request.user, ebook=ebook).order_by(
+        'start_sentence', 'start_offset', 'end_sentence', 'end_offset', 'created_at_ms', 'id',
+    )
+    return JsonResponse({
+        'annotations': [annotation_dto(a) for a in annotations],
+        'reading': reading_dto(EbookReading.objects.filter(user=request.user, ebook=ebook).first()),
+    })
+
+
+@api_view('PUT', 'DELETE')
+def ebook_annotation(request, ebook_id, annotation_id):
+    """Add, change or remove one. The answer to a change is what is stored,
+    which is another device's when that is newer."""
+    if request.method == 'DELETE':
+        with transaction.atomic():
+            ebook = _locked_ebook(request, ebook_id)
+            EbookAnnotation.objects.filter(user=request.user, ebook=ebook, uuid=annotation_id).delete()
+        return JsonResponse({'status': 'success'})
+
+    fields = _annotation_fields(request.data)
+    with transaction.atomic():
+        ebook = _locked_ebook(request, ebook_id)
+        mine = EbookAnnotation.objects.filter(user=request.user, ebook=ebook)
+        same = mine.filter(uuid=annotation_id)
+        if not same.exists() and mine.count() >= MAX_ANNOTATIONS:
+            raise ApiError(400, f'A book can have at most {MAX_ANNOTATIONS} highlights, notes and bookmarks.')
+        annotation = _save_newest(same, fields, 'updated_at_ms', {'user': request.user, 'ebook': ebook, 'uuid': annotation_id})
+    return JsonResponse({'annotation': annotation_dto(annotation)})
+
+
+@api_view('PUT')
+def ebook_reading(request, ebook_id):
+    """Where the user is in the book now. The answer is what is stored."""
+    data = request.data
+    fields = {
+        'document': _count(data.get('document')),
+        'sentence': _count(data.get('sentence')),
+        'following': data.get('following'),
+        'recorded_at_ms': _time_ms(data.get('recorded_at_ms')),
+    }
+    errors = {name: ['Enter a whole number.'] for name, value in fields.items() if value is None}
+    if not isinstance(fields['following'], bool):
+        errors['following'] = ['Expected true or false.']
+    if errors:
+        raise validation_error(errors)
+    with transaction.atomic():
+        ebook = _locked_ebook(request, ebook_id)
+        mine = EbookReading.objects.filter(user=request.user, ebook=ebook)
+        reading = _save_newest(mine, fields, 'recorded_at_ms', {'user': request.user, 'ebook': ebook})
+    return JsonResponse({'reading': reading_dto(reading)})
 
 
 # --- Playback and cross-device sync ---

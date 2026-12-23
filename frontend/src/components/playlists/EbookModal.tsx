@@ -184,7 +184,7 @@ export default function EbookModal({ playlist, onHide, onChange }: Props) {
   };
 
   const remove = async () => {
-    if (!window.confirm('Remove this EPUB?')) return;
+    if (!window.confirm("Remove this EPUB? Everyone's highlights and notes in it are deleted too.")) return;
     setBusy(true);
     try {
       await deleteEbook(id!);

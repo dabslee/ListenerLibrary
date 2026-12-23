@@ -193,7 +193,8 @@ class PlaylistItem(models.Model):
 
 class Ebook(models.Model):
     """The book an audiobook playlist is a recording of, to read along in.
-    Uploading another one replaces the row, so what a row holds never changes."""
+    Uploading another one replaces the row. What a row holds only changes when
+    the file is read in a new way (readalong.current_content)."""
     playlist = models.OneToOneField(Playlist, on_delete=models.CASCADE, related_name='ebook')
     file = models.FileField(upload_to='ebooks/')
     file_size = models.BigIntegerField(default=0)
@@ -232,6 +233,53 @@ class EbookSync(models.Model):
 
     def __str__(self):
         return f"{self.track.name} in {self.ebook}"
+
+
+class EbookAnnotation(models.Model):
+    """Something a reader marked in a book: only they see it. Its places are
+    sentence numbers (player/epub.py) and characters into the sentence, so a
+    book that is replaced takes its notes along (player/booknotes.py)."""
+    KIND_CHOICES = (('highlight', 'Highlight'), ('bookmark', 'Bookmark'))
+    COLOR_CHOICES = (('yellow', 'Yellow'), ('blue', 'Blue'), ('pink', 'Pink'), ('orange', 'Orange'))
+    user = models.ForeignKey(User, on_delete=models.CASCADE)
+    ebook = models.ForeignKey(Ebook, on_delete=models.CASCADE, related_name='annotations')
+    # Made by the app, so that saving it twice is harmless.
+    uuid = models.UUIDField()
+    kind = models.CharField(max_length=10, choices=KIND_CHOICES)
+    start_sentence = models.PositiveIntegerField()
+    start_offset = models.PositiveIntegerField()
+    end_sentence = models.PositiveIntegerField()
+    end_offset = models.PositiveIntegerField()
+    color = models.CharField(max_length=10, choices=COLOR_CHOICES)
+    note = models.TextField(blank=True)
+    text = models.TextField(blank=True)
+    # When the device says it was; the newest change counts.
+    created_at_ms = models.BigIntegerField()
+    updated_at_ms = models.BigIntegerField()
+
+    class Meta:
+        unique_together = ('user', 'ebook', 'uuid')
+
+    def __str__(self):
+        return f"{self.user.username}'s {self.kind} in {self.ebook}"
+
+
+class EbookReading(models.Model):
+    """Where a reader is in a book."""
+    user = models.ForeignKey(User, on_delete=models.CASCADE)
+    ebook = models.ForeignKey(Ebook, on_delete=models.CASCADE, related_name='readings')
+    # A document with only a picture has no sentences: `sentence` is the first after it.
+    document = models.PositiveIntegerField()
+    sentence = models.PositiveIntegerField()
+    # The book was following the audio, so the audio says where they are.
+    following = models.BooleanField(default=False)
+    recorded_at_ms = models.BigIntegerField()
+
+    class Meta:
+        unique_together = ('user', 'ebook')
+
+    def __str__(self):
+        return f"{self.user.username} in {self.ebook}"
 
 
 class UserTrackLastPlayed(models.Model):

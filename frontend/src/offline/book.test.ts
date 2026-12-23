@@ -23,7 +23,7 @@ const server = vi.fn(async (url: string, _init?: RequestInit) => {
       waiting: book?.waiting ?? [],
     });
   }
-  if (url.endsWith('/content/')) return Response.json({ files: FILES });
+  if (url.endsWith('/content/')) return Response.json({ files: FILES, contents: [] });
   return url.endsWith('/files/1/') ? new Response('', { status: 404 }) : new Response('picture');
 });
 
@@ -55,6 +55,25 @@ describe('a book saved for offline', () => {
     await saveBook(3);
     expect(server.mock.calls.map(([url]) => url)).toEqual([syncOf(3), '/api/ebooks/7/files/1/']);
     expect((await stored.get(syncOf(3))!.clone().json()).tracks).toHaveLength(2);
+  });
+
+  it('gets the table of contents that an older version of the app saved it without', async () => {
+    await saveBook(3);
+    const url = '/api/ebooks/7/content/';
+    const old = { files: FILES, documents: [] };
+    stored.set(url, Response.json(old));
+    server.mockClear();
+    server.mockImplementationOnce(server.getMockImplementation()!).mockRejectedValueOnce(new TypeError('offline'));
+    await expect(saveBook(3)).rejects.toThrow('offline');
+    expect(await stored.get(url)!.clone().json()).toEqual(old);
+
+    await saveBook(3);
+    // Past the service worker, which would answer with the saved one.
+    expect(server.mock.calls.at(-2)).toEqual([url, expect.objectContaining({ cache: 'reload' })]);
+    expect((await stored.get(url)!.clone().json()).contents).toEqual([]);
+    server.mockClear();
+    await saveBook(3);
+    expect(server.mock.calls.map(([asked]) => asked)).not.toContain(url);
   });
 
   it('is replaced by another one, also while the first is being saved', async () => {

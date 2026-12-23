@@ -6,15 +6,17 @@ import type { EbookContent, EbookCue, EbookSync } from '../api/types';
 import { scrollBehavior } from '../lib/focus';
 import { useFollow } from '../lib/useFollow';
 import { addFonts, drawPage, fitPages, type SentenceElements } from './bookPage';
-import { usePlayer, usePlayerTime } from './context';
+import { usePlayer } from './context';
+import { offerAudioJumpBack, PositionKeeper } from './jumpBack';
 import { pagesOf, sentenceAt, sentencePlaces } from './readalong';
+import { useScrubbing, useTextTime } from './scrub';
 import TranscriptBox from './TranscriptBox';
 import { matchesTerm } from './transcript';
 
-/** Follows playback, and reports the sentence only when it changes. */
+/** Follows playback and the seek bar, and reports the sentence only when it changes. */
 function SentenceWatcher({ cues, onChange }: { cues: readonly EbookCue[]; onChange: (sentence: number) => void }) {
-  const { position } = usePlayerTime();
-  const sentence = useMemo(() => sentenceAt(cues, position), [cues, position]);
+  const { time } = useTextTime();
+  const sentence = useMemo(() => sentenceAt(cues, time), [cues, time]);
   useLayoutEffect(() => onChange(sentence), [sentence, onChange]);
   return null;
 }
@@ -43,11 +45,14 @@ export default function BookView({ trackId, content, sync }: { trackId: number; 
   /** The sentences on the pages drawn. */
   const [sentences, setSentences] = useState<SentenceElements>(new Map());
   const [active, setActive] = useState(-1);
+  const position = useRef(0);
+  const scrubbing = useScrubbing();
   const follow = useFollow(
     // Not before there is something to scroll to.
     sentences.has(active) ? active : -1,
     (behavior) => scrollToSentence(contentRef.current, sentences.get(active), behavior),
     () => contentRef.current?.scrollTop ?? 0,
+    scrubbing,
   );
   const { setFollowing, catchUp } = follow;
 
@@ -67,6 +72,11 @@ export default function BookView({ trackId, content, sync }: { trackId: number; 
         const host = document.createElement('div');
         box.append(host);
         drawPage(host, page, content, found);
+        // Links lead elsewhere in the book, which is for the e-reader: here they are text.
+        for (const link of host.shadowRoot?.querySelectorAll('a[data-to]') ?? []) {
+          link.removeAttribute('data-to');
+          link.removeAttribute('data-note');
+        }
         return box;
       }),
     );
@@ -113,7 +123,9 @@ export default function BookView({ trackId, content, sync }: { trackId: number; 
       if (number === undefined) return;
       const sentence = Number(number);
       const start = cues.find((cue) => cue[0] === sentence)?.[1];
+      const from = { trackId, position: position.current };
       if (start !== undefined) {
+        offerAudioJumpBack(from, { trackId, position: start });
         seek(start);
         play();
       } else {
@@ -121,11 +133,12 @@ export default function BookView({ trackId, content, sync }: { trackId: number; 
         const place = places.get(sentence);
         const index = place ? queue.findIndex((t) => t.id === place.trackId) : -1;
         if (!place || index < 0 || !playlist || currentTrack?.id === place.trackId) return;
+        offerAudioJumpBack(from, { trackId: place.trackId, position: place.start });
         playPlaylist(playlist, queue, index, { position: place.start, exactPosition: true });
       }
       setFollowing(true);
     },
-    [cues, places, seek, play, playPlaylist, playlist, queue, currentTrack, setFollowing],
+    [cues, places, trackId, seek, play, playPlaylist, playlist, queue, currentTrack, setFollowing],
   );
 
   // --- Search: the text stays whole, and Enter goes from match to match ---
@@ -162,6 +175,7 @@ export default function BookView({ trackId, content, sync }: { trackId: number; 
       follow={follow}
       isCurrent={(el) => el.dataset.s === String(active)}
     >
+      <PositionKeeper at={position} />
       <SentenceWatcher cues={cues} onChange={setActive} />
       <div
         ref={pagesRef}

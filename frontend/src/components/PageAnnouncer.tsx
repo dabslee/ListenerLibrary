@@ -22,7 +22,7 @@ export default function PageAnnouncer() {
   const location = useLocation();
   const { pathname } = location;
   // The player's own, not that of the page it covers.
-  const mainOf = pageUnder(location).covered ? 'main.focus' : 'main';
+  const mainOf = pageUnder(location).covered ? 'main.focus, main.reader' : 'main';
   const [name, setName] = useState('');
   const first = useRef(pathname);
 
@@ -31,12 +31,15 @@ export default function PageAnnouncer() {
     const observer = new MutationObserver(read);
     let main: Element | null = null;
     function read() {
-      if (!main) {
+      if (!main?.isConnected) {
         main = document.querySelector(mainOf);
-        // The full-screen player's comes once the login is checked.
+        // The full-screen player's comes once the login is checked, and
+        // makes way for the e-reader's.
         observer.disconnect();
-        if (main) observer.observe(main, { subtree: true, childList: true, characterData: true });
-        else observer.observe(document.body, { subtree: true, childList: true });
+        if (main) {
+          observer.observe(main, { subtree: true, childList: true, characterData: true });
+          if (main.parentElement) observer.observe(main.parentElement, { childList: true });
+        } else observer.observe(document.body, { subtree: true, childList: true });
       }
       const heading = main ? headingOf(main) : '';
       setPageTitle(heading);

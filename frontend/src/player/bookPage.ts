@@ -47,8 +47,17 @@ function withText(css: string): HTMLStyleElement {
 /** Sentence number -> the elements its text is in (more than one when part of it is in italics, say). */
 export type SentenceElements = Map<number, HTMLElement[]>;
 
+/** How a page is drawn elsewhere than in the transcript box. */
+export interface PageLook {
+  /** CSS before the book's own styles, and after them. */
+  before: string;
+  after: string;
+  /** What becomes of the book's own CSS: a style sheet, or what is in a `style` attribute. */
+  rewrite: (css: string) => string;
+}
+
 /** Draw `page` in `host`, and add its sentences to `sentences`. */
-export function drawPage(host: HTMLElement, page: EbookDocument, book: EbookContent, sentences: SentenceElements): void {
+export function drawPage(host: HTMLElement, page: EbookDocument, book: EbookContent, sentences: SentenceElements, look?: PageLook): void {
   const template = document.createElement('template');
   template.innerHTML = page.html;
   for (const img of template.content.querySelectorAll<HTMLImageElement>('img[data-file]')) {
@@ -58,9 +67,20 @@ export function drawPage(host: HTMLElement, page: EbookDocument, book: EbookCont
   const body = withAttributes('body', page.body);
   body.append(document.importNode(template.content, true));
   root.append(body);
+  if (look) {
+    for (const el of [root, ...root.querySelectorAll('[style]')]) {
+      const style = el.getAttribute('style');
+      if (style) el.setAttribute('style', look.rewrite(style));
+    }
+  }
   body.addEventListener('load', (e) => fitPicture(e.target as HTMLImageElement), true);
   const shadow = host.shadowRoot ?? host.attachShadow({ mode: 'open' });
-  shadow.replaceChildren(withText(BEFORE), ...page.styles.map((n) => withText(book.styles[n])), withText(AFTER), root);
+  shadow.replaceChildren(
+    withText(look?.before ?? BEFORE),
+    ...page.styles.map((n) => withText(look ? look.rewrite(book.styles[n]) : book.styles[n])),
+    withText(look?.after ?? AFTER),
+    root,
+  );
   for (const el of body.querySelectorAll<HTMLElement>('[data-s]')) {
     const number = Number(el.dataset.s);
     const others = sentences.get(number);

@@ -3,19 +3,28 @@
 An EPUB is a zip of web pages written by a stranger, and the player shows them
 on this site's origin. So a page is never passed on as it is: it is taken
 apart and written again with only the tags and attributes that are known to be
-harmless (TAGS, ATTRIBUTES). There are no scripts, event handlers, links,
-forms or frames in what comes out, and the CSS goes through player/epub_css.py.
+harmless (TAGS, ATTRIBUTES). There are no scripts, event handlers, forms or
+frames in what comes out, no addresses either, and the CSS goes through
+player/epub_css.py. All that is left of a link is which place in the book it
+leads to, if it does.
 
 A parsed book is JSON (stored in EbookContent.data):
 
     {'documents': [{'html': str,         sentences are in <x-s data-s="number">,
-                                         pictures have data-file="number"
+                                         pictures have data-file="number", and links
+                                         data-to="document's index#id" ("3#": its start)
+                                         and data-note="" for a footnote's number
                     'root': {...},       the attributes of its <html>
                     'body': {...},       and <body>
                     'styles': [int],     its style sheets, in order
                     'first': int,        the number of its first sentence
                     'sentences': [str]}, ...],
      'chapters': [int, ...],             the first sentence of each chapter
+     'contents': [{'title': str,         the book's own table of contents: a line,
+                   'level': int,         how deep it is (0 and up),
+                   'document': int,      the index of the document it leads to,
+                   'sentence': int},     and the first sentence there (that of the
+                  ...],                  next document when nothing comes after it)
      'styles': [str, ...],               the style sheets
      'fonts': [{'family', 'file', 'weight'?, 'style'?, 'stretch'?, 'unicode-range'?}, ...]}
 
@@ -23,6 +32,9 @@ and next to it, in Ebook.files, the pictures and fonts, whose numbers are their
 place in the list:
 
     [{'path': str, 'scrambled'?: [method, key]}, ...]
+
+Books stored by an older version have no 'contents' and no links, until
+readalong.current_content reads them again.
 
 Sentences are numbered through the whole book. player/align.py finds when each
 is read aloud. They have a tag of their own so that a book's rules for its
@@ -55,6 +67,12 @@ MAX_TEXT_BYTES = 25 * 1024 * 1024
 MAX_READ_BYTES = 150 * 1024 * 1024
 # A few times what the longest books have. Each takes memory.
 MAX_SENTENCES = 300_000
+# Links to other places in the book; more are only text. Each takes memory, too.
+MAX_LINKS = 200_000
+# Of the table of contents.
+MAX_CONTENTS = 5000
+MAX_TITLE = 300
+MAX_LEVEL = 10
 MAX_STYLE_BYTES = 3 * 1024 * 1024
 MAX_FILE_BYTES = 20 * 1024 * 1024
 # For reading a book. Real ones take a few seconds, but a small file made for it
@@ -209,7 +227,8 @@ def _join(base, href):
     path, _, fragment = (href or '').partition('#')
     path = unquote(path)
     full = posixpath.normpath(posixpath.join(posixpath.dirname(base), path)) if path else base
-    return full, unquote(fragment)
+    # %00 is a NUL, which Postgres can't store.
+    return full, unquote(fragment).replace('\0', '')
 
 
 # What browsers read as Windows-1252, because it mostly is.
@@ -292,6 +311,9 @@ DROPPED_TAGS = {
 UNSPOKEN_TAGS = {'rt', 'rp'}
 # A footnote's number or symbol.
 NOTE = re.compile(r'\s*(?:\d{1,4}|[*†‡§¶]{1,4}|[\[(]\s*(?:\d{1,4}|[a-z*†‡§¶])\s*[\])])\s*')
+NOTE_KINDS = {'noteref', 'doc-noteref'}
+# The start of an address that isn't a file next to the page: "http:", "javascript:", "//".
+ELSEWHERE = re.compile(r'[a-z][a-z0-9+.-]*:|[/\\]{2}', re.I)
 VOID_TAGS = {'area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input', 'link', 'meta', 'source', 'track', 'wbr', 'image'}
 
 
@@ -316,16 +338,19 @@ def _markup(attrs):
 
 class _DocumentParser(HTMLParser):
     """Writes a document again as harmless HTML (see the top of this file), its
-    sentences numbered from `first`."""
+    sentences numbered from `first`. `add_image` and `find_link` say what a
+    picture or link in the file `path` leads to, or None."""
 
-    def __init__(self, path, first, add_image, styles):
+    def __init__(self, path, first, add_image, find_link, styles):
         super().__init__(convert_charrefs=True)
-        self.path, self.first, self.add_image, self.book_styles = path, first, add_image, styles
+        self.path, self.first, self.add_image, self.find_link, self.book_styles = path, first, add_image, find_link, styles
         self.out = []  # pieces of HTML; None for text whose sentences aren't known yet
+        self.links = []  # [index in out, path, id, whether it is a footnote's number]
         self.run = []  # (index in out or None, text) of the block being read
         self.sentences = []
         self.anchors = {}  # id -> the sentence it is at
-        self.stack = []  # (tag, written, dropped, unspoken, run, length of run) of the open tags
+        # (tag, written, dropped, unspoken, is a footnote's number, run, length of run, number of links) of the open tags
+        self.stack = []
         self.open = Counter()  # tag -> how many are
         self.dropping = 0
         self.unspoken = 0
@@ -398,8 +423,10 @@ class _DocumentParser(HTMLParser):
         dropped = tag in DROPPED_TAGS or 'hidden' in attrs
         # Page numbers of the printed book, and numbers of footnotes.
         kinds = f"{attrs.get('epub:type') or ''} {attrs.get('role') or ''}".split()
-        unspoken = tag in UNSPOKEN_TAGS or not {'pagebreak', 'doc-pagebreak', 'noteref', 'doc-noteref'}.isdisjoint(kinds)
+        is_note = not NOTE_KINDS.isdisjoint(kinds)
+        unspoken = tag in UNSPOKEN_TAGS or is_note or not {'pagebreak', 'doc-pagebreak'}.isdisjoint(kinds)
         written = False
+        links = len(self.links)
         if not self.dropping and not dropped:
             for name in (attrs.get('id'), attrs.get('name') if tag == 'a' else None):
                 if name:
@@ -407,7 +434,14 @@ class _DocumentParser(HTMLParser):
             if tag in ('img', 'image'):
                 self._add_image(tag, attrs)
             elif tag in TAGS:
-                self.out.append(f'<{tag}{_markup(_attributes(attrs, self.book_styles))}>')
+                kept = _attributes(attrs, self.book_styles)
+                if tag == 'a':
+                    if attrs.get('name') and not kept.get('id'):  # the old way to mark a place
+                        kept['id'] = attrs['name']
+                    found = self.find_link(self.path, attrs.get('href'))
+                    if found:
+                        self.links.append([len(self.out), *found, False])
+                self.out.append(f'<{tag}{_markup(kept)}>')
                 written = True
                 if tag == 'br':
                     self.run.append((None, '\n'))
@@ -417,7 +451,7 @@ class _DocumentParser(HTMLParser):
         if tag not in VOID_TAGS:
             if len(self.stack) >= MAX_DEPTH:
                 raise EpubError('This EPUB is damaged.')
-            self.stack.append((tag, written, dropped, unspoken, self.run, len(self.run)))
+            self.stack.append((tag, written, dropped, unspoken, is_note, self.run, len(self.run), links))
             self.open[tag] += 1
             self.dropping += dropped
             self.unspoken += unspoken
@@ -442,10 +476,16 @@ class _DocumentParser(HTMLParser):
         if tag in BLOCK_TAGS and not self.dropping:
             self.flush()
         while self.stack:
-            closed, written, dropped, unspoken, run, length = self.stack.pop()
+            closed, written, dropped, unspoken, is_note, run, length, links = self.stack.pop()
             self.open[closed] -= 1
-            if closed in ('a', 'sup') and run is self.run:
-                self._leave_out_note(closed, length)
+            if closed in ('a', 'sup') and run is self.run and self._leave_out_note(closed, length):
+                # At the start of a paragraph it is the note itself, with a link back.
+                if any(piece.strip() for _, piece in self.run):
+                    is_note = True
+                    links = self._links_around(links)
+            if is_note:
+                for link in self.links[links:]:
+                    link[3] = True
             self.dropping -= dropped
             self.unspoken -= unspoken
             if written:
@@ -455,18 +495,28 @@ class _DocumentParser(HTMLParser):
 
     def _leave_out_note(self, tag, start):
         """Don't take the text since `start` for spoken when it is the number of
-        a footnote, which many books don't mark as such."""
+        a footnote, which many books don't mark as such. Returns whether it is."""
         text = ''.join(piece for _, piece in self.run[start:])
         if not NOTE.fullmatch(text):
-            return
+            return False
         before = self.run[start - 1][1][-1:] if start else ''
         # Not 10<sup>6</sup>, "see page <a>12</a>" or a linked chapter number.
         if before.isdigit() or (tag == 'a' and text.strip().isdigit() and (not before or before.isspace())):
-            return
+            return False
         for index, _ in self.run[start:]:
             if index is not None:
                 self.out[index] = escape(self.out[index], quote=False)
         del self.run[start:]
+        return True
+
+    def _links_around(self, links):
+        """The number of links before the tags that were opened since the last
+        text, as in <a><sup>, given that before the innermost."""
+        for *_, run, length, before in reversed(self.stack):
+            if run is not self.run or length != len(run):
+                break
+            links = before
+        return links
 
     def handle_data(self, data):
         if self.css is not None:
@@ -485,9 +535,33 @@ class _DocumentParser(HTMLParser):
         while self.stack:
             self.handle_endtag(self.stack[-1][0])
         return {
-            'html': ''.join(self.out), 'root': self.root, 'body': self.body, 'styles': list(self.styles),
+            'html': self._pieces(), 'root': self.root, 'body': self.body, 'styles': list(self.styles),
             'first': self.first, 'sentences': self.sentences,
         }
+
+    def _pieces(self):
+        """The HTML, cut where each link's data-to goes: [html, link, html, ...].
+        The documents after this one have no index yet. A mark in the text would
+        have to be one that no book can have in it."""
+        pieces, start = [], 0
+        for index, path, name, is_note in self.links:
+            tag = self.out[index]
+            pieces += [''.join(self.out[start:index]) + tag[:-1], (path, name, is_note)]
+            self.out[index], start = tag[-1], index
+        return [*pieces, ''.join(self.out[start:])]
+
+
+def _linked(pieces, indexes):
+    """The HTML of _pieces. `indexes`: a document's path -> its index."""
+    out = []
+    for piece in pieces:
+        if isinstance(piece, tuple):
+            path, name, is_note = piece
+            if path not in indexes:  # not a page
+                continue
+            piece = _markup({'data-to': f'{indexes[path]}#{name}', **({'data-note': ''} if is_note else {})})
+        out.append(piece)
+    return ''.join(out)
 
 
 # --- Sentences ---
@@ -712,10 +786,25 @@ def _parse_epub(file):
             data = _read(archive, path, MAX_STYLE_BYTES)
             return _decode(data) if data else None
 
+        link_count = 0
+
+        def find_link(base, href):
+            """(path, id) of the place in the book a link leads to, or None."""
+            nonlocal link_count
+            href = (href or '').strip()
+            if not href or ELSEWHERE.match(href) or link_count >= MAX_LINKS:
+                return None
+            path, name = _join(base, href)
+            path = archive.find(path)
+            if path not in spine:
+                return None
+            link_count += 1
+            return path, name
+
         styles = BookStyles(
             read_style, lambda base, href: _join(base, href)[0], lambda path: add_file(path, FONT_TYPES), archive.check_time,
         )
-        documents, starts, anchors, total, sentence_count = [], {}, {}, 0, 0
+        documents, indexes, anchors, total, sentence_count = [], {}, {}, 0, 0
         for path in spine:
             data = _read(archive, path, MAX_DOCUMENT_BYTES)
             if data is None:
@@ -723,19 +812,33 @@ def _parse_epub(file):
             total += len(data)
             if total > MAX_TEXT_BYTES:
                 raise EpubError('This book is too long.')
-            parser = _DocumentParser(path, sentence_count, lambda base, src: add_file(_join(base, src)[0], IMAGE_TYPES), styles)
+            parser = _DocumentParser(
+                path, sentence_count, lambda base, src: add_file(_join(base, src)[0], IMAGE_TYPES), find_link, styles,
+            )
             parser.feed(_html(data))
             document = parser.finish()
             if not parser.is_page:
                 continue
-            starts[path] = sentence_count
+            indexes[path] = len(documents)
             for name, sentence in parser.anchors.items():
                 anchors[path, name] = sentence
             sentence_count += len(document['sentences'])
             documents.append(document)
 
-        contents = _contents(archive, opf_path, opf, manifest)
-        chapters = {anchors.get((archive.find(path), fragment), starts.get(archive.find(path))) for _, _, path, fragment in contents}
+        for document in documents:
+            archive.check_time()
+            document['html'] = _linked(document['html'], indexes)
+
+        contents = []
+        for title, level, path, name in _contents(archive, opf_path, opf, manifest):
+            archive.check_time()
+            path = archive.find(path)
+            if path in indexes:
+                contents.append({
+                    'title': title, 'level': min(level, MAX_LEVEL), 'document': indexes[path],
+                    'sentence': anchors.get((path, name), documents[indexes[path]]['first']),
+                })
+        chapters = {entry['sentence'] for entry in contents}
         scrambled = {archive.find(path): how for path, how in _scrambled(archive, opf).items()}
 
     if not sentence_count:
@@ -743,9 +846,8 @@ def _parse_epub(file):
 
     # Chapters start where the table of contents says. Converters cut long
     # chapters into several files, so files only count when it is missing.
-    chapters -= {None}
     if len(chapters) < 2:
-        chapters |= set(starts.values())
+        chapters |= {document['first'] for document in documents}
 
     def metadata(name):
         return next((' '.join((e.text or '').split()) for e in _all(opf, name) if (e.text or '').strip()), '')[:255]
@@ -757,6 +859,7 @@ def _parse_epub(file):
         'content': {
             'documents': documents,
             'chapters': sorted(n for n in chapters | {0} if n < sentence_count),
+            'contents': [{**entry, 'title': entry['title'][:MAX_TITLE]} for entry in contents if entry['title']][:MAX_CONTENTS],
             'styles': styles.sheets,
             'fonts': styles.fonts,
         },

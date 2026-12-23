@@ -2,7 +2,7 @@
 // QueueList is shown in a side panel (QueuePanel, from the player bar) and in
 // the full-screen player.
 
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { Offcanvas } from 'react-bootstrap';
 import { Link } from 'react-router';
 import CoverArt from '../components/CoverArt';
@@ -10,6 +10,7 @@ import { NowPlayingBars } from '../components/tracks/NowPlaying';
 import { focusIfLost } from '../lib/focus';
 import { formatTime } from '../lib/format';
 import { usePlayer, type PlayableTrack } from './context';
+import { offerAudioJumpBack, PositionKeeper } from './jumpBack';
 import { cleanIconUrl } from './logic';
 
 /** Rows shown at first, and added by "Show more" (a playlist can be very long). */
@@ -59,11 +60,19 @@ export function QueueList({ chapters = false }: { chapters?: boolean }) {
   const { currentTrack, playlist, queue, queueIndex, upNext, isPlaying, jumpTo, togglePlay, removeFromUpNext, clearUpNext } =
     usePlayer();
   const [limit, setLimit] = useState(PAGE);
+  const position = useRef(0);
   const remove = (i: number) => {
     removeFromUpNext(i);
     focusIfLost('.queue-list button');
   };
   if (!currentTrack) return <p className="text-muted p-2">Nothing playing</p>;
+
+  // Picking another chapter of a book offers the way back to where the listener was.
+  const goTo = (index: number, list: 'queue' | 'upNext') => {
+    const to = (list === 'upNext' ? upNext : queue)[index];
+    if (currentTrack.type === 'audiobook') offerAudioJumpBack({ trackId: currentTrack.id, position: position.current }, { trackId: to.id, position: 0 });
+    jumpTo(index, list);
+  };
 
   // While a hand-queued track plays, the playlist waits at queueIndex.
   const inQueue = queue[queueIndex]?.id === currentTrack.id;
@@ -73,6 +82,7 @@ export function QueueList({ chapters = false }: { chapters?: boolean }) {
 
   return (
     <>
+      <PositionKeeper at={position} />
       {!chapters && (
         <>
           <h3 className="queue-heading">Now playing</h3>
@@ -91,7 +101,7 @@ export function QueueList({ chapters = false }: { chapters?: boolean }) {
           </div>
           <ul className="queue-list">
             {upNext.map((track, i) => (
-              <QueueRow key={`${track.id}-${i}`} track={track} onClick={() => jumpTo(i, 'upNext')} onRemove={() => remove(i)} />
+              <QueueRow key={`${track.id}-${i}`} track={track} onClick={() => goTo(i, 'upNext')} onRemove={() => remove(i)} />
             ))}
           </ul>
         </>
@@ -123,7 +133,7 @@ export function QueueList({ chapters = false }: { chapters?: boolean }) {
                   index={track.type === 'audiobook' ? index : undefined}
                   current={current}
                   isPlaying={isPlaying}
-                  onClick={() => (current ? togglePlay() : jumpTo(index))}
+                  onClick={() => (current ? togglePlay() : goTo(index, 'queue'))}
                 />
               );
             })}

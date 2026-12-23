@@ -4,10 +4,17 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as endpoints from '../api/endpoints';
 import type { EbookContent, EbookDocument, EbookSync, TranscriptSegment } from '../api/types';
 import FocusPlayerPage from '../pages/FocusPlayerPage';
+import { reloadReaderPrefs } from '../reader/prefs';
+import { endJumpBack, getJumpBack } from './jumpBack';
 import { forgetPlayerText, loadBook, loadTranscript } from './playerText';
 import { pagesOf, sentenceAt, sentencePlaces } from './readalong';
+import { setScrub } from './scrub';
 
-const mocks = vi.hoisted(() => ({ player: {} as Record<string, unknown>, time: { position: 0, duration: 100 } }));
+const mocks = vi.hoisted(() => ({
+  player: {} as Record<string, unknown>,
+  time: { position: 0, duration: 100 },
+  reader: { mounts: 0, crash: false },
+}));
 vi.mock('../api/endpoints', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../api/endpoints')>()),
   getEbookContent: vi.fn(),
@@ -25,6 +32,22 @@ vi.mock('./Controls', () => ({
   RemoteDeviceNote: () => null, SeekBar: () => null, SpeedSelect: () => null, Transport: () => null, useSleepActive: () => false,
 }));
 vi.mock('./Queue', () => ({ QueueList: () => <p>the queue</p> }));
+vi.mock('../reader/ReaderView', async () => {
+  const { useEffect } = await import('react');
+  return {
+    default: ({ content, sync, onClose, onLeave }: Parameters<typeof import('../reader/ReaderView').default>[0]) => {
+      useEffect(() => void mocks.reader.mounts++, []);
+      if (mocks.reader.crash) throw new Error('crash');
+      return (
+        <main tabIndex={-1}>
+          <p>reading {content.id} with {sync.tracks.length} tracks</p>
+          <button onClick={onClose}>close</button>
+          <button onClick={onLeave}>leave</button>
+        </main>
+      );
+    },
+  };
+});
 vi.mock('../components/AppModals', () => ({ useAppModals: () => ({}) }));
 vi.mock('../components/AppBackground', () => ({ default: () => null }));
 vi.mock('../offline/OfflineBanner', () => ({ OfflineNotice: () => null, default: () => null }));
@@ -87,6 +110,11 @@ describe('the transcript box', () => {
   afterEach(() => {
     cleanup();
     forgetPlayerText();
+    setScrub(null);
+    endJumpBack();
+    localStorage.clear();
+    reloadReaderPrefs();
+    mocks.reader = { mounts: 0, crash: false };
     vi.clearAllMocks();
     vi.useRealTimers();
   });
@@ -251,5 +279,153 @@ describe('the transcript box', () => {
     vi.mocked(endpoints.getEbookSync).mockResolvedValue(sync());
     await act(() => vi.advanceTimersByTimeAsync(20_000));
     expect(now()).toEqual(['It was ', 'late', '.']);
+  });
+
+  it('goes along with the seek bar, at once, also after the listener scrolled away', async () => {
+    open();
+    await waitFor(() => expect(now()).toEqual(['It was ', 'late', '.']));
+    const scrollTo = vi.mocked(Element.prototype.scrollTo);
+    const box = document.getElementById('transcript-content')!;
+    fireEvent.wheel(box);
+    box.scrollTop = 300;
+    fireEvent.scroll(box);
+    expect(screen.getByText('Jump to current line')).toBeTruthy();
+
+    scrollTo.mockClear();
+    act(() => setScrub(9));
+    expect(now()).toEqual(['Rain fell.']);
+    expect(screen.queryByText('Jump to current line')).toBeNull();
+    expect(scrollTo).toHaveBeenCalled();
+    act(() => setScrub(2));
+    expect(now()).toEqual(['One']);
+    expect(scrollTo.mock.calls.every(([options]) => (options as ScrollToOptions).behavior === 'auto')).toBe(true);
+    // The scrolling that goes on after a finger lifted, and what it was moved by itself.
+    box.scrollTop = 900;
+    fireEvent.wheel(box);
+    fireEvent.scroll(box);
+    expect(screen.queryByText('Jump to current line')).toBeNull();
+    act(() => setScrub(null));
+    expect(now()).toEqual(['It was ', 'late', '.']);
+  });
+
+  it('goes along with the seek bar in a transcript, up to before its first line', async () => {
+    vi.mocked(endpoints.getEbookSync).mockResolvedValue({ id: null, tracks: [], waiting: [] });
+    const lines = ['first line', 'second line', 'third line'].map((text, i) => ({ start: 2 + i * 10, end: 12 + i * 10, text }));
+    vi.mocked(endpoints.getTranscriptSegments).mockResolvedValue({ status: 'success', transcript: lines } as never);
+    open();
+    const third = await screen.findByText('third line');
+    const scrollTo = vi.mocked(Element.prototype.scrollTo);
+    act(() => setScrub(25));
+    expect(third.className).toContain('active');
+    expect(scrollTo).toHaveBeenLastCalledWith(expect.objectContaining({ behavior: 'auto' }));
+    scrollTo.mockClear();
+    act(() => setScrub(0));
+    expect(document.querySelector('.transcript-line.active')).toBeNull();
+    expect(scrollTo).toHaveBeenLastCalledWith(expect.objectContaining({ behavior: 'auto' }));
+  });
+
+  it('offers the way back from a sentence', async () => {
+    open();
+    await waitFor(() => expect(now()).not.toEqual([]));
+    // Less than five seconds away.
+    fireEvent.click(all('i > [data-s="2"]')[0], { composed: true });
+    expect(getJumpBack()).toBeNull();
+    fireEvent.click(all('[data-s="4"]')[0], { composed: true });
+    expect(getJumpBack()?.point).toEqual({ kind: 'audio', trackId: 10, position: 5 });
+    fireEvent.click(screen.getByRole('button', { name: 'Back to 0:05' }));
+    expect(mocks.player.seek).toHaveBeenLastCalledWith(5);
+  });
+
+  it('shows links as text', async () => {
+    vi.mocked(endpoints.getEbookContent).mockResolvedValue({
+      id: bookId, styles: [], fonts: [], files: 0,
+      documents: [page(1, 3, `<p>${text(1, 'One')} ${text(2, 'Two <a data-to="0#n" data-note="">1</a>')} ${text(3, 'Three')}</p>`)],
+    });
+    open();
+    await waitFor(() => expect(now()).toEqual(['Two 1']));
+    expect(all('a')).toHaveLength(1);
+    expect(all('[data-to], [data-note], a[href], a[tabindex]')).toHaveLength(0);
+  });
+
+  describe('the e-reader', () => {
+    const next = (view: ReturnType<typeof render>, track: number) => {
+      mocks.player = { ...mocks.player, currentTrack: queue[track], queueIndex: track };
+      view.rerender(<MemoryRouter><FocusPlayerPage /></MemoryRouter>);
+    };
+
+    it('takes the place of the player, and stays that way', async () => {
+      open();
+      fireEvent.click(await screen.findByRole('button', { name: 'Read the book' }));
+      expect(screen.getByText(`reading ${bookId} with 2 tracks`)).toBeTruthy();
+      expect(document.querySelectorAll('main')).toHaveLength(1);
+      expect(document.activeElement).toBe(document.querySelector('main'));
+      cleanup();
+      open();
+      expect(screen.getByText(/^reading/)).toBeTruthy();
+      fireEvent.click(screen.getByText('leave'));
+      expect(document.activeElement).toBe(document.querySelector('main.focus'));
+      expect(now()).toEqual(['It was ', 'late', '.']);
+    });
+
+    it('goes on with the next track, also when the book cannot be asked for again', async () => {
+      vi.spyOn(console, 'error').mockImplementation(() => {});
+      const view = open();
+      fireEvent.click(await screen.findByRole('button', { name: 'Read the book' }));
+      const main = document.querySelector('main');
+      let answer = (_: EbookSync) => {};
+      vi.mocked(endpoints.getEbookSync).mockReturnValue(new Promise((resolve) => (answer = resolve)));
+      next(view, 1);
+      await act(async () => {});
+      expect(document.querySelector('main')).toBe(main);
+      await act(async () => answer(sync({ tracks: sync().tracks.slice(1) })));
+      expect(screen.getByText(`reading ${bookId} with 1 tracks`)).toBeTruthy();
+      vi.mocked(endpoints.getEbookSync).mockRejectedValue(new Error('offline'));
+      next(view, 2);
+      await act(async () => {});
+      expect(document.querySelector('main')).toBe(main);
+      expect(mocks.reader.mounts).toBe(1);
+      expect(endpoints.getEbookContent).toHaveBeenCalledTimes(1);
+    });
+
+    it('is there before any track is lined up, while the transcript stays', async () => {
+      vi.mocked(endpoints.getEbookSync).mockResolvedValue(sync({ tracks: [] }));
+      open();
+      const button = await screen.findByRole('button', { name: 'Read the book' });
+      expect(screen.getByText('it was light')).toBeTruthy();
+      fireEvent.click(button);
+      expect(screen.getByText(`reading ${bookId} with 0 tracks`)).toBeTruthy();
+    });
+
+    it('asks again for a book that did not come', async () => {
+      vi.useFakeTimers();
+      vi.mocked(endpoints.getEbookSync).mockResolvedValue(sync({ tracks: [] }));
+      vi.mocked(endpoints.getEbookContent).mockRejectedValueOnce(new Error('offline'));
+      open();
+      await act(() => vi.advanceTimersByTimeAsync(0));
+      expect(screen.getByText('it was light')).toBeTruthy();
+      expect(screen.queryByRole('button', { name: 'Read the book' })).toBeNull();
+      await act(() => vi.advanceTimersByTimeAsync(20_000));
+      expect(screen.getByRole('button', { name: 'Read the book' })).toBeTruthy();
+    });
+
+    it('is not there without a book or a track', async () => {
+      localStorage.setItem('ll-reader', '{"view":"reader"}');
+      reloadReaderPrefs();
+      vi.mocked(endpoints.getEbookSync).mockResolvedValue({ id: null, tracks: [], waiting: [] });
+      const view = open();
+      await screen.findByText('it was light');
+      expect(screen.queryByRole('button', { name: 'Read the book' })).toBeNull();
+      mocks.player = { ...mocks.player, currentTrack: null };
+      view.rerender(<MemoryRouter><FocusPlayerPage /></MemoryRouter>);
+      expect(screen.getByText('No track selected')).toBeTruthy();
+    });
+
+    it('leads back to the player when it crashes', async () => {
+      vi.spyOn(console, 'error').mockImplementation(() => {});
+      mocks.reader.crash = true;
+      open();
+      fireEvent.click(await screen.findByRole('button', { name: 'Read the book' }));
+      expect(now()).toEqual(['It was ', 'late', '.']);
+    });
   });
 });

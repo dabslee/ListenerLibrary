@@ -376,10 +376,14 @@ export class PlayerEngine {
     else if (track && !isSpoken(track.type)) this.seek(0);
   };
 
-  jumpTo = (index: number, list: 'queue' | 'upNext' = 'queue'): void => {
+  jumpTo = (
+    index: number,
+    list: 'queue' | 'upNext' = 'queue',
+    { autoplay = true, ...opts }: Pick<PlayOptions, 'position' | 'exactPosition'> & { autoplay?: boolean } = {},
+  ): void => {
     if (list === 'upNext') {
       if (this.snap.upNext[index]) this.playUpNext(index);
-    } else if (this.q.queue[index]) this.stepTo(index);
+    } else if (this.q.queue[index]) this.stepTo(index, autoplay, opts);
   };
 
   enqueue = (track: PlayableTrack, where: 'next' | 'last'): void => {
@@ -714,12 +718,12 @@ export class PlayerEngine {
     return res;
   }
 
-  private stepTo(index: number, autoplay = true): void {
+  private stepTo(index: number, autoplay = true, opts: PlayOptions = {}): void {
     this.saveOutgoing();
     this.q = { ...this.q, index };
     this.update({ index, playingQueued: false });
     const track = this.q.queue[index];
-    this.startTrack(track, this.startPositionFor(track), autoplay);
+    this.startTrack(track, this.startPositionFor(track, opts), autoplay);
   }
 
   /** A user-chosen track: take over from any remote device and play it. */

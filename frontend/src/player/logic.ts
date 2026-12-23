@@ -65,7 +65,8 @@ export function restartIfEnded(position: number, duration: number): number {
 /**
  * Where a track starts when the user plays it. `override` is the locally
  * captured podcast progress, fresher than what the page was rendered with;
- * `exact` skips it (deliberate seeks such as a transcript search hit).
+ * `exact` skips it (deliberate seeks such as a transcript search hit), and
+ * leads to the last seconds, too, as seeking within a track does.
  */
 export function resolveStartPosition(
   track: Pick<PlayableTrack, 'type' | 'duration' | 'position'>,
@@ -73,6 +74,7 @@ export function resolveStartPosition(
 ): number {
   let position = opts.position ?? track.position ?? 0;
   if (!opts.exact && isSpoken(track.type) && opts.override != null) position = opts.override;
+  if (opts.exact && opts.position != null && isFinite(position)) return Math.max(0, position);
   return applyNearEndRestart(position, track.duration);
 }
 

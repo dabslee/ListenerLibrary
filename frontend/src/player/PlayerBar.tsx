@@ -2,15 +2,16 @@
 // player above the tab bar that opens the full-screen player when tapped.
 // The full-screen player covers it.
 
-import { useEffect } from 'react';
+import { useContext, useEffect } from 'react';
 import { Link } from 'react-router';
 import { useAppModals } from '../components/AppModals';
 import CoverArt from '../components/CoverArt';
-import { PLAYER_PATH, usePlayerLinkState } from '../lib/pageCover';
+import { PageCoverContext, PLAYER_PATH, usePlayerLinkState } from '../lib/pageCover';
 import { isSpoken } from '../lib/media';
 import ArtistLink from './ArtistLink';
 import { usePlayer, usePlayerTime } from './context';
 import { RemoteDeviceNote, SeekBar, SleepButton, SpeedSelect, Transport, VolumeControl } from './Controls';
+import JumpBackButton from './JumpBackButton';
 import { cleanIconUrl } from './logic';
 import { loadBook, loadTranscript } from './playerText';
 
@@ -27,6 +28,7 @@ function ProgressLine() {
 export default function PlayerBar() {
   const { currentTrack: track, playlist, remoteDevice } = usePlayer();
   const { openBookmarks, openQueue } = useAppModals();
+  const covered = useContext(PageCoverContext);
   // Opening the player doesn't leave the page (data-leave: useLeaveWarning).
   const toPlayer = { to: PLAYER_PATH, state: usePlayerLinkState(), 'data-leave': '' };
 
@@ -43,6 +45,8 @@ export default function PlayerBar() {
   return (
     <section className="player-bar" aria-label="Player">
       <ProgressLine />
+      {/* The full-screen player has its own. */}
+      {!covered && <JumpBackButton />}
       <div className="player-now">
         <CoverArt src={cleanIconUrl(track?.icon_url)} kind={track?.type} />
         <div className="player-text">

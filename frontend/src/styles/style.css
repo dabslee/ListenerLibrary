@@ -1640,6 +1640,85 @@ mark,
   box-shadow: var(--ll-shadow);
 }
 
+/* --- The way back after a jump (player/JumpBackButton.tsx) --------------- */
+
+.jump-back {
+  position: relative;
+  z-index: 3;
+}
+.jump-back-offer {
+  position: absolute;
+  /* Below the header of the full-screen player. */
+  top: calc(env(safe-area-inset-top, 0px) + 60px);
+  left: 50%;
+  display: flex;
+  align-items: center;
+  width: max-content;
+  max-width: min(420px, 100vw - 2rem);
+  transform: translateX(-50%);
+  border-radius: 22px;
+  /* Reversed colors, as a toast: it stands out over any page. */
+  background: var(--ll-text);
+  color: var(--ll-bg);
+  box-shadow: var(--ll-shadow);
+  animation: ll-jump-back 0.18s ease-out;
+}
+@keyframes ll-jump-back {
+  from {
+    opacity: 0;
+    translate: 0 -6px;
+  }
+}
+.jump-back-go {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-width: 0;
+  min-height: 44px;
+  padding: 0 0.25rem 0 1rem;
+  border: 0;
+  border-radius: 22px 0 0 22px;
+  background: none;
+  color: inherit;
+  font-size: 0.9rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+/* The space at the "·", which starts an item of its own. */
+.jump-back-go .flex-shrink-0 {
+  margin-left: -0.25rem;
+}
+.jump-back .icon-btn {
+  flex-shrink: 0;
+  width: 44px;
+  height: 44px;
+  border-radius: 0 22px 22px 0;
+  color: inherit;
+}
+.jump-back button:focus-visible {
+  outline-color: currentColor;
+  outline-offset: -4px;
+}
+.jump-back-go:hover,
+.jump-back .icon-btn:hover:not(:disabled) {
+  background: rgba(128, 128, 128, 0.3);
+  color: inherit;
+}
+/* Over the artwork, not the tabs next to it. */
+@media (min-width: 992px) {
+  .focus-sheet:has(.focus-body.with-panel) .jump-back-offer {
+    left: calc(50% - min(1280px, 100vw - 4rem) / 4 - 0.75rem);
+  }
+}
+.player-bar .jump-back {
+  position: absolute;
+  inset: auto 0 100%;
+}
+.player-bar .jump-back-offer {
+  top: auto;
+  bottom: 10px;
+}
+
 /* --- The book in the transcript box (player/BookView.tsx) ---------------- */
 
 /* Its own fonts and layout apply inside, in a shadow root. */

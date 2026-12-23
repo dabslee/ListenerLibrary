@@ -125,8 +125,11 @@ export interface PlayerApi {
   toggleMute(): void;
 
   // --- queue ---
-  /** Play this entry of `queue` (or, with 'upNext', of the hand-queued tracks) now. */
-  jumpTo(index: number, list?: 'queue' | 'upNext'): void;
+  /**
+   * Play this entry of `queue` (from `position`, if given) or, with 'upNext', of the hand-queued tracks now.
+   * With `autoplay` false an entry of `queue` is only made ready.
+   */
+  jumpTo(index: number, list?: 'queue' | 'upNext', opts?: { position?: number; exactPosition?: boolean; autoplay?: boolean }): void;
   /** Queue a track right after the current one, or after the others queued by hand. */
   enqueue(track: PlayableTrack, where: 'next' | 'last'): void;
   /** Tell the player what is in a playlist now, in case it is playing it. */

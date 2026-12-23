@@ -345,7 +345,9 @@ async function handleApi(request, waitUntil) {
 
 // Books are only served from here, never stored: what is saved is up to the
 // app (src/offline/book.ts). The pages, pictures and fonts of a book never
-// change, so a saved copy comes first; which sentence is read when does.
+// change, so a saved copy comes first; which sentence is read when does. The
+// reader's notes are never saved here: those come from the server or not at
+// all, and the app keeps a copy of its own (src/reader/notes.ts).
 async function handleBook(request) {
     // The app wants the server's answer.
     if (request.cache === 'reload') return fetch(request);
