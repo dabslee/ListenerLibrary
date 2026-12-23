@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { PlayableTrack } from './context';
 import {
-  keepMediaHandlers, MEDIA_HANDLER_REFRESH_MS, refreshMediaHandlers, setMediaHandlers, updateMediaMetadata,
+  FIRST_RENEWAL_MS, keepMediaHandlers, mediaPlaybackStarted, refreshMediaHandlers, RENEW_GAP_MS, RENEWAL_MS, setMediaHandlers,
+  updateMediaMetadata,
   type MediaHandlers,
 } from './mediaSession';
 
@@ -96,13 +97,84 @@ describe('lock-screen controls', () => {
     expect(order.indexOf('seekforward')).toBeGreaterThan(order.indexOf('nexttrack'));
   });
 
-  it('keepMediaHandlers registers again at most every few seconds', () => {
-    const start = Date.now();
-    refreshMediaHandlers();
-    handlersSet.clear();
-    keepMediaHandlers(start + 1000);
-    expect(handlersSet.size).toBe(0);
-    keepMediaHandlers(start + MEDIA_HANDLER_REFRESH_MS + 1);
-    expect(handlersSet.get('seekforward')).toBeTypeOf('function');
+  describe('on iOS', () => {
+    // What WebKit does (see refreshMediaHandlers): gathers changes, and only
+    // registers buttons for another set of actions than the last time.
+    let seekable: boolean;
+    let buttons: string[];
+    let last: string;
+    let update: ReturnType<typeof setTimeout> | undefined;
+    const actions = new Set<string>();
+
+    beforeEach(() => {
+      vi.useFakeTimers();
+      setMediaHandlers(null);
+      actions.clear();
+      seekable = false;
+      buttons = [];
+      last = '';
+      update = undefined;
+      navigator.mediaSession.setActionHandler = (action, fn) => {
+        if (fn) actions.add(action);
+        else actions.delete(action);
+        update ??= setTimeout(() => {
+          update = undefined;
+          const now = [...actions].sort().join();
+          if (now === last) return;
+          last = now;
+          buttons = [...actions].filter((a) => seekable || !a.startsWith('seek')).sort();
+        }, 20);
+      };
+      setMediaHandlers(h);
+      updateMediaMetadata(track('audiobook'), null);
+      vi.advanceTimersByTime(1000);
+    });
+    afterEach(() => {
+      setMediaHandlers(null);
+      vi.useRealTimers();
+    });
+
+    const skipButtons = ['seekbackward', 'seekforward', 'seekto'];
+
+    it('has the skip buttons once the audio plays', () => {
+      expect(buttons).toEqual([]);
+      seekable = true;
+      setMediaHandlers(h);
+      vi.advanceTimersByTime(1000);
+      expect(buttons).toEqual([]); // the same handlers again are not enough
+      mediaPlaybackStarted();
+      vi.advanceTimersByTime(1000);
+      expect(buttons).toEqual(skipButtons);
+    });
+
+    it('gets them a little later when it takes iOS longer, and does not go on all the time', () => {
+      mediaPlaybackStarted();
+      vi.advanceTimersByTime(1000);
+      seekable = true;
+      keepMediaHandlers();
+      vi.advanceTimersByTime(1000);
+      expect(buttons).toEqual([]);
+      vi.advanceTimersByTime(FIRST_RENEWAL_MS);
+      keepMediaHandlers();
+      vi.advanceTimersByTime(1000);
+      expect(buttons).toEqual(skipButtons);
+
+      buttons = [];
+      keepMediaHandlers();
+      vi.advanceTimersByTime(1000);
+      expect(buttons).toEqual([]);
+      vi.advanceTimersByTime(RENEWAL_MS);
+      keepMediaHandlers();
+      vi.advanceTimersByTime(1000);
+      expect(buttons).toEqual(skipButtons);
+    });
+
+    it('never puts the scrubber back after the player is gone', () => {
+      mediaPlaybackStarted();
+      vi.advanceTimersByTime(RENEW_GAP_MS + 1);
+      setMediaHandlers(null);
+      vi.advanceTimersByTime(5000);
+      expect(actions.size).toBe(0);
+    });
   });
 });

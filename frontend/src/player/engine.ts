@@ -17,7 +17,7 @@ import type { AudioErrorInfo, PlayableTrack, PlayerTime, PlayOptions, RemoteDevi
 import { getDeviceId, getDeviceName, setDeviceName as saveDeviceName } from './device';
 import * as L from './logic';
 import {
-  keepMediaHandlers, refreshMediaHandlers, setMediaHandlers, setMediaPlaybackState, updateMediaMetadata,
+  keepMediaHandlers, mediaPlaybackStarted, refreshMediaHandlers, setMediaHandlers, setMediaPlaybackState, updateMediaMetadata,
 } from './mediaSession';
 import { loadPrefs, rateKey, savePrefs, type PlaybackPrefs } from './prefs';
 import * as S from './sync';
@@ -863,7 +863,7 @@ export class PlayerEngine {
 
   // Lock-screen controls only take once the audio is iOS's Now Playing item.
   private handlePlaying = (): void => {
-    refreshMediaHandlers();
+    mediaPlaybackStarted();
   };
 
   // A new source restarts iOS's Now Playing session, which drops the handlers.
@@ -882,6 +882,8 @@ export class PlayerEngine {
     const wasPlaying = this.snap.isPlaying;
     this.update({ isPlaying: false });
     setMediaPlaybackState('paused');
+    // They stay on the lock screen, and nothing runs here for long after this.
+    refreshMediaHandlers();
     if (!wasPlaying) return;
     if (!this.audio || this.audio.ended) return; // 'ended' reports it
     this.markAction();
@@ -921,7 +923,6 @@ export class PlayerEngine {
   };
 
   private handleTimeUpdate = (): void => {
-    // Heals lock-screen buttons iOS dropped, within a few seconds.
     keepMediaHandlers();
     const audio = this.audio;
     if (!audio || this.pending || this.remoteBase) return;

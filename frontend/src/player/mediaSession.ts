@@ -31,7 +31,7 @@ export function updateMediaMetadata(track: PlayableTrack | null, playlist: Playl
   // A new Now Playing item can drop the skip handlers on iOS, which then
   // shows greyed-out previous/next buttons: register the whole set again
   // after every change, not just the track buttons.
-  if (handlers) setMediaHandlers(handlers);
+  if (handlers) refreshMediaHandlers();
   else applyTrackButtons(ms);
 }
 
@@ -57,18 +57,21 @@ function setHandler(ms: MediaSession, action: MediaSessionAction, handler: Media
 
 let handlers: MediaHandlers | null = null;
 let isPodcast = false;
-let lastRegistered = 0;
+let renewTimer: ReturnType<typeof setTimeout> | undefined;
+let nextRenewal = 0;
 
-/** How often keepMediaHandlers registers the handlers again during playback. */
-export const MEDIA_HANDLER_REFRESH_MS = 5000;
+/** Long enough for WebKit's processes to have seen the change before. */
+export const RENEW_GAP_MS = 300;
+/** When keepMediaHandlers does it again: after playback started, and from then on. */
+export const FIRST_RENEWAL_MS = 5000;
+export const RENEWAL_MS = 60_000;
 
 /**
  * Previous/next track for songs; none for podcasts and audiobooks, which get
  * 15-second skip buttons instead. iOS shows either the seek pair or the track
  * pair: the skip buttons while seekbackward/seekforward handlers are
  * registered and there are no track handlers, and greyed-out previous/next
- * when neither pair has handlers (what it shows once WebKit has dropped the
- * seek handlers, hence keepMediaHandlers).
+ * when it has neither (see refreshMediaHandlers).
  */
 function applyTrackButtons(ms: MediaSession): void {
   const h = isPodcast ? null : handlers;
@@ -81,6 +84,7 @@ export function setMediaHandlers(h: MediaHandlers | null): void {
   const ms = session();
   if (!ms) return;
   handlers = h;
+  clearTimeout(renewTimer);
   // Leave play/pause to the browser's built-in handling. iOS freezes a
   // backgrounded page's JS shortly after audio pauses, so a JS 'play'
   // handler may not run until the page is reopened; the default action
@@ -91,25 +95,42 @@ export function setMediaHandlers(h: MediaHandlers | null): void {
   setHandler(ms, 'seekbackward', h ? (d) => h.seekBy(-(d.seekOffset || 15)) : null);
   setHandler(ms, 'seekforward', h ? (d) => h.seekBy(d.seekOffset || 15) : null);
   setHandler(ms, 'seekto', h ? (d) => d.seekTime != null && h.seekTo(d.seekTime, !!d.fastSeek) : null);
-  lastRegistered = Date.now();
 }
 
 /**
- * Register the current handlers again. iOS ignores handlers set before the
- * audio became its Now Playing item (it then shows disabled previous/next
- * buttons), so this runs every time playback starts.
+ * Make iOS show the buttons of the current handlers.
+ *
+ * WebKit leaves out the skip buttons and the scrubber as long as it doesn't
+ * know that the audio can be seeked, and once it does, it only registers them
+ * if the set of actions is another than before (RemoteCommandListenerCocoa::
+ * updateSupportedCommands; the same goes for its media process when that was
+ * restarted). Until then the lock screen has greyed-out previous/next buttons.
+ * Setting the same handlers again changes nothing, and neither does removing
+ * and setting one at once, as changes are gathered. So the set is changed for a
+ * moment: without the scrubber, which is the least noticeable.
  */
 export function refreshMediaHandlers(): void {
-  if (handlers) setMediaHandlers(handlers);
+  if (!handlers) return;
+  setMediaHandlers(handlers);
+  renewTimer = setTimeout(() => {
+    const ms = session();
+    if (ms) setHandler(ms, 'seekto', null);
+    renewTimer = setTimeout(() => handlers && setMediaHandlers(handlers), RENEW_GAP_MS);
+  }, RENEW_GAP_MS);
+}
+
+/** Playback starts: soon enough after it, iOS knows that the audio can be seeked. */
+export function mediaPlaybackStarted(): void {
+  refreshMediaHandlers();
+  nextRenewal = Date.now() + FIRST_RENEWAL_MS;
 }
 
 /**
- * Called on every timeupdate: registers the handlers again at most every
- * MEDIA_HANDLER_REFRESH_MS. WebKit drops them when its Now Playing session
- * restarts (a new source, the page coming back from the background), and not
- * always before the 'playing' event, so the lock screen heals itself within
- * a few seconds whenever that happens.
+ * Called on every timeupdate: once more a little later, for when it took iOS
+ * longer, and then now and then, for when it restarted its media process.
  */
 export function keepMediaHandlers(now = Date.now()): void {
-  if (now - lastRegistered >= MEDIA_HANDLER_REFRESH_MS) refreshMediaHandlers();
+  if (now < nextRenewal) return;
+  nextRenewal = now + RENEWAL_MS;
+  refreshMediaHandlers();
 }
