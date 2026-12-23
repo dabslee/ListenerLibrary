@@ -332,7 +332,7 @@ function PlaylistDetailView({ id }: { id: number }) {
               {(isBook || playlist.ebook_id) && (
                 <Dropdown.Item as="button" type="button" onClick={() => setEbookOf(ref)}>
                   <i className="fas fa-book-open" aria-hidden="true"></i>
-                  {playlist.ebook_id ? 'EPUB' : 'Add EPUB'}
+                  {playlist.ebook_id ? 'Manage EPUB' : 'Add EPUB'}
                 </Dropdown.Item>
               )}
               {items.length > 1 && (
