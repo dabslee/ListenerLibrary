@@ -1,6 +1,7 @@
 // Full-screen player: large artwork and controls, the current track's
 // transcript when it has one (the current line highlighted and followed,
-// click-to-seek and search), and what plays next or a book's chapters.
+// click-to-seek and search) or the pages of the playlist's EPUB instead, and
+// what plays next or a book's chapters.
 // It is a sheet over the page it was opened from (lib/pageCover.ts).
 
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
@@ -16,15 +17,19 @@ import { useCoverTint } from '../lib/coverColor';
 import { formatLong } from '../lib/format';
 import { isSpoken } from '../lib/media';
 import { useDragDown } from '../lib/useDragDown';
+import { useFollow } from '../lib/useFollow';
 import { useGoBack } from '../lib/useGoBack';
 import { scrollBehavior } from '../lib/focus';
 import { OfflineNotice } from '../offline/OfflineBanner';
 import ArtistLink from '../player/ArtistLink';
+import BookView from '../player/BookView';
 import { usePlayer, usePlayerTime, useSleepTimerControls } from '../player/context';
 import { RemoteDeviceNote, SeekBar, SpeedSelect, Transport, useSleepActive } from '../player/Controls';
 import { cleanIconUrl, formatCountdown } from '../player/logic';
 import { QueueList } from '../player/Queue';
 import { activeSegmentIndex, matchesTerm, splitHighlight } from '../player/transcript';
+import TranscriptBox from '../player/TranscriptBox';
+import { useBook } from '../player/useBook';
 
 /** Center line `index` in the scrollable transcript. */
 function scrollToLine(container: HTMLElement | null, index: number, behavior: ScrollBehavior = scrollBehavior()) {
@@ -118,84 +123,19 @@ function useTranscript(trackId: number | undefined): TranscriptSegment[] {
   return loaded && loaded.id === trackId ? loaded.segments : NO_SEGMENTS;
 }
 
-/** Scrolling the transcript this far by hand stops following it; less is a
- * tap that wasn't quite still. */
-const UNFOLLOW_PX = 24;
-/** Scrolling that goes on after a finger lifts or a wheel stops (momentum). */
-const MANUAL_SCROLL_TAIL_MS = 1000;
-
 /** One track's transcript (remounted per track, so search and following reset). */
 function TranscriptView({ segments }: { segments: TranscriptSegment[] }) {
   const { seek, play } = usePlayer();
   const [query, setQuery] = useState('');
-  const [following, setFollowing] = useState(true);
   const [activeIndex, setActiveIndex] = useState(-1);
   const contentRef = useRef<HTMLDivElement>(null);
   const term = query.toLowerCase();
-  /**
-   * The listener's own scrolling: a finger on the transcript, or a wheel
-   * turning (until `until`), and how far it was scrolled when that began.
-   * Only scrolling it actually moves by UNFOLLOW_PX stops following: a tap,
-   * or dragging the sheet down to close it, moves a finger but not the text.
-   */
-  const manual = useRef<{ top: number; touching: boolean; until: number } | null>(null);
-  /** Schedules the catch-up once a manual scroll is over (set by the effect below). */
-  const manualEnded = useRef<(() => void) | null>(null);
-  const inManualScroll = () => {
-    const m = manual.current;
-    return !!m && (m.touching || performance.now() < m.until);
-  };
-
-  // Read by the catch-up below, which runs outside a render.
-  const followingRef = useRef(following);
-  const activeIndexRef = useRef(activeIndex);
-  useEffect(() => {
-    followingRef.current = following;
-    activeIndexRef.current = activeIndex;
-  });
-  /** Put the current line in view now, if following and nobody is scrolling. */
-  const catchUp = useCallback((behavior?: ScrollBehavior) => {
-    if (followingRef.current && activeIndexRef.current >= 0 && !inManualScroll()) {
-      scrollToLine(contentRef.current, activeIndexRef.current, behavior);
-    }
-  }, []);
-
-  // Keep the current line in view until the listener scrolls or searches.
-  // Not while they have a finger on it or are scrolling: that would move the
-  // text under them (and read as their own scrolling).
-  useEffect(() => {
-    if (following && activeIndex >= 0 && !inManualScroll()) scrollToLine(contentRef.current, activeIndex);
-  }, [following, activeIndex]);
-
-  // Locking the phone or leaving the app: the touch that was under way may
-  // never report its end (which would hold off following for good), and a
-  // scroll made while the page was hidden may not have happened. Coming back
-  // jumps straight to the current line.
-  useEffect(() => {
-    let tail: ReturnType<typeof setTimeout> | undefined;
-    const onVisibility = () => {
-      if (document.visibilityState === 'hidden') {
-        manual.current = null;
-        return;
-      }
-      catchUp('auto');
-    };
-    const onPageShow = () => catchUp('auto');
-    // Line changes skipped during a manual scroll that didn't stop following.
-    const onManualEnd = () => {
-      clearTimeout(tail);
-      tail = setTimeout(() => catchUp(), MANUAL_SCROLL_TAIL_MS + 50);
-    };
-    document.addEventListener('visibilitychange', onVisibility);
-    window.addEventListener('pageshow', onPageShow);
-    manualEnded.current = onManualEnd;
-    return () => {
-      clearTimeout(tail);
-      document.removeEventListener('visibilitychange', onVisibility);
-      window.removeEventListener('pageshow', onPageShow);
-      manualEnded.current = null;
-    };
-  }, [catchUp]);
+  const follow = useFollow(
+    activeIndex,
+    (behavior) => scrollToLine(contentRef.current, activeIndex, behavior),
+    () => contentRef.current?.scrollTop ?? 0,
+  );
+  const { setFollowing } = follow;
 
   // Searching jumps to the first match (following stops in onSearch).
   useEffect(() => {
@@ -210,7 +150,7 @@ function TranscriptView({ segments }: { segments: TranscriptSegment[] }) {
       play();
       setFollowing(true);
     },
-    [seek, play],
+    [seek, play, setFollowing],
   );
 
   // Rebuilt only when the active line, the search or the segments change.
@@ -234,68 +174,19 @@ function TranscriptView({ segments }: { segments: TranscriptSegment[] }) {
     const t = value.toLowerCase();
     if (t && segments.some((s) => matchesTerm(s.text, t))) setFollowing(false);
   };
-  const stopFollowing = () => setFollowing(false);
-  const beginManual = (touching: boolean) => {
-    const el = contentRef.current;
-    if (!el) return;
-    // A wheel keeps turning: measure from where this burst of it began.
-    if (touching || !inManualScroll()) manual.current = { top: el.scrollTop, touching, until: 0 };
-    manual.current!.touching ||= touching;
-    manual.current!.until = performance.now() + MANUAL_SCROLL_TAIL_MS;
-    if (!touching) manualEnded.current?.();
-  };
-  const endTouch = () => {
-    if (!manual.current) return;
-    manual.current.touching = false;
-    manual.current.until = performance.now() + MANUAL_SCROLL_TAIL_MS;
-    manualEnded.current?.();
-  };
-  const onScroll = () => {
-    const el = contentRef.current;
-    if (el && manual.current && inManualScroll() && Math.abs(el.scrollTop - manual.current.top) > UNFOLLOW_PX) {
-      stopFollowing();
-    }
-  };
 
   return (
-    <div className="focus-panel-body" id="transcript-container">
+    <TranscriptBox
+      query={query}
+      onQuery={onSearch}
+      status={term && !segments.some((s) => matchesTerm(s.text, term)) ? 'No results' : null}
+      contentRef={contentRef}
+      follow={follow}
+      isCurrent={(el) => Number(el.dataset.index) === activeIndex}
+    >
       <ActiveLineWatcher segments={segments} onChange={setActiveIndex} />
-      <div className="px-3 pt-3">
-        <input
-          type="search"
-          id="transcript-search"
-          className="form-control form-control-sm"
-          placeholder="Search transcript"
-          aria-label="Search transcript"
-          value={query}
-          onChange={(e) => onSearch(e.target.value)}
-        />
-      </div>
-      {term && !segments.some((s) => matchesTerm(s.text, term)) && (
-        <div className="text-muted small px-3 pt-2" role="status">
-          No results
-        </div>
-      )}
-      <div id="transcript-content" ref={contentRef} className="transcript-scroll"
-        onWheel={() => beginManual(false)}
-        onTouchStart={() => beginManual(true)}
-        onTouchEnd={endTouch}
-        onTouchCancel={endTouch}
-        onScroll={onScroll}
-        // Moving through the lines with the keyboard, too.
-        onKeyDown={(e) => ['Tab', 'PageUp', 'PageDown', 'Home', 'End', 'ArrowUp', 'ArrowDown'].includes(e.key) && stopFollowing()}
-        onFocus={(e) => {
-          if (e.target.matches(':focus-visible') && Number(e.target.dataset.index) !== activeIndex) stopFollowing();
-        }}
-      >
-        {lines}
-      </div>
-      {!following && (
-        <button type="button" id="scroll-to-current-btn" className="btn btn-sm btn-primary" onClick={() => setFollowing(true)}>
-          Jump to current line
-        </button>
-      )}
-    </div>
+      {lines}
+    </TranscriptBox>
   );
 }
 
@@ -369,9 +260,15 @@ function Player({ close }: { close: () => void }) {
   const tint = useCoverTint(artwork);
 
   const isBook = track?.type === 'audiobook' && !!playlist;
+  const { loading, book } = useBook(playlist?.id, track?.id);
+  const inBook = !!book?.content && book.sync.tracks.some((t) => t.track_id === track?.id);
+  // The book replaces the transcript, so nothing is shown before it is known which.
+  const hasTranscript = !loading && (inBook || segments.length > 0);
+  const isWaiting = !hasTranscript && !!track && !!book?.sync.waiting.includes(track.id);
+  const hasText = hasTranscript || isWaiting;
   const hasQueue = !!playlist || upNext.length > 0;
-  const hasPanel = !!track && (segments.length > 0 || hasQueue);
-  const tab: Tab = segments.length > 0 && picked !== 'queue' ? 'transcript' : 'queue';
+  const hasPanel = !!track && (hasText || hasQueue);
+  const tab: Tab = (picked === 'transcript' ? hasText : hasTranscript) && picked !== 'queue' ? 'transcript' : 'queue';
   const queueLabel = isBook ? 'Chapters' : 'Up next';
 
   return (
@@ -447,7 +344,7 @@ function Player({ close }: { close: () => void }) {
           {hasPanel && (
             <section className="focus-panel" ref={panelRef} aria-label={tab === 'transcript' ? 'Transcript' : queueLabel}>
               <div className="focus-panel-head" role="tablist">
-                {segments.length > 0 && (
+                {hasText && (
                   <PanelTab tab="transcript" selected={tab === 'transcript'} onSelect={setPicked}>
                     Transcript
                   </PanelTab>
@@ -456,8 +353,16 @@ function Player({ close }: { close: () => void }) {
                   {queueLabel}
                 </PanelTab>
               </div>
-              {tab === 'transcript' ? (
+              {tab === 'transcript' && inBook ? (
+                <BookView key={`${track.id}-${book.content!.id}`} trackId={track.id} content={book.content!} sync={book.sync} />
+              ) : tab === 'transcript' && hasTranscript ? (
                 <TranscriptView key={track.id} segments={segments} />
+              ) : tab === 'transcript' ? (
+                <div className="focus-panel-body">
+                  <p className="text-muted p-3 mb-0" role="status">
+                    The book shows up here once this track is transcribed.
+                  </p>
+                </div>
               ) : (
                 <div className="focus-panel-body">
                   <div className="overflow-auto px-2 pt-2">

@@ -1,13 +1,15 @@
 // Upload a set of audio files (picked individually or as a folder) as a new
 // playlist. Each file becomes a track with the default type and icon, except
 // an .m4b audiobook, which the server splits into one track per chapter.
-// Picking an .m4b fills in the name, artist, images and type from its tags.
+// Picking an .m4b fills in the name, artist, images and type from its tags. An
+// EPUB among the files is taken for the book to read along in.
 
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Link } from 'react-router';
 import { ApiError } from '../api/client';
 import type { PlaylistSummary, TrackType } from '../api/types';
 import FieldErrors, { errorProps, fieldLabel } from '../components/FieldErrors';
+import EbookField from '../components/playlists/EbookField';
 import { useToast } from '../components/Toasts';
 import { formatBytes } from '../lib/format';
 import { TRACK_TYPES } from '../lib/media';
@@ -29,6 +31,10 @@ function isAudio(file: File): boolean {
 /** .m4b audiobooks are split server-side into one track per chapter. */
 function isAudiobook(file: File): boolean {
   return /\.m4b$/i.test(file.name);
+}
+
+function isEpub(file: File): boolean {
+  return /\.epub$/i.test(file.name);
 }
 
 function pathOf(file: File): string {
@@ -89,8 +95,9 @@ export default function UploadPlaylistPage() {
   const [image, setImage] = useState<File | null>(null);
   const [files, setFiles] = useState<File[]>([]);
   const [skipped, setSkipped] = useState(0);
+  const [ebook, setEbook] = useState<File | null>(null);
   const [defaultIcon, setDefaultIcon] = useState<File | null>(null);
-  const [defaultType, setDefaultType] = useState<TrackType>('song');
+  const [pickedType, setPickedType] = useState<TrackType | null>(null);
 
   const [uploading, setUploading] = useState(false);
   const [percent, setPercent] = useState(0);
@@ -101,14 +108,19 @@ export default function UploadPlaylistPage() {
   const folderInputRef = useRef<HTMLInputElement>(null);
   const imageInputRef = useRef<HTMLInputElement>(null);
   const iconInputRef = useRef<HTMLInputElement>(null);
+  const ebookInputRef = useRef<HTMLInputElement>(null);
+  /** The EPUB that was among the files picked, which goes when others are. */
+  const foundEbook = useRef<File | null>(null);
   const abortRef = useRef<AbortController | null>(null);
 
   // What the last .m4b filled in. A field still holding that value (or still
   // empty) follows the next pick; anything the user typed or chose stays.
   const [autofill, setAutofill] = useState<Autofill | null>(null);
   const autofillRef = useRef<Autofill | null>(null);
-  const valuesRef = useRef({ name, artist, image, defaultIcon, defaultType });
-  valuesRef.current = { name, artist, image, defaultIcon, defaultType };
+  const valuesRef = useRef({ name, artist, image, defaultIcon });
+  valuesRef.current = { name, artist, image, defaultIcon };
+  // Until the user picks one. Only audiobooks have a book to read along in.
+  const defaultType = pickedType ?? (autofill || ebook ? 'audiobook' : 'song');
   const pickCount = useRef(0);
   /** The name taken from the last folder picked. */
   const folderName = useRef('');
@@ -128,8 +140,6 @@ export default function UploadPlaylistPage() {
       setDefaultIcon(cover);
       showInInput(iconInputRef.current, cover);
     }
-    if (next && !prev && v.defaultType === 'song') setDefaultType('audiobook');
-    if (!next && prev && v.defaultType === 'audiobook') setDefaultType('song');
     autofillRef.current = next;
     setAutofill(next);
   };
@@ -148,12 +158,24 @@ export default function UploadPlaylistPage() {
   };
 
   useEffect(() => () => abortRef.current?.abort(), []);
-  useLeaveWarning(uploading ? CANCELS_UPLOAD : files.length ? 'Leave without uploading these files?' : null);
+  useLeaveWarning(uploading ? CANCELS_UPLOAD : files.length || ebook ? 'Leave without uploading these files?' : null);
   const formRef = useRef<HTMLFormElement>(null);
   useShowErrors(formRef, errors);
 
+  /** Take the EPUB among the files picked, unless the user chose one. */
+  const findEbook = (picked: File[]) => {
+    if (ebook && ebook !== foundEbook.current) return;
+    const found = picked.find(isEpub) ?? null;
+    if (found === foundEbook.current) return;
+    foundEbook.current = found;
+    showInInput(ebookInputRef.current, found);
+    setEbook(found);
+  };
+
   const pickFiles = (list: FileList | null) => {
-    const picked = sortFiles(Array.from(list ?? []));
+    const all = Array.from(list ?? []);
+    findEbook(all);
+    const picked = sortFiles(all.filter((f) => !isEpub(f)));
     setFiles(picked);
     setSkipped(0);
     if (folderInputRef.current) folderInputRef.current.value = '';
@@ -166,7 +188,8 @@ export default function UploadPlaylistPage() {
     const all = Array.from(list ?? []);
     const audio = sortFiles(all.filter(isAudio));
     setFiles(audio);
-    setSkipped(all.length - audio.length);
+    findEbook(all);
+    setSkipped(all.filter((f) => !isAudio(f) && !isEpub(f)).length);
     if (filesInputRef.current) filesInputRef.current.value = '';
     // Default the playlist name to the folder's name.
     const folder = all[0]?.webkitRelativePath.split('/')[0];
@@ -193,6 +216,7 @@ export default function UploadPlaylistPage() {
     form.set('name', name);
     form.set('artist', artist);
     if (image) form.set('image', image);
+    if (ebook) form.set('ebook', ebook);
     form.set('default_track_type', defaultType);
     if (defaultIcon) form.set('default_track_icon', defaultIcon);
     files.forEach((f) => form.append('tracks', f, f.name));
@@ -235,8 +259,8 @@ export default function UploadPlaylistPage() {
   // Once every byte is sent the server still has to save the files (and split
   // any audiobooks, which can take a while), so say so instead of sitting at 100%.
   const processing = uploading && !complete && percent >= 100;
-  // Name and artist errors show under their fields.
-  const otherErrors = Object.entries(errors ?? {}).filter(([field]) => field !== 'name' && field !== 'artist');
+  // These errors show under their fields.
+  const otherErrors = Object.entries(errors ?? {}).filter(([field]) => !['name', 'artist', 'ebook'].includes(field));
 
   return (
     <div className="page-narrow">
@@ -354,6 +378,7 @@ export default function UploadPlaylistPage() {
               </div>
             )}
           </div>
+          <EbookField inputRef={ebookInputRef} file={ebook} onPick={setEbook} errors={errors?.ebook} />
           <div className="mb-3">
             <label htmlFor="id_default_track_icon" className="form-label">
               Cover for each track (optional)
@@ -375,7 +400,7 @@ export default function UploadPlaylistPage() {
               id="id_default_track_type"
               className="form-select"
               value={defaultType}
-              onChange={(e) => setDefaultType(e.target.value as TrackType)}
+              onChange={(e) => setPickedType(e.target.value as TrackType)}
             >
               {TRACK_TYPES.map((t) => (
                 <option key={t.value} value={t.value}>

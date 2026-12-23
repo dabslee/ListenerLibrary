@@ -1640,6 +1640,38 @@ mark,
   box-shadow: var(--ll-shadow);
 }
 
+/* --- The book in the transcript box (player/BookView.tsx) ---------------- */
+
+/* Its own fonts and layout apply inside, in a shadow root. */
+.book-page {
+  /* Nothing in it is drawn, or placed, outside it. */
+  contain: content;
+  /* It is made to fit (player/bookPage.ts); this is for what still doesn't.
+     Up and down, only the transcript box scrolls. */
+  overflow: auto hidden;
+  margin-bottom: 1.5rem;
+  color: var(--ll-muted);
+  font-size: 1.05rem;
+  line-height: 1.55;
+  overflow-wrap: break-word;
+}
+.ebook-status {
+  margin: 1rem 0 1.25rem;
+  padding: 0;
+  list-style: none;
+}
+.ebook-status li {
+  display: flex;
+  align-items: baseline;
+  gap: 0.6rem;
+  padding: 0.2rem 0;
+}
+.ebook-status i {
+  width: 1.1em;
+  color: var(--ll-muted);
+  text-align: center;
+}
+
 /* --- Queue --------------------------------------------------------------- */
 
 .queue-list {

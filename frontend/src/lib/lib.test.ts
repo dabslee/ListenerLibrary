@@ -38,6 +38,7 @@ describe('resolveNext', () => {
       '/track/5/download/',
       '/track/5/stream/',
       '/track/12/transcript/export/?format=srt',
+      '/ebook/3/download/',
       '/accounts/password_change/',
       '/admin/',
       '/media/icons/a.png',

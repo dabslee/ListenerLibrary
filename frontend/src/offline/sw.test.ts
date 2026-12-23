@@ -30,8 +30,10 @@ interface SwInternals {
   handleNavigation(request: Request): Promise<Response>;
   handleStatic(request: Request, waitUntil: WaitUntil): Promise<Response>;
   handleSession(request: Request): Promise<Response>;
+  handleBook(request: Request): Promise<Response>;
   SHELL_CACHE: string;
   API_CACHE: string;
+  BOOK_CACHE: string;
 }
 
 const ORIGIN = 'https://ll.example';
@@ -65,6 +67,9 @@ const fakeCaches = {
       async delete(r: Request | string) {
         return cache.delete(keyOf(r));
       },
+      async keys() {
+        return [...cache.keys()].map((url) => new Request(url));
+      },
     };
   },
 };
@@ -89,7 +94,7 @@ function loadWorker(): { sw: SwInternals; imported: string[]; events: string[] }
     'fetch',
     'caches',
     `${source}\nreturn { routeRequest, parseRange, buildAudioResponse, isPlayableRecord, shellAssetUrls, cssFontUrls,
-      handleApi, handleAudio, handleNavigation, handleStatic, handleSession, SHELL_CACHE, API_CACHE };`,
+      handleApi, handleAudio, handleNavigation, handleStatic, handleSession, handleBook, SHELL_CACHE, API_CACHE, BOOK_CACHE };`,
   ) as (s: typeof self, i: typeof importScripts, f: typeof env.fetch, c: typeof fakeCaches) => SwInternals;
   const fetchProxy = (req: Request) => env.fetch(req);
   return { sw: factory(self, importScripts, fetchProxy, fakeCaches), imported, events };
@@ -127,6 +132,9 @@ describe('routeRequest', () => {
   it('caches API reads except live, auth and search endpoints', () => {
     expect(route('/api/tracks/?page=2')).toBe('api');
     expect(route('/api/playlists/5/')).toBe('api');
+    expect(route('/api/ebooks/3/content/')).toBe('book');
+    expect(route('/api/playlists/5/ebook/sync/')).toBe('book');
+    expect(route('/api/tracks/5/ebook/sync/')).toBe('book');
     // Never cached, only given a deadline.
     expect(route('/api/session/')).toBe('session');
     expect(route('/api/playback/')).toBeNull();
@@ -142,6 +150,7 @@ describe('routeRequest', () => {
     expect(route('/accounts/password_change/', { mode: 'navigate' })).toBeNull();
     expect(route('/track/4/download/', { mode: 'navigate' })).toBeNull();
     expect(route('/track/4/transcript/export/', { mode: 'navigate' })).toBeNull();
+    expect(route('/ebook/4/download/', { mode: 'navigate' })).toBeNull();
   });
 
   it('serves only content-hashed bundles cache-first', () => {
@@ -154,6 +163,42 @@ describe('routeRequest', () => {
     expect(route('/static/admin/css/base.css')).toBeNull();
     expect(route('/static/admin/js/core.js')).toBeNull();
     expect(route('/sw.js')).toBeNull();
+  });
+});
+
+describe('books', () => {
+  const answer = (id: number, tracks: number[]) => Response.json({ id, tracks: tracks.map((track_id) => ({ track_id })) });
+  const ask = async (path: string, init?: RequestInit) => sw.handleBook(new Request(ORIGIN + path, init));
+  const offline = async () => {
+    throw new TypeError('offline');
+  };
+  beforeEach(async () => {
+    env.stores.clear();
+    const cache = await fakeCaches.open(sw.BOOK_CACHE);
+    await cache.put('/api/playlists/3/ebook/sync/', answer(7, [10, 11]));
+    await cache.put('/api/ebooks/7/content/', new Response('saved'));
+  });
+
+  it('serves what never changes from the saved copy, and stores nothing itself', async () => {
+    env.fetch = async () => new Response('network');
+    expect(await (await ask('/api/ebooks/7/content/')).text()).toBe('saved');
+    expect(await (await ask('/api/ebooks/8/content/')).text()).toBe('network');
+    expect(env.stores.get(sw.BOOK_CACHE)!.size).toBe(2);
+  });
+
+  it('asks the server which book there is, and falls back to the saved one', async () => {
+    env.fetch = async () => answer(8, []);
+    expect((await (await ask('/api/playlists/3/ebook/sync/')).json()).id).toBe(8);
+    env.fetch = offline;
+    expect((await (await ask('/api/playlists/3/ebook/sync/')).json()).id).toBe(7);
+    expect((await ask('/api/playlists/4/ebook/sync/')).type).toBe('error');
+    await expect(ask('/api/playlists/3/ebook/sync/', { cache: 'reload' })).rejects.toThrow('offline');
+  });
+
+  it('finds the saved book of a track played on its own', async () => {
+    env.fetch = offline;
+    expect((await (await ask('/api/tracks/11/ebook/sync/')).json()).id).toBe(7);
+    expect((await ask('/api/tracks/12/ebook/sync/')).type).toBe('error');
   });
 });
 

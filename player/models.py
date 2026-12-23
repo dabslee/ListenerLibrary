@@ -191,6 +191,49 @@ class PlaylistItem(models.Model):
         return f"{self.track.name} in {self.playlist.name}"
 
 
+class Ebook(models.Model):
+    """The book an audiobook playlist is a recording of, to read along in.
+    Uploading another one replaces the row, so what a row holds never changes."""
+    playlist = models.OneToOneField(Playlist, on_delete=models.CASCADE, related_name='ebook')
+    file = models.FileField(upload_to='ebooks/')
+    file_size = models.BigIntegerField(default=0)
+    title = models.CharField(max_length=255, blank=True)
+    author = models.CharField(max_length=255, blank=True)
+    # Its pictures and fonts, as player/epub.py lists them.
+    files = models.JSONField(default=list)
+    created_at = models.DateTimeField(default=timezone.now)
+
+    def __str__(self):
+        return f"{self.title or 'Untitled'} for {self.playlist.name}"
+
+
+class EbookContent(models.Model):
+    """The pages of a book, as player/epub.py reads them. Megabytes, so they
+    are kept apart from what is loaded along with a playlist or its tracks."""
+    ebook = models.OneToOneField(Ebook, on_delete=models.CASCADE, primary_key=True, related_name='content')
+    data = models.JSONField()
+
+    def __str__(self):
+        return f"Content of {self.ebook}"
+
+
+class EbookSync(models.Model):
+    """When one track reads which sentences of the book (player/readalong.py)."""
+    ebook = models.ForeignKey(Ebook, on_delete=models.CASCADE, related_name='syncs')
+    track = models.ForeignKey(Track, on_delete=models.CASCADE)
+    # [[sentence number, seconds into the track], ...]; [] when the track
+    # isn't from this book.
+    cues = models.JSONField()
+    # The transcript it was made from: Transcript.updated_at at the time.
+    transcript_updated_at = models.DateTimeField()
+
+    class Meta:
+        unique_together = ('ebook', 'track')
+
+    def __str__(self):
+        return f"{self.track.name} in {self.ebook}"
+
+
 class UserTrackLastPlayed(models.Model):
     user = models.ForeignKey(User, on_delete=models.CASCADE)
     track = models.ForeignKey(Track, on_delete=models.CASCADE)
@@ -244,6 +287,7 @@ FILE_FIELDS = {
     Track: ('file', 'icon'),
     Transcript: ('source_file',),
     Playlist: ('image',),
+    Ebook: ('file',),
     UserProfile: ('avatar', 'background'),
 }
 

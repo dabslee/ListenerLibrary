@@ -19,8 +19,9 @@ You can find a demo instance of the website at [https://listen.brandonssandbox.c
 *   **Filtering and sorting:** Tracks and playlists filter by music, podcasts or audiobooks. Tracks sort by name, last played or last modified (most recently uploaded or edited first); playlists sort by last played, name or last modified, as covers or as a list.
 *   **Audio Playback:** A persistent audio player that keeps playing while you navigate the site, with a full-screen view, a queue ("Play next", "Add to queue"), a sleep timer (minutes, or the end of the track or chapter), bookmarks, playback speed, volume and media-key / lock-screen controls.
 *   **Transcripts:** Upload an `.srt` file or request automatic transcription (Whisper, run by a background worker). The full-screen player shows the transcript in sync with the audio, and transcript text is searchable from the library and playlist pages: picking a result plays the track from that moment.
+*   **Read along:** Add an audiobook's `.epub` when you upload, create or edit its playlist (or from the playlist menu), and the full-screen player shows the book where the transcript was: its own fonts, layout and pictures, with the sentence being read highlighted and kept in view. Tapping a sentence plays from there. The book is lined up with the audio through the transcripts, so chapters without one are queued for transcription first, and each follows along as soon as its transcript is done. The playlist menu also lets the owner download the EPUB again.
 *   **Cross-device sync:** Each browser is a named device (set the name in Settings). The current track, position, playlist queue and shuffle are synced through the server every few seconds. Open the app on another device and it picks up where you were; while another device is playing, the player bar shows "Playing on &lt;device&gt;", and pressing play takes over. The device that was playing pauses and shows "Playback moved to &lt;device&gt;". Conflicts resolve newest-wins, and a paused device can never overwrite the one that is playing.
-*   **Offline Listening (PWA):** Save individual tracks (track menu → "Save for offline") or a whole playlist (playlist page → "Save for offline") to your device, with live download progress shown on track icons and on the Downloads page. ListenerLibrary is a Progressive Web App with a service worker, so saved tracks — and the app itself — remain playable with no internet connection. Manage or remove saved tracks on the **Downloads** page. Listening progress made while offline is stored on-device and synced back automatically when connectivity returns, with conflicts resolved newest-wins against progress from other devices. Works on mobile Safari (iOS) and other modern browsers; add the site to your home screen for a full-screen, app-like experience.
+*   **Offline Listening (PWA):** Save individual tracks (track menu → "Save for offline") or a whole playlist with its book (playlist page → "Save for offline") to your device, with live download progress shown on track icons and on the Downloads page. ListenerLibrary is a Progressive Web App with a service worker, so saved tracks — and the app itself — remain playable with no internet connection. Manage or remove saved tracks on the **Downloads** page. Listening progress made while offline is stored on-device and synced back automatically when connectivity returns, with conflicts resolved newest-wins against progress from other devices. Works on mobile Safari (iOS) and other modern browsers; add the site to your home screen for a full-screen, app-like experience.
 *   **Appearance:** Six color themes (or follow the system) with any accent color, backgrounds from plain to your own picture or the cover that is playing, transparent panels, five button styles, corner shapes, seven fonts and four text sizes. The choice is saved to the account, so it is the same on every device; a new account starts light or dark like the device it was made on.
 *   **Profile pictures:** Shown in the menu, and to people you share a playlist with.
 
@@ -35,8 +36,12 @@ frontend/                 React + TypeScript SPA (Vite)
   public/sw.js            service worker (served by Django at /sw.js)
 player/api.py             JSON API views (session auth, CSRF)
 player/serializers.py     model -> JSON helpers
+player/epub.py            reads an EPUB into harmless HTML, cut into sentences
+player/epub_css.py        makes a book's CSS safe to use on this site
+player/align.py           finds when each sentence is read, from a transcript
+player/readalong.py       keeps a playlist's book lined up with its tracks
 player/spa.py             serves the SPA's index.html, sw.js and the PWA manifest
-player/views.py           audio streaming/download and transcript export
+player/views.py           audio streaming/download, transcript and EPUB export
 player/management/        fix_track_durations, run_transcode_worker, run_transcription_worker
 ```
 
@@ -58,7 +63,7 @@ npm ci
 npm run dev
 ```
 
-Open http://localhost:5173. Vite proxies `/api`, `/track`, `/media`, `/static`, `/accounts`, `/admin`, `/sw.js` and `/manifest.webmanifest` to Django on :8000. `listener_library/secrets.py` (not in git) holds the secret key, `DEBUG` and the database settings.
+Open http://localhost:5173. Vite proxies `/api`, `/track`, `/ebook`, `/media`, `/static`, `/accounts`, `/admin`, `/sw.js` and `/manifest.webmanifest` to Django on :8000. `listener_library/secrets.py` (not in git) holds the secret key, `DEBUG` and the database settings.
 
 The service worker is not registered on the Vite dev server unless you set `localStorage['ll-sw-dev'] = '1'` in the browser (and have run `npm run build` once, so `/static/sw-offline-db.js` exists).
 
@@ -84,6 +89,12 @@ In production, host nginx serves `/static/` from `staticfiles/` and, after Djang
 ```nginx
 add_header X-Content-Type-Options nosniff always;
 add_header Content-Security-Policy sandbox always;
+```
+
+Everything else in `media/` nginx can serve itself, except the books people read along in, which Django sends after checking access:
+
+```nginx
+location ^~ /media/ebooks/ { return 404; }
 ```
 
 With `DEBUG` off, the session and CSRF cookies are `Secure` and the CSRF cookie is named `__Host-csrftoken` (so a sibling subdomain can't plant one; `csrftoken` with `DEBUG` on). The first deploy with that name changes the CSRF cookie once: tabs left open from before it get a CSRF error on their next change until they are reloaded. HSTS is sent on requests Django sees as https, i.e. when nginx sets `X-Forwarded-Proto: https` (30 days, no `includeSubDomains`; override with `SECURE_HSTS_SECONDS`), and only `https://listen.brandonssandbox.com` is a trusted CSRF origin (override with a comma-separated `CSRF_TRUSTED_ORIGINS` environment variable).

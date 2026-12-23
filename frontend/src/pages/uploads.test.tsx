@@ -285,3 +285,89 @@ describe('UploadPlaylistPage artist and .m4b autofill', () => {
     expect(value('id_artist')).toBe('');
   });
 });
+
+describe('UploadPlaylistPage with an EPUB', () => {
+  const mp3 = new File(['a'], '1.mp3', { type: 'audio/mpeg' });
+  const epub = new File(['b'], 'Book.epub');
+  const type = () => (screen.getByLabelText('Type') as HTMLSelectElement).value;
+  const inFolder = (file: File) => Object.defineProperty(new File([file], file.name), 'webkitRelativePath', { value: `Rain/${file.name}` });
+
+  it('sends the EPUB chosen, for an audiobook', async () => {
+    uploadWithProgress.mockResolvedValue({ playlist: { id: 5 } });
+    renderAt('/playlists/upload/');
+    fireEvent.change(screen.getByLabelText('EPUB (optional)'), { target: { files: [epub] } });
+    expect(type()).toBe('audiobook');
+    fireEvent.change(screen.getByLabelText('Audio files'), { target: { files: [mp3] } });
+    submit();
+    await screen.findByText('playlist detail page');
+    expect((sentForm().get('ebook') as File).name).toBe('Book.epub');
+    expect(sentForm().getAll('tracks')).toHaveLength(1);
+  });
+
+  it('takes the EPUB in a folder for the book, and not for a file it skipped', async () => {
+    uploadWithProgress.mockResolvedValue({ playlist: { id: 5 } });
+    renderAt('/playlists/upload/');
+    const folder = document.querySelector('input[webkitdirectory]')!;
+    fireEvent.change(folder, { target: { files: [mp3, epub, new File([''], 'notes.txt')].map(inFolder) } });
+    expect(screen.getByText(/skipped 1 non-audio file:/)).toBeTruthy();
+    submit();
+    await screen.findByText('playlist detail page');
+    expect((sentForm().get('ebook') as File).name).toBe('Book.epub');
+    expect(sentForm().getAll('tracks')).toHaveLength(1);
+  });
+
+  it('drops an EPUB it found when other files are picked, but not one the user chose', () => {
+    renderAt('/playlists/upload/');
+    const files = screen.getByLabelText('Audio files');
+    fireEvent.change(files, { target: { files: [mp3, epub] } });
+    fireEvent.change(files, { target: { files: [mp3] } });
+    submit();
+    expect(sentForm().get('ebook')).toBeNull();
+    cleanup();
+    vi.clearAllMocks();
+    renderAt('/playlists/upload/');
+    fireEvent.change(screen.getByLabelText('EPUB (optional)'), { target: { files: [new File(['c'], 'Mine.epub')] } });
+    fireEvent.change(screen.getByLabelText('Audio files'), { target: { files: [mp3, epub] } });
+    submit();
+    expect((sentForm().get('ebook') as File).name).toBe('Mine.epub');
+  });
+
+  it('goes back to music when the EPUB goes, unless the user picked the type', () => {
+    renderAt('/playlists/upload/');
+    const folder = document.querySelector('input[webkitdirectory]')!;
+    fireEvent.change(folder, { target: { files: [mp3, epub].map(inFolder) } });
+    expect(type()).toBe('audiobook');
+    fireEvent.change(folder, { target: { files: [mp3].map(inFolder) } });
+    expect(type()).toBe('song');
+
+    fireEvent.change(folder, { target: { files: [mp3, epub].map(inFolder) } });
+    fireEvent.click(screen.getByRole('button', { name: "Don't use it" }));
+    expect(type()).toBe('song');
+    submit();
+    expect(sentForm().get('ebook')).toBeNull();
+    expect(sentForm().getAll('tracks')).toHaveLength(1);
+    cleanup();
+
+    renderAt('/playlists/upload/');
+    fireEvent.change(screen.getByLabelText('Type'), { target: { value: 'podcast' } });
+    fireEvent.change(screen.getByLabelText('EPUB (optional)'), { target: { files: [epub] } });
+    expect(type()).toBe('podcast');
+  });
+
+  it('stays an audiobook when an .m4b makes way for an EPUB', async () => {
+    renderAt('/playlists/upload/');
+    const folder = document.querySelector('input[webkitdirectory]')!;
+    fireEvent.change(folder, { target: { files: [inFolder(new File(['x'], 'Book.m4b'))] } });
+    await waitFor(() => expect(type()).toBe('audiobook'));
+    fireEvent.change(folder, { target: { files: [mp3, epub].map(inFolder) } });
+    expect(type()).toBe('audiobook');
+  });
+
+  it('shows what is wrong with the EPUB at its field', async () => {
+    uploadWithProgress.mockRejectedValue(new ApiError(400, 'Bad', { ebook: ['This EPUB is damaged.'] }));
+    renderAt('/playlists/upload/');
+    fireEvent.change(screen.getByLabelText('Audio files'), { target: { files: [mp3] } });
+    submit();
+    expect((await screen.findByText('This EPUB is damaged.')).closest('#id_ebook-errors')).toBeTruthy();
+  });
+});

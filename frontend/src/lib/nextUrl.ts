@@ -10,7 +10,7 @@
  * admin, static/media, accounts pages, file endpoints, file-like paths).
  */
 const SERVER_PATH_RE =
-  /^\/(api|admin|static|media|accounts)(\/|$)|^\/track\/\d+\/(stream|download|transcript\/export)\/?$|\.[A-Za-z0-9]+\/?$/;
+  /^\/(api|admin|static|media|accounts)(\/|$)|^\/track\/\d+\/(stream|download|transcript\/export)\/?$|^\/ebook\/\d+\/download\/?$|\.[A-Za-z0-9]+\/?$/;
 
 export type NextTarget =
   /** An SPA route: navigate client-side to `path` (path + search + hash). */

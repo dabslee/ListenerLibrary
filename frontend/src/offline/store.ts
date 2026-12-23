@@ -24,6 +24,8 @@ import type { OfflineTrack } from './db';
 
 /** Must match MEDIA_CACHE in public/sw.js. */
 export const MEDIA_CACHE_NAME = 'll-media';
+/** Must match BOOK_CACHE in public/sw.js. */
+export const BOOK_CACHE_NAME = 'll-books';
 /** BroadcastChannel shared by every open tab (same name as the old frontend). */
 export const CHANNEL_NAME = 'll-offline';
 

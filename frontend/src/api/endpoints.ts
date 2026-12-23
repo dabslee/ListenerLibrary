@@ -4,6 +4,9 @@
 import { api, qs, type RequestOptions } from './client';
 import type {
   Bookmark,
+  Ebook,
+  EbookContent,
+  EbookSync,
   HomeFeed,
   LibraryInfo,
   Paginated,
@@ -147,6 +150,25 @@ export const togglePlaylistTrack = (playlistId: number, trackId: number, action:
   });
 export const removePlaylistTrack = (playlistId: number, trackId: number) =>
   api.del<{ status: string; message: string }>(`/api/playlists/${playlistId}/tracks/${trackId}/`);
+
+// --- Books to read along in ---
+export const ebookUrl = (playlistId: number) => `/api/playlists/${playlistId}/ebook/`;
+/** Lines up tracks whose transcript is new, so it can take a few seconds. */
+export const getEbook = (playlistId: number, opts?: RequestOptions) => api.get<{ ebook: Ebook | null }>(ebookUrl(playlistId), opts);
+export const deleteEbook = (playlistId: number) => api.del<{ status: string }>(ebookUrl(playlistId));
+/** Queue the tracks without a transcript. */
+export const transcribeForEbook = (playlistId: number) => api.post<{ ebook: Ebook }>(`${ebookUrl(playlistId)}transcribe/`);
+export const ebookContentUrl = (ebookId: number) => `/api/ebooks/${ebookId}/content/`;
+export const getEbookContent = (ebookId: number, opts?: RequestOptions) => api.get<EbookContent>(ebookContentUrl(ebookId), opts);
+export const ebookSyncUrl = (playlistId: number) => `${ebookUrl(playlistId)}sync/`;
+export const getEbookSync = (playlistId: number, opts?: RequestOptions) => api.get<EbookSync>(ebookSyncUrl(playlistId), opts);
+/** For a track that isn't played in a playlist: from the book of one it is in. */
+export const getTrackEbookSync = (trackId: number, opts?: RequestOptions) =>
+  api.get<EbookSync>(`/api/tracks/${trackId}/ebook/sync/`, opts);
+/** The EPUB itself, for the owner; a page of Django's, to link to. */
+export const ebookDownloadUrl = (ebookId: number) => `/ebook/${ebookId}/download/`;
+/** A picture or font in a book. */
+export const ebookFileUrl = (ebookId: number, file: number) => `/api/ebooks/${ebookId}/files/${file}/`;
 
 // --- Playback sync ---
 // Background requests (heartbeat, polls, offline replay): a 401 here must not

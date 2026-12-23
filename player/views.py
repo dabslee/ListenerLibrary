@@ -1,8 +1,9 @@
 """File responses that stay server-rendered: audio streaming and download,
-and transcript export. Every page is now the React SPA (player/spa.py) backed
+and export of transcripts and books. Every page is now the React SPA (player/spa.py) backed
 by the JSON API (player/api.py)."""
 import os
 import re
+import unicodedata
 from functools import wraps
 from urllib.parse import quote
 
@@ -13,7 +14,7 @@ from django.shortcuts import get_object_or_404
 from django.utils.http import content_disposition_header
 
 from .media_types import audio_content_type
-from .models import Track, Transcript
+from .models import Ebook, Track, Transcript
 
 # Headers for audio responses. Opened directly (not through <audio>), the
 # file must never be rendered as a page of this origin: nosniff stops content
@@ -45,6 +46,15 @@ def login_required_or_401(view):
     return wrapper
 
 
+def _attachment(filename):
+    """Content-Disposition for a download. Escapes quotes and encodes non-ASCII
+    (RFC 5987); line breaks and other control characters, which a book's title
+    or a name stored before names were validated can have, would make the
+    header invalid."""
+    filename = ''.join(ch for ch in ' '.join(filename.split()) if unicodedata.category(ch) not in ('Cc', 'Cs'))
+    return content_disposition_header(as_attachment=True, filename=filename)
+
+
 @login_required
 def export_transcript(request, track_id):
     track = get_object_or_404(Track, pk=track_id, owner=request.user)
@@ -57,10 +67,17 @@ def export_transcript(request, track_id):
         return HttpResponse("Transcript not available for export.", status=400)
 
     response = HttpResponse(transcript.content, content_type='application/x-subrip')
-    # Escapes quotes and encodes non-ASCII (RFC 5987); a name with a line
-    # break (stored before names were validated) can't make the header invalid.
-    filename = ' '.join(f'{track.name}.srt'.split())
-    response['Content-Disposition'] = content_disposition_header(as_attachment=True, filename=filename)
+    response['Content-Disposition'] = _attachment(f'{track.name}.srt')
+    return response
+
+
+@login_required
+def download_ebook(request, ebook_id):
+    """The EPUB as it was uploaded, for its owner, like the other downloads."""
+    ebook = get_object_or_404(Ebook.objects.select_related('playlist'), pk=ebook_id, playlist__owner=request.user)
+    response = FileResponse(ebook.file.open('rb'), content_type='application/epub+zip')
+    # The stored name is a random one.
+    response['Content-Disposition'] = _attachment(f'{ebook.title or ebook.playlist.name}.epub')
     return response
 
 

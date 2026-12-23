@@ -8,6 +8,7 @@ const DJANGO = process.env.DJANGO_URL || 'http://127.0.0.1:8000';
 const proxied = [
   '/api',
   '^/track/\\d+/(stream|download|transcript/export)',
+  '^/ebook/\\d+/download',
   '/media',
   '/static',
   '/accounts',

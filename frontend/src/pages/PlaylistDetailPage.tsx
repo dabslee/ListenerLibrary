@@ -28,6 +28,7 @@ import Avatar from '../components/Avatar';
 import { updateSavedTracks } from '../offline';
 import CoverArt from '../components/CoverArt';
 import { EmptyState, ErrorAlert, Meter, RowsSkeleton, SearchBox } from '../components/PageParts';
+import EbookModal from '../components/playlists/EbookModal';
 import DeletePlaylistModal from '../components/playlists/DeletePlaylistModal';
 import PlaylistOfflineButton from '../components/playlists/PlaylistOfflineButton';
 import PlaylistTrackRow from '../components/playlists/PlaylistTrackRow';
@@ -72,6 +73,7 @@ function PlaylistDetailView({ id }: { id: number }) {
   const removedFrom = useRef(0);
   const [removing, setRemoving] = useState(false);
   const [toDelete, setToDelete] = useState<PlaylistRef | null>(null);
+  const [ebookOf, setEbookOf] = useState<PlaylistRef | null>(null);
   const tint = useCoverTint(playlist?.image_url);
 
   const sensors = useSensors(
@@ -313,7 +315,7 @@ function PlaylistDetailView({ id }: { id: number }) {
             <i className="fas fa-shuffle" aria-hidden="true"></i>
           </button>
         )}
-        <PlaylistOfflineButton tracks={items} />
+        <PlaylistOfflineButton playlist={playlist} />
         {isOwner && (
           <Dropdown>
             <Dropdown.Toggle as="button" type="button" id="playlist-menu-btn" className="icon-btn" bsPrefix="playlist-menu" aria-label="Playlist options" title="Options">
@@ -327,6 +329,12 @@ function PlaylistDetailView({ id }: { id: number }) {
               <Dropdown.Item as={Link} to={`/playlists/${playlist.id}/edit/`}>
                 <i className="fas fa-pen" aria-hidden="true"></i>Edit playlist
               </Dropdown.Item>
+              {(isBook || playlist.ebook_id) && (
+                <Dropdown.Item as="button" type="button" onClick={() => setEbookOf(ref)}>
+                  <i className="fas fa-book-open" aria-hidden="true"></i>
+                  {playlist.ebook_id ? 'Book to read along' : 'Add the EPUB'}
+                </Dropdown.Item>
+              )}
               {items.length > 1 && (
                 <Dropdown.Item
                   as="button"
@@ -438,6 +446,15 @@ function PlaylistDetailView({ id }: { id: number }) {
       >
         Remove "<strong>{toRemove?.name}</strong>" from this playlist? It stays in your library.
       </ConfirmModal>
+
+      <EbookModal
+        playlist={ebookOf}
+        onHide={() => {
+          setEbookOf(null);
+          focusIfLost('#playlist-menu-btn');
+        }}
+        onChange={(ebook_id) => setPlaylist((p) => p && { ...p, ebook_id })}
+      />
 
       <DeletePlaylistModal playlist={toDelete} onHide={() => setToDelete(null)} onDeleted={() => navigate('/playlists/', { replace: true })} />
     </>

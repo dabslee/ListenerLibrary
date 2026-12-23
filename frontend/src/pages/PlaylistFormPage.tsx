@@ -1,5 +1,5 @@
 // Create (/playlists/create/) and edit (/playlists/:id/edit/) a playlist:
-// name, image and which of the user's tracks it contains.
+// name, image, which of the user's tracks it contains, and its EPUB.
 
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Link, useParams } from 'react-router';
@@ -9,6 +9,7 @@ import type { PlaylistDetail, TrackOption } from '../api/types';
 import FieldErrors, { errorProps } from '../components/FieldErrors';
 import { RowsSkeleton } from '../components/PageParts';
 import PickList from '../components/PickList';
+import EbookField from '../components/playlists/EbookField';
 import { useToast } from '../components/Toasts';
 import { useNavigateWhenShown } from '../lib/pageCover';
 import { useGoBack } from '../lib/useGoBack';
@@ -30,6 +31,9 @@ export default function PlaylistFormPage({ mode }: { mode: 'create' | 'edit' }) 
 
   const [name, setName] = useState('');
   const [image, setImage] = useState<File | null>(null);
+  const [ebook, setEbook] = useState<File | null>(null);
+  const ebookInputRef = useRef<HTMLInputElement>(null);
+  const [removeEbook, setRemoveEbook] = useState(false);
   const [selected, setSelected] = useState<number[]>([]);
   const [errors, setErrors] = useState<Errors>({});
   const [submitting, setSubmitting] = useState(false);
@@ -41,6 +45,8 @@ export default function PlaylistFormPage({ mode }: { mode: 'create' | 'edit' }) 
     setLoadError(null);
     setErrors({});
     setImage(null);
+    setEbook(null);
+    setRemoveEbook(false);
     Promise.all([getTrackOptions(), id !== null ? getPlaylist(id) : Promise.resolve(null)])
       .then(([opts, playlist]) => {
         if (cancelled) return;
@@ -72,6 +78,8 @@ export default function PlaylistFormPage({ mode }: { mode: 'create' | 'edit' }) 
     const form = new FormData();
     form.set('name', name);
     if (image) form.set('image', image);
+    if (removeEbook) form.set('remove_ebook', '1');
+    else if (ebook) form.set('ebook', ebook);
     selected.forEach((t) => form.append('tracks', String(t)));
 
     setSubmitting(true);
@@ -99,7 +107,7 @@ export default function PlaylistFormPage({ mode }: { mode: 'create' | 'edit' }) 
   const formRef = useRef<HTMLFormElement>(null);
   useShowErrors(formRef, errors);
   const changed =
-    !!image || name !== (existing?.name ?? '') || selected.join() !== (existing?.track_ids ?? []).join();
+    !!image || !!ebook || removeEbook || name !== (existing?.name ?? '') || selected.join() !== (existing?.track_ids ?? []).join();
   useLeaveWarning(options !== null && changed ? 'Leave without saving this playlist?' : null);
 
   const title = id !== null ? 'Edit playlist' : 'New playlist';
@@ -125,7 +133,7 @@ export default function PlaylistFormPage({ mode }: { mode: 'create' | 'edit' }) 
   } else {
     // Errors for fields this form doesn't show still need to surface.
     const otherErrors = Object.entries(errors)
-      .filter(([field]) => !['name', 'image', 'tracks'].includes(field))
+      .filter(([field]) => !['name', 'image', 'ebook', 'tracks'].includes(field))
       .flatMap(([, msgs]) => msgs);
     body = (
       <form ref={formRef} onSubmit={onSubmit}>
@@ -171,6 +179,15 @@ export default function PlaylistFormPage({ mode }: { mode: 'create' | 'edit' }) 
           />
           <FieldErrors id="id_image" messages={errors.image} />
         </div>
+        <EbookField
+          inputRef={ebookInputRef}
+          file={ebook}
+          hasBook={!!existing?.ebook_id}
+          remove={removeEbook}
+          onRemove={setRemoveEbook}
+          onPick={setEbook}
+          errors={errors.ebook}
+        />
         <div className="mb-3">
           <div className="form-label">Tracks</div>
           {options.length === 0 ? (

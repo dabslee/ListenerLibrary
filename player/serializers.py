@@ -13,7 +13,7 @@ from django.db.models import Count, FloatField, Max, Min, Q, Sum, Value
 from django.db.models.functions import Coalesce
 from django.urls import reverse
 
-from .models import Playlist, PlaylistItem, PodcastProgress, Track, UserTrackLastPlayed
+from .models import Ebook, Playlist, PlaylistItem, PodcastProgress, Track, UserTrackLastPlayed
 
 GB = 1024 * 1024 * 1024
 
@@ -89,11 +89,12 @@ def playlist_ref(playlist):
 
 
 def storage_usage(user, exclude_track_id=None):
-    """Bytes used by a user's uploaded tracks."""
+    """Bytes used by a user's uploaded tracks and books."""
     tracks = Track.objects.filter(owner=user)
     if exclude_track_id is not None:
         tracks = tracks.exclude(pk=exclude_track_id)
-    return tracks.aggregate(total=Sum('file_size'))['total'] or 0
+    books = Ebook.objects.filter(playlist__owner=user)
+    return sum(files.aggregate(total=Sum('file_size'))['total'] or 0 for files in (tracks, books))
 
 
 def storage_limit(user):
@@ -289,7 +290,21 @@ def playlist_detail(playlist, user, search=None):
     data = playlist_summary_dto(playlist, user)
     data['items'] = serialize_tracks([item.track for item in items], user, with_playlist_ids=True)
     data['track_ids'] = track_ids
+    data['ebook_id'] = Ebook.objects.filter(playlist=playlist).values_list('id', flat=True).first()
     return data
+
+
+# --- Books ---
+
+def ebook_dto(ebook, statuses):
+    """`statuses` as readalong.track_statuses returns them."""
+    return {
+        'id': ebook.id,
+        'title': ebook.title,
+        'author': ebook.author,
+        'file_size': ebook.file_size,
+        'tracks': [{'track_id': track_id, 'status': status} for track_id, status in statuses],
+    }
 
 
 # --- Playback state and bookmarks ---

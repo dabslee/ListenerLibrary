@@ -1,7 +1,7 @@
 from django.contrib import admin
 from .models import (
     UserProfile, Track, UserPlaybackState, PodcastProgress, Bookmark,
-    Transcript, UserTrackLastPlayed, Playlist, PlaylistItem,
+    Transcript, UserTrackLastPlayed, Playlist, PlaylistItem, Ebook,
 )
 
 
@@ -28,6 +28,19 @@ class PlaylistAdmin(admin.ModelAdmin):
     def track_count(self, obj):
         return obj.tracks.count()
     track_count.short_description = 'Tracks'
+
+
+@admin.register(Ebook)
+class EbookAdmin(admin.ModelAdmin):
+    list_display = ('title', 'author', 'playlist', 'created_at')
+    list_select_related = ('playlist',)
+
+    # Another file needs to be read again, which only uploading it does.
+    def has_change_permission(self, request, obj=None):
+        return False
+
+    def has_add_permission(self, request):
+        return False
 
 
 admin.site.register(Track)

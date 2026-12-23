@@ -11,6 +11,7 @@ import math
 import os
 import tempfile
 import unicodedata
+import uuid
 from contextlib import ExitStack
 from datetime import datetime, timedelta, timezone as dt_timezone
 from functools import wraps
@@ -24,24 +25,25 @@ from django.core.files.base import File
 from django.core.paginator import Paginator
 from django.db import models, transaction
 from django.db.models.functions import Lower
-from django.http import Http404, JsonResponse as DjangoJsonResponse, QueryDict
+from django.http import Http404, HttpResponse, JsonResponse as DjangoJsonResponse, QueryDict
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
+from django.utils.cache import get_conditional_response
 from django.views.csrf import csrf_failure as django_csrf_failure
 from django.views.decorators.csrf import csrf_exempt, ensure_csrf_cookie
 from mutagen import File as MutagenFile
 
-from . import m4b
+from . import epub, m4b, readalong
 from .forms import (
     PictureForm, BookmarkForm, PlaylistForm, PlaylistUploadForm, TrackForm, TrackUploadForm, TranscriptUploadForm,
 )
 from .media_types import is_audio_filename, unsupported_audio_message
 from .models import (
-    Bookmark, Playlist, PlaylistItem, PodcastProgress, Track, Transcript,
+    Bookmark, Ebook, EbookContent, Playlist, PlaylistItem, PodcastProgress, Track, Transcript,
     UserPlaybackState, UserProfile, UserTrackLastPlayed, delete_file_if_unused,
 )
 from .serializers import (
-    accessible_playlist_ids, accessible_track_ids, bookmark_dto, file_url, finite, is_finished,
+    accessible_playlist_ids, accessible_track_ids, bookmark_dto, ebook_dto, file_url, finite, is_finished,
     matches, playback_state_dto, playlist_detail,
     playlist_ref, playlist_summary_dto, serialize_tracks, storage_info, storage_limit, storage_usage,
     track_dto, track_option_dto, transcript_dto, user_dto, with_playlist_stats, with_transcript_status,
@@ -532,6 +534,8 @@ def _create_track(request):
         )
     elif request_transcript:
         Transcript.objects.create(track=track, status='pending', content='')
+    for playlist in form.cleaned_data.get('playlists') or []:
+        readalong.tracks_added(playlist)
 
     track = Track.objects.select_related('transcript').get(pk=track.pk)
     return JsonResponse({'track': serialize_tracks([track], user, with_playlist_ids=True)[0]}, status=201)
@@ -1087,6 +1091,7 @@ def playlists(request):
     track_ids, track_errors = _parse_playlist_tracks(request, user)
     if track_errors:
         errors['tracks'] = track_errors
+    book = _uploaded_book(request, 'ebook', errors)
     if errors:
         raise validation_error(errors)
 
@@ -1097,6 +1102,8 @@ def playlists(request):
         PlaylistItem.objects.bulk_create([
             PlaylistItem(playlist=playlist, track_id=tid, order=index) for index, tid in enumerate(track_ids)
         ])
+        if book:
+            _set_book(playlist, book)
     return JsonResponse({'playlist': _playlist_summary(playlist, user)}, status=201)
 
 
@@ -1189,9 +1196,14 @@ def upload_playlist(request):
 
     # Checked against the uploaded sizes; split chapters (stream-copied, no
     # re-encode) add up to roughly the size of their .m4b.
-    limit_error = _storage_error(user, sum(f.size for f in uploaded_tracks), 'these tracks')
+    tracks_size = sum(f.size for f in uploaded_tracks)
+    limit_error = _storage_error(user, tracks_size, 'these tracks')
     if limit_error:
         raise validation_error({'__all__': [limit_error]})
+    errors = {}
+    book = _uploaded_book(request, 'ebook', errors, other_bytes=tracks_size)
+    if errors:
+        raise validation_error(errors)
 
     # Scratch space for .m4b chapter splits; the pieces are copied into media
     # storage as tracks are created, then this is removed.
@@ -1233,6 +1245,9 @@ def upload_playlist(request):
                         needs_transcode=True,
                     )
                     PlaylistItem.objects.create(playlist=playlist, track=track, order=order)
+                if book:
+                    book['file'] = _store_upload(Ebook, 'file', book['file'], saved)
+                    _set_book(playlist, book)
         except Exception:
             logging.exception("Error uploading playlist")
             # Outside the rolled-back transaction, so these run now.
@@ -1269,6 +1284,7 @@ def playlist_detail_view(request, playlist_id):
         track_ids, track_errors = _parse_playlist_tracks(request, user)
         if track_errors:
             errors['tracks'] = track_errors
+    book = _uploaded_book(request, 'ebook', errors, playlist)
     if errors:
         raise validation_error(errors)
 
@@ -1284,6 +1300,12 @@ def playlist_detail_view(request, playlist_id):
             ).update(type=track_type)
         if old_image != (playlist.image.name if playlist.image else ''):
             delete_file_if_unused(Playlist, 'image', old_image)
+        if book:
+            _set_book(playlist, book)
+        elif _bool(request.POST.get('remove_ebook')):
+            _remove_book(playlist)
+        elif track_ids is not None:
+            readalong.tracks_added(playlist)
     return JsonResponse({'playlist': _playlist_summary(playlist, user)})
 
 
@@ -1328,6 +1350,7 @@ def toggle_playlist_track(request, playlist_id):
             message = f'Removed {track.name} from {playlist.name}.'
         else:
             PlaylistItem.objects.create(playlist=playlist, track=track, order=_next_order(playlist))
+            readalong.tracks_added(playlist)
             action = 'added'
             message = f'Added {track.name} to {playlist.name}.'
         playlist.touch()
@@ -1341,6 +1364,184 @@ def remove_playlist_track(request, playlist_id, track_id):
     item.delete()
     playlist.touch()
     return JsonResponse({'status': 'success', 'message': 'Track removed from playlist.'})
+
+
+# --- Books to read along in (player/readalong.py) ---
+
+def _ebook_or_none(request, playlist_id):
+    """The book of a playlist the user may open, without its text."""
+    playlist = get_object_or_404(Playlist.objects.accessible_by(request.user), pk=playlist_id)
+    return Ebook.objects.select_related('playlist').filter(playlist=playlist).first()
+
+
+def _ebook(request, playlist_id):
+    ebook = _ebook_or_none(request, playlist_id)
+    if ebook is None:
+        raise Http404
+    return ebook
+
+
+def _ebook_by_id(request, ebook_id):
+    return get_object_or_404(Ebook, pk=ebook_id, playlist__in=Playlist.objects.accessible_by(request.user))
+
+
+def _ebook_dto(ebook):
+    readalong.refresh(ebook)
+    return ebook_dto(ebook, readalong.track_statuses(ebook))
+
+
+def _uploaded_book(request, field, errors, playlist=None, other_bytes=0):
+    """The EPUB in a form's `field`, read (the fields of an Ebook), or None.
+    What is wrong with it goes in `errors`. It replaces the book `playlist`
+    has, and is uploaded together with `other_bytes` of other files."""
+    upload = request.FILES.get(field)
+    if upload is None:
+        return None
+    replaced = Ebook.objects.filter(playlist=playlist).values_list('file_size', flat=True).first() if playlist else None
+    if not upload.name.lower().endswith('.epub'):
+        error = 'Only .epub files are supported.'
+    elif upload.size > epub.MAX_EPUB_BYTES:
+        error = f'EPUB files must be under {epub.MAX_EPUB_BYTES // (1024 * 1024)} MB.'
+    else:
+        error = _storage_error(request.user, upload.size + other_bytes - (replaced or 0), 'this book')
+    if not error:
+        try:
+            book = epub.parse_epub(upload)
+        except epub.EpubError as e:
+            error = str(e)
+    if error:
+        errors[field] = [error]
+        return None
+    upload.seek(0)
+    # Production's nginx serves most of /media/ to anyone who knows the address.
+    upload.name = f'{uuid.uuid4().hex}.epub'
+    return {'file': upload, 'file_size': upload.size, **book}
+
+
+def _remove_book(playlist):
+    with transaction.atomic():
+        # The lock readalong.refresh stores its results under: one stored
+        # halfway through would be left without its book.
+        for ebook in Ebook.objects.select_for_update().filter(playlist=playlist):
+            ebook.delete()
+
+
+def _set_book(playlist, book):
+    """Give the playlist a book (from _uploaded_book) instead of the one it
+    has, and queue the transcripts it needs. Call it in a transaction."""
+    # The lock keeps two uploads at once from both adding a book.
+    Playlist.objects.select_for_update().get(pk=playlist.pk)
+    _remove_book(playlist)
+    fields = {name: value for name, value in book.items() if name != 'content'}
+    ebook = Ebook.objects.create(playlist=playlist, **fields)
+    EbookContent.objects.create(ebook=ebook, data=book['content'])
+    readalong.request_transcripts(playlist)
+    return ebook
+
+
+@api_view('GET', 'POST', 'DELETE')
+def playlist_ebook(request, playlist_id):
+    """The playlist's book: add or replace it (multipart `file`), or remove it."""
+    if request.method == 'GET':
+        ebook = _ebook_or_none(request, playlist_id)
+        return JsonResponse({'ebook': _ebook_dto(ebook) if ebook else None})
+
+    playlist = _owned_playlist(request, playlist_id)
+    if request.method == 'DELETE':
+        if not Ebook.objects.filter(playlist=playlist).exists():
+            raise Http404
+        _remove_book(playlist)
+        return JsonResponse({'status': 'success'})
+
+    errors = {}
+    book = _uploaded_book(request, 'file', errors, playlist)
+    if book is None:
+        raise validation_error(errors or {'file': ['Choose an EPUB file.']})
+    with transaction.atomic():
+        ebook = _set_book(playlist, book)
+    return JsonResponse({'ebook': _ebook_dto(ebook)}, status=201)
+
+
+@api_view('POST')
+def transcribe_for_ebook(request, playlist_id):
+    """Queue the tracks that have no transcript, or whose transcription failed."""
+    _owned_playlist(request, playlist_id)
+    ebook = _ebook(request, playlist_id)
+    readalong.request_transcripts(ebook.playlist)
+    return JsonResponse({'ebook': _ebook_dto(ebook)})
+
+
+@api_view('GET')
+def ebook_content(request, ebook_id):
+    """The whole book (see player/epub.py). It never changes under the same
+    id, so a browser that has it is only told so (304)."""
+    ebook = _ebook_by_id(request, ebook_id)
+    etag = f'"ebook-{ebook.id}"'
+    response = get_conditional_response(request, etag=etag)
+    if response is None:
+        content = ebook.content.data
+        response = JsonResponse({
+            'id': ebook.id,
+            'documents': [
+                {**{key: d[key] for key in ('html', 'root', 'body', 'styles', 'first')}, 'count': len(d['sentences'])}
+                for d in content['documents']
+            ],
+            'styles': content['styles'],
+            'fonts': content['fonts'],
+            'files': len(ebook.files),
+        })
+    response['ETag'] = etag
+    response['Cache-Control'] = 'private, no-cache'
+    return response
+
+
+@api_view('GET')
+def ebook_sync(request, playlist_id):
+    """When each track reads which sentences, for the tracks lined up so far.
+    `id` is null when the playlist has no book: the player asks this for
+    everything it plays."""
+    return _ebook_sync(_ebook_or_none(request, playlist_id))
+
+
+@api_view('GET')
+def track_ebook_sync(request, track_id):
+    """The same for a track that is played on its own: from the book of a
+    playlist it is in."""
+    playlists = Playlist.objects.accessible_by(request.user)
+    books = Ebook.objects.filter(playlist__in=playlists, playlist__playlistitem__track=track_id).order_by('id')
+    return _ebook_sync(next((b for b in books if b.playlist.owner_id == request.user.id), books.first()))
+
+
+def _ebook_sync(ebook):
+    if ebook is None:
+        return JsonResponse({'id': None, 'tracks': [], 'waiting': []})
+    readalong.refresh(ebook)
+    cues = dict(ebook.syncs.values_list('track_id', 'cues'))
+    statuses = readalong.track_statuses(ebook)
+    return JsonResponse({
+        'id': ebook.id,
+        'tracks': [{'track_id': track_id, 'cues': cues[track_id]} for track_id, status in statuses if status == 'ready'],
+        # Not lined up yet, but going to be.
+        'waiting': [track_id for track_id, status in statuses if status in ('waiting', 'aligning')],
+    })
+
+
+@api_view('GET')
+def ebook_file(request, ebook_id, number):
+    """A picture or font in a book. Only the types in epub.FILE_TYPES, whatever
+    the file really holds, and without scripts (an SVG can have them) should
+    someone open it as a page of this site."""
+    ebook = _ebook_by_id(request, ebook_id)
+    with ebook.file.open('rb') as f:
+        found = epub.read_file(f, ebook.files, number)
+    if found is None:
+        raise Http404
+    data, content_type = found
+    return HttpResponse(data, content_type=content_type, headers={
+        'X-Content-Type-Options': 'nosniff',
+        'Content-Security-Policy': "sandbox; default-src 'none'; style-src 'unsafe-inline'",
+        'Cache-Control': 'private, max-age=604800',
+    })
 
 
 # --- Playback and cross-device sync ---

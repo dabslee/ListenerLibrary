@@ -60,6 +60,71 @@ export interface PlaylistSummary extends PlaylistRef {
 export interface PlaylistDetail extends PlaylistSummary {
   items: Track[];
   track_ids: number[];
+  /** The book to read along in; null when it has none. Details only. */
+  ebook_id?: number | null;
+}
+
+/**
+ * ready: lined up with the book; unmatched: not in it; aligning: about to be
+ * lined up; waiting: being transcribed; missing: no transcript.
+ */
+export type EbookTrackStatus = 'ready' | 'unmatched' | 'aligning' | 'waiting' | 'missing';
+
+/** The book an audiobook playlist is a recording of. */
+export interface Ebook {
+  id: number;
+  title: string;
+  author: string;
+  file_size: number;
+  /** In the playlist's order. */
+  tracks: Array<{ track_id: number; status: EbookTrackStatus }>;
+}
+
+/**
+ * One page of the book, as harmless HTML (player/epub.py). Its sentences are in
+ * <x-s data-s="number">, and pictures have a data-file number instead of a src.
+ */
+export interface EbookDocument {
+  html: string;
+  /** The attributes of its <html> and <body>, which its styles may go by. */
+  root: Record<string, string>;
+  body: Record<string, string>;
+  /** Indexes in EbookContent.styles. */
+  styles: number[];
+  /** The number of its first sentence, and how many it has. They are numbered through the whole book. */
+  first: number;
+  count: number;
+}
+
+export interface EbookFont {
+  family: string;
+  file: number;
+  weight?: string;
+  style?: string;
+  stretch?: string;
+  'unicode-range'?: string;
+}
+
+export interface EbookContent {
+  id: number;
+  documents: EbookDocument[];
+  /** CSS, without anything that loads a file. */
+  styles: string[];
+  fonts: EbookFont[];
+  /** How many pictures and fonts there are. */
+  files: number;
+}
+
+/** When a track starts reading a sentence: [sentence number, seconds], in order. */
+export type EbookCue = [sentence: number, start: number];
+
+export interface EbookSync {
+  /** The book's; null when the playlist has none. */
+  id: number | null;
+  /** The tracks that are lined up. */
+  tracks: Array<{ track_id: number; cues: EbookCue[] }>;
+  /** Ids of the tracks that aren't yet, but are going to be. */
+  waiting: number[];
 }
 
 export interface PlaybackState {

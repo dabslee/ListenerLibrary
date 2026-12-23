@@ -33,6 +33,13 @@ api_patterns = [
     path('api/playlists/<int:playlist_id>/tracks/<int:track_id>/', api.remove_playlist_track,
          name='api_remove_playlist_track'),
 
+    path('api/playlists/<int:playlist_id>/ebook/', api.playlist_ebook, name='api_playlist_ebook'),
+    path('api/playlists/<int:playlist_id>/ebook/transcribe/', api.transcribe_for_ebook, name='api_ebook_transcribe'),
+    path('api/playlists/<int:playlist_id>/ebook/sync/', api.ebook_sync, name='api_ebook_sync'),
+    path('api/tracks/<int:track_id>/ebook/sync/', api.track_ebook_sync, name='api_track_ebook_sync'),
+    path('api/ebooks/<int:ebook_id>/content/', api.ebook_content, name='api_ebook_content'),
+    path('api/ebooks/<int:ebook_id>/files/<int:number>/', api.ebook_file, name='api_ebook_file'),
+
     path('api/playback/', api.playback, name='api_playback'),
     path('api/update_playback_state/', api.legacy_update_playback_state, name='update_playback_state'),
 
@@ -49,6 +56,7 @@ urlpatterns = api_patterns + [
     path('track/<int:track_id>/stream/', views.stream_track, name='stream_track'),
     path('track/<int:track_id>/download/', views.download_track, name='download_track'),
     path('track/<int:track_id>/transcript/export/', views.export_transcript, name='export_transcript'),
+    path('ebook/<int:ebook_id>/download/', views.download_ebook, name='download_ebook'),
     path('sw.js', spa.service_worker, name='service_worker'),
     path('manifest.webmanifest', spa.web_manifest, name='web_manifest'),
 ]

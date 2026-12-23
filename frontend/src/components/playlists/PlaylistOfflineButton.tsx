@@ -1,13 +1,13 @@
-import type { Track } from '../../api/types';
+import type { PlaylistDetail } from '../../api/types';
 import { useOfflinePlaylist } from '../../offline';
 
 /**
  * "Save for offline" / "Save remaining (N)" / "Remove downloads" for the
- * tracks shown on the playlist page, with "Saving 2/5 — 40%" progress text
+ * playlist's tracks and its book, with "Saving 2/5 — 40%" progress text
  * while a save run is going.
  */
-export default function PlaylistOfflineButton({ tracks }: { tracks: Track[] }) {
-  const offline = useOfflinePlaylist(tracks);
+export default function PlaylistOfflineButton({ playlist }: { playlist: PlaylistDetail }) {
+  const offline = useOfflinePlaylist(playlist.items, playlist.id, playlist.ebook_id ?? null);
   const run = offline.saving;
 
   let icon: string;
@@ -16,6 +16,9 @@ export default function PlaylistOfflineButton({ tracks }: { tracks: Track[] }) {
     icon = 'fas fa-spinner fa-spin';
     label = `Saving ${Math.min(run.done + 1, run.total)}/${run.total}`;
     label += run.currentFraction == null ? '…' : ` — ${Math.round(run.currentFraction * 100)}%`;
+  } else if (offline.savingBook) {
+    icon = 'fas fa-spinner fa-spin';
+    label = 'Saving the book…';
   } else if (offline.allSaved) {
     icon = 'fas fa-circle-check';
     label = 'Remove downloads';
@@ -34,7 +37,7 @@ export default function PlaylistOfflineButton({ tracks }: { tracks: Track[] }) {
       className="btn btn-secondary"
       title={label}
       aria-label={label}
-      disabled={run !== null || offline.total === 0}
+      disabled={run !== null || offline.savingBook || offline.total === 0}
       onClick={onClick}
     >
       <i className={`${icon} me-2`}></i>

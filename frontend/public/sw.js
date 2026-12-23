@@ -30,6 +30,9 @@ const MEDIA_CACHE = 'll-media';
 // launch. It is cleared on login/logout so one account's data never shows for
 // another.
 const API_CACHE = 'll-api';
+// Books saved for offline. Only src/offline/book.ts adds to it, so it always
+// knows what is there. Cleared on login/logout, too.
+const BOOK_CACHE = 'll-books';
 
 // The shell document. Django returns the same index.html for every SPA route,
 // so one cached copy under '/' serves them all.
@@ -37,6 +40,7 @@ const SHELL_URL = '/';
 // Best-effort extras (not referenced by index.html's script/link tags).
 const SHELL_EXTRAS = ['/static/images/logo.png', '/manifest.webmanifest'];
 
+const BOOK_RE = /^\/api\/ebooks\/|^\/api\/(playlists|tracks)\/\d+\/ebook\//;
 const STREAM_RE = /^\/track\/\d+\/stream\/?$/;
 
 // How long a network-first request may take before the cached copy is used
@@ -64,7 +68,7 @@ const API_NO_CACHE_RE = /^\/api\/(session|playback|update_playback_state|auth)\/
 
 // Navigations Django answers itself: its own pages (/admin/, password change
 // under /accounts/) and file downloads. Never answer them with the SPA shell.
-const DJANGO_PAGE_RE = /^\/(admin|accounts)\/|^\/track\/\d+\/(download|transcript\/export)\/?$/;
+const DJANGO_PAGE_RE = /^\/(admin|accounts)\/|^\/track\/\d+\/(download|transcript\/export)\/?$|^\/ebook\/\d+\/download\/?$/;
 
 /**
  * Which handler a request goes to; null passes it to the network untouched.
@@ -77,6 +81,7 @@ function routeRequest(request, url, origin) {
     if (path.startsWith('/media/')) return 'media';
     if (path.startsWith('/api/')) {
         if (path === SESSION_PATH) return 'session';
+        if (BOOK_RE.test(path)) return 'book';
         if (API_NO_CACHE_RE.test(path) || url.searchParams.get('search')) return null;
         return 'api';
     }
@@ -205,7 +210,7 @@ self.addEventListener('activate', function (event) {
             }));
         }).map(function (p) { return p.catch(function () { /* ignore */ }); }));
         await Promise.all(keys.map(function (key) {
-            if (key !== SHELL_CACHE && key !== MEDIA_CACHE && key !== API_CACHE) {
+            if (key !== SHELL_CACHE && key !== MEDIA_CACHE && key !== API_CACHE && key !== BOOK_CACHE) {
                 return caches.delete(key);
             }
         }));
@@ -338,6 +343,29 @@ async function handleApi(request, waitUntil) {
     return networkFirst(network, function () { return cache.match(request); });
 }
 
+// Books are only served from here, never stored: what is saved is up to the
+// app (src/offline/book.ts). The pages, pictures and fonts of a book never
+// change, so a saved copy comes first; which sentence is read when does.
+async function handleBook(request) {
+    // The app wants the server's answer.
+    if (request.cache === 'reload') return fetch(request);
+    const cache = await caches.open(BOOK_CACHE);
+    const path = new URL(request.url).pathname;
+    if (path.startsWith('/api/ebooks/')) return (await cache.match(request)) || fetch(request);
+    return networkFirst(fetch(request), async function () {
+        const saved = await cache.match(request);
+        const track = path.match(/^\/api\/tracks\/(\d+)\//);
+        if (saved || !track) return saved;
+        // A track played on its own: from the saved book it is in.
+        for (const key of await cache.keys()) {
+            if (!key.url.endsWith('/ebook/sync/')) continue;
+            const response = await cache.match(key);
+            const tracks = (await response.clone().json()).tracks;
+            if (tracks.some(function (t) { return t.track_id === Number(track[1]); })) return response;
+        }
+    });
+}
+
 // Network-first for page navigations, falling back to the cached SPA shell,
 // which routes client-side (so every SPA route opens offline, and opens on a
 // connection that passes no traffic instead of staying blank).
@@ -385,7 +413,7 @@ self.addEventListener('fetch', function (event) {
     // responses (the request itself still goes to the network untouched).
     if (request.method === 'POST' && url.origin === self.location.origin &&
         /^\/api\/auth\/(login|logout|register)\/$/.test(url.pathname)) {
-        event.waitUntil(caches.delete(API_CACHE));
+        event.waitUntil(Promise.all([caches.delete(API_CACHE), caches.delete(BOOK_CACHE)]));
         return;
     }
 
@@ -394,6 +422,7 @@ self.addEventListener('fetch', function (event) {
         case 'audio': event.respondWith(handleAudio(request)); break;
         case 'media': event.respondWith(cacheFirst(request, MEDIA_CACHE)); break;
         case 'api': event.respondWith(handleApi(request, waitUntil)); break;
+        case 'book': event.respondWith(handleBook(request)); break;
         case 'session': event.respondWith(handleSession(request)); break;
         case 'navigate': event.respondWith(handleNavigation(request)); break;
         case 'asset': event.respondWith(cacheFirst(request, SHELL_CACHE)); break;

@@ -30,6 +30,7 @@ urlpatterns += [
     re_path(
         r"^(?!(?:api|admin|static|media|accounts)(?:/|$))"
         r"(?!track/\d+/(?:stream|download|transcript/export)/?$)"
+        r"(?!ebook/\d+/download/?$)"
         r"(?!.*\.[A-Za-z0-9]+/?$)",
         spa.index,
         name="spa",

@@ -64,8 +64,8 @@ working:
 
 Django still owns: `/admin/`, `/accounts/password_change/` (Django's
 built-in page), `/track/<id>/stream/`, `/track/<id>/download/`,
-`/track/<id>/transcript/export/`, `/sw.js`, `/manifest.webmanifest`,
-`/api/...`. Everything else falls through to the SPA.
+`/track/<id>/transcript/export/`, `/ebook/<ebook id>/download/`, `/sw.js`,
+`/manifest.webmanifest`, `/api/...`. Everything else falls through to the SPA.
 
 ## API conventions
 
@@ -154,6 +154,7 @@ interface PlaylistSummary {
 interface PlaylistDetail extends PlaylistSummary {
   items: Track[];            // ordered; filtered when ?search= is given
   track_ids: number[];       // all track ids in order (unfiltered)
+  ebook_id: number | null;   // the book to read along in
 }
 
 interface PlaybackState {
@@ -275,9 +276,9 @@ the old views, plus:
 | `GET /api/playlists/` | | `PlaylistSummary[]` (owned or shared with me) |
 | `GET /api/playlists/?page=N` | `&search=&owner=mine\|shared&artist=&kind=song\|podcast\|audiobook&sort=last_played\|name\|last_modified&per_page=` (10 per page, at most 60) | `Paginated<PlaylistSummary>` |
 | `POST /api/playlists/` | multipart `name, image?, tracks` (repeated track ids) | `201 {playlist: PlaylistSummary}` |
-| `POST /api/playlists/upload/` | multipart `name, artist?, image?, default_track_type, default_track_icon?, tracks` (repeated audio files; an `.m4b` becomes one track per chapter) | `201 {playlist: PlaylistSummary}` |
+| `POST /api/playlists/upload/` | multipart `name, artist?, image?, default_track_type, default_track_icon?, tracks, ebook?` (repeated audio files; an `.m4b` becomes one track per chapter) | `201 {playlist: PlaylistSummary}` |
 | `GET /api/playlists/<id>/` | `?search=` | `PlaylistDetail` |
-| `POST /api/playlists/<id>/` | multipart `name?, image?, tracks?` (when `tracks` present it replaces the set, keeping order of tracks that stay), `track_type?` (sets the type of every track of mine in it) | `{playlist: PlaylistSummary}` (owner only) |
+| `POST /api/playlists/<id>/` | multipart `name?, image?, tracks?, ebook?, remove_ebook?` (when `tracks` present it replaces the set, keeping order of tracks that stay), `track_type?` (sets the type of every track of mine in it) | `{playlist: PlaylistSummary}` (owner only) |
 | `DELETE /api/playlists/<id>/` | | `{status: 'success'}` |
 | `POST /api/playlists/<id>/reorder/` | `{track_ids: number[]}` | `{status: 'success'}` |
 | `POST /api/playlists/<id>/tracks/` | `{track_id, action?: 'add'\|'remove'}`; without `action` it toggles | `{status, action: 'added'\|'removed', message}` |
@@ -310,6 +311,55 @@ format. Auto-transcription waits until a track is converted.
 
 `GET /api/playlists/<id>/` without `search` is also what the player uses to
 build its queue (`items` in order, with each podcast's or chapter's `position`).
+
+### Books to read along in
+
+An audiobook playlist can have one EPUB. Whoever can open the playlist can
+read it; only the owner can change it.
+
+| Method + path | Body | Response |
+|---|---|---|
+| `GET /api/playlists/<id>/ebook/` | | `{ebook: Ebook \| null}` |
+| `POST /api/playlists/<id>/ebook/` | multipart `file` (`.epub`, at most 100 MB; replaces the one there is) | `201 {ebook: Ebook}` |
+| `DELETE /api/playlists/<id>/ebook/` | | `{status: 'success'}` |
+| `POST /api/playlists/<id>/ebook/transcribe/` | | `{ebook: Ebook}`; queues the tracks without a transcript, or whose transcription failed |
+| `GET /api/ebooks/<ebook id>/content/` | | `EbookContent`: the pages and their styles (has an `ETag`) |
+| `GET /api/playlists/<id>/ebook/sync/` | | `EbookSync`: when each track reads which sentences; `id` is null without a book |
+| `GET /api/tracks/<id>/ebook/sync/` | | The same for a track played on its own, from the book of a playlist it is in |
+| `GET /api/ebooks/<ebook id>/files/<n>/` | | A picture or font in the book |
+| `GET /ebook/<ebook id>/download/` | | The EPUB as it was uploaded, for the owner only (a page of Django's, like the track download) |
+
+Uploading, creating and editing a playlist take the EPUB, too, as the optional
+file `ebook`; editing also takes `remove_ebook=1`. The types are in
+`frontend/src/api/types.ts`.
+
+- **Pages.** The book keeps its layout and fonts, but it is a stranger's file
+  shown on this site's origin. So `player/epub.py` takes each page apart and
+  writes it again with only tags and attributes known to be harmless, and
+  `player/epub_css.py` does the same with the CSS: nothing in it can load a
+  file or reach outside its box, and colors are left to the theme. Sentences
+  are numbered through the whole book and wrapped in `<x-s data-s="n">`.
+- **Showing it.** `frontend/src/player/BookView.tsx` takes the place of the
+  transcript for tracks that are lined up. Each page is drawn in a shadow root,
+  so its styles don't touch the app. Fonts have to be added to the document
+  (`@font-face` does nothing in a shadow root), under names of our own.
+- **Lining up.** `player/align.py` looks for runs of three words that both the
+  track's transcript and the book have, keeps the longest chain of them that
+  goes forward in both, and times the words between by interpolating. Each
+  track is searched for in the whole book, so tracks needn't be chapters. A
+  track with under a quarter of its words in the book is `unmatched`.
+- **When.** Uploading a book queues the missing transcripts. Reading
+  `/ebook/` or `/ebook/sync/` lines up any track whose transcript is new or
+  has changed (`player/readalong.py`) and stores the result, so there is no
+  worker for it and nothing to trigger. One request does so for a few seconds;
+  tracks that are left are `aligning`, and the client asks again.
+- **Offline.** "Save for offline" puts the book in a cache of its own
+  (`frontend/src/offline/book.ts`), which the service worker answers the
+  player from. It is brought up to date when the playlist is opened, and
+  removed with the last of its tracks.
+- **Storage.** The file counts towards the owner's storage limit. It is stored
+  under a random name in `media/ebooks/`, which nginx should refuse to serve
+  directly, like `media/tracks/`.
 
 ### Playback and cross-device sync
 

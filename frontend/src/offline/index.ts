@@ -4,10 +4,11 @@
 // store instance and the React hooks around it, plus service worker
 // registration. Hooks toast like the old offline.js did.
 
-import { useCallback, useMemo, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import { useToast } from '../components/Toasts';
 import { getTrackAccess } from '../api/endpoints';
 import type { PlayableTrack } from '../player/context';
+import { removeBook, saveBook, tidyBooks } from './book';
 import * as db from './db';
 import {
   CHANNEL_NAME,
@@ -42,6 +43,8 @@ export interface OfflinePlaylistState {
    * `done` of `total` tracks finished, the current one at `currentFraction`.
    */
   saving: { done: number; total: number; currentFraction: number | null } | null;
+  /** The tracks are saved and their book is on its way. */
+  savingBook: boolean;
   saveAll(): Promise<void>;
   /** Asks for confirmation first (as the old playlist button did). */
   removeAll(): Promise<void>;
@@ -83,12 +86,25 @@ const store: OfflineStore = createOfflineStore({
 // Downloads run in this tab. SPA navigation keeps them going, but closing or
 // reloading the tab (or following a link to a Django-rendered page) cancels
 // them, so ask first.
+/** Books being saved because the user asked for it, not to bring them up to date. */
+let savingBooks = 0;
 if (typeof window !== 'undefined') {
   window.addEventListener('beforeunload', (event) => {
-    if (store.hasActiveLocalWork()) {
+    if (store.hasActiveLocalWork() || savingBooks) {
       event.preventDefault();
       event.returnValue = '';
     }
+  });
+
+  // A book goes with the last of its tracks, wherever that was removed.
+  let saved = 0;
+  store.subscribe(() => {
+    const { size } = store.getSnapshot().savedIds;
+    if (size < saved) {
+      // All that are on this device, also another user's.
+      void db.getTracks().then((tracks) => tidyBooks(new Set(tracks.map((t) => t.id)))).catch(() => {});
+    }
+    saved = size;
   });
 
   // A playlist may have been shared or unshared meanwhile.
@@ -185,12 +201,21 @@ function errorReason(err: unknown): string {
 }
 
 /** Offline status + actions for a whole playlist's tracks. */
-export function useOfflinePlaylist(tracks: PlayableTrack[]): OfflinePlaylistState {
+export function useOfflinePlaylist(tracks: PlayableTrack[], playlistId: number, ebookId: number | null): OfflinePlaylistState {
   const toast = useToast();
   const snap = useOfflineSnapshot();
   const ids = useMemo(() => tracks.map((t) => t.id), [tracks]);
   const summary = useMemo(() => summarizePlaylist(snap, ids), [snap, ids]);
   const runActive = summary.run !== null;
+
+  // The book goes with the saved tracks: also one that was added, replaced or
+  // lined up further since, and after signing in again (which clears it).
+  const anySaved = summary.savedCount > 0;
+  const [savingBook, setSavingBook] = useState(false);
+  useEffect(() => {
+    if (!anySaved || !navigator.onLine) return;
+    saveBook(playlistId).catch((err) => console.error('Failed to save the book offline:', err));
+  }, [anySaved, ebookId, playlistId]);
 
   const saveAll = useCallback(async () => {
     if (runActive) return;
@@ -204,25 +229,36 @@ export function useOfflinePlaylist(tracks: PlayableTrack[]): OfflinePlaylistStat
       return;
     }
     if (!result) return; // everything already saved or downloading
-    if (result.failed) {
+    let bookSaved = true;
+    if (ebookId !== null) {
+      savingBooks++;
+      setSavingBook(true);
+      bookSaved = await saveBook(playlistId).then(() => true, () => false);
+      setSavingBook(false);
+      savingBooks--;
+    }
+    if (!bookSaved) {
+      toast(`Couldn't save the book for offline.${result.failed ? ` ${result.failed} of the tracks failed, too.` : ' The tracks are saved.'}`, 'error');
+    } else if (result.failed) {
       toast(`Playlist saved with ${result.failed} failed track${result.failed === 1 ? '' : 's'}.`, 'error');
     } else {
       toast('Playlist saved for offline.', 'success');
     }
-  }, [runActive, tracks, toast]);
+  }, [runActive, tracks, playlistId, ebookId, toast]);
 
   const removeAll = useCallback(async () => {
     if (runActive) return;
     if (!window.confirm('Remove all downloaded tracks in this playlist from this device?')) return;
     try {
       await store.removePlaylist(ids);
+      await removeBook(playlistId);
     } catch (err) {
       console.error('Error removing playlist downloads:', err);
       toast(`Couldn't remove the downloads${errorReason(err)}`, 'error');
       return;
     }
     toast('Playlist downloads removed.', 'success');
-  }, [runActive, ids, toast]);
+  }, [runActive, ids, playlistId, toast]);
 
   return {
     total: summary.total,
@@ -233,6 +269,7 @@ export function useOfflinePlaylist(tracks: PlayableTrack[]): OfflinePlaylistStat
     saving: summary.run
       ? { done: summary.run.done, total: summary.run.total, currentFraction: summary.runCurrentFraction }
       : null,
+    savingBook,
     saveAll,
     removeAll,
   };

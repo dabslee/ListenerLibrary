@@ -51,6 +51,8 @@ class SpaTests(SimpleTestCase):
         self.assertEqual(response.json(), {'error': 'Not found.'})
         # Anonymous: the stream view redirects to the SPA login page.
         self.assertEqual(self.client.get('/track/1/stream/').status_code, 302)
+        for url in ['/track/1/download', '/ebook/1/download']:
+            self.assertRedirects(self.client.get(url), f'{url}/', 301, 302)
         for url in ['/static/assets/missing.js', '/media/nothing.png', '/favicon.ico', '/favicon.ico/']:
             with self.subTest(url=url):
                 # follow: an APPEND_SLASH redirect must not land on the shell either.
