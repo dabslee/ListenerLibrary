@@ -97,12 +97,16 @@ Everything else in `media/` nginx can serve itself, except the books people read
 location ^~ /media/ebooks/ { return 404; }
 ```
 
-A playlist upload is answered only once its files are saved and any `.m4b` is split into chapters, which can take longer than the 60 seconds nginx waits by default (the browser then gets a 504 although the playlist is created):
+A playlist upload is answered only once its files are saved and any `.m4b` is split into chapters, which can take longer than the 60 seconds nginx waits by default (the browser then gets a 504 although the playlist is created). `proxy_params` on the server already sets `proxy_read_timeout`, which nginx refuses to see twice, so this location sets its headers itself:
 
 ```nginx
 location = /api/playlists/upload/ {
     proxy_pass http://127.0.0.1:5000;
-    include /etc/nginx/proxy_params;
+    proxy_http_version 1.1;
+    proxy_set_header Host              $host;
+    proxy_set_header X-Real-IP         $remote_addr;
+    proxy_set_header X-Forwarded-For   $proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto $scheme;
     proxy_buffering off;
     proxy_request_buffering off;
     proxy_read_timeout 30m;
