@@ -25,7 +25,7 @@ img[data-tall] { height: auto !important; min-height: 0 !important; }
 [data-s]:focus-visible { outline: 2px solid var(--ll-accent); }
 [data-now] {
   color: var(--ll-text);
-  background: var(--ll-accent-soft);
+  background: color-mix(in srgb, var(--ll-accent) 26%, transparent);
   -webkit-box-decoration-break: clone;
   box-decoration-break: clone;
 }

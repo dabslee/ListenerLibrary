@@ -1650,10 +1650,14 @@ mark,
      Up and down, only the transcript box scrolls. */
   overflow: auto hidden;
   margin-bottom: 1.5rem;
-  color: var(--ll-muted);
+  color: color-mix(in srgb, var(--ll-muted) 80%, transparent);
   font-size: 1.05rem;
   line-height: 1.55;
   overflow-wrap: break-word;
+}
+/* A picture that shows through the panel can have any color. */
+html[data-surface='glass']:is([data-background='cover'], [data-background='photo']) .book-page {
+  color: var(--ll-muted);
 }
 .ebook-status {
   margin: 1rem 0 1.25rem;

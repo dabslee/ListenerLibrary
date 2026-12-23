@@ -6,7 +6,6 @@
 
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Link } from 'react-router';
-import { getTranscriptSegments } from '../api/endpoints';
 import type { TranscriptSegment } from '../api/types';
 import AppBackground from '../components/AppBackground';
 import { useAppModals } from '../components/AppModals';
@@ -26,6 +25,7 @@ import BookView from '../player/BookView';
 import { usePlayer, usePlayerTime, useSleepTimerControls } from '../player/context';
 import { RemoteDeviceNote, SeekBar, SpeedSelect, Transport, useSleepActive } from '../player/Controls';
 import { cleanIconUrl, formatCountdown } from '../player/logic';
+import { keptTranscript, loadTranscript } from '../player/playerText';
 import { QueueList } from '../player/Queue';
 import { activeSegmentIndex, matchesTerm, splitHighlight } from '../player/transcript';
 import TranscriptBox from '../player/TranscriptBox';
@@ -108,19 +108,20 @@ const NO_SEGMENTS: TranscriptSegment[] = [];
 
 /** The track's transcript lines; [] until loaded, and when there is none. */
 function useTranscript(trackId: number | undefined): TranscriptSegment[] {
-  const [loaded, setLoaded] = useState<{ id: number; segments: TranscriptSegment[] } | null>(null);
+  const [loaded, setLoaded] = useState(() => keptTranscript(trackId));
   useEffect(() => {
     if (trackId === undefined) return;
-    const ctrl = new AbortController();
-    getTranscriptSegments(trackId, { signal: ctrl.signal })
-      .then((data) => setLoaded({ id: trackId, segments: data.status === 'success' ? data.transcript : [] }))
-      .catch((err) => {
-        // Unavailable (no transcript, not the owner, offline): nothing to show.
-        if (!ctrl.signal.aborted) console.error('Failed to load transcript', err);
-      });
-    return () => ctrl.abort();
+    let left = false;
+    loadTranscript(trackId)
+      .then((transcript) => !left && setLoaded(transcript))
+      // Unavailable (no transcript, not the owner, offline): nothing new to show.
+      .catch((err) => !left && console.error('Failed to load transcript', err));
+    return () => {
+      left = true;
+    };
   }, [trackId]);
-  return loaded && loaded.id === trackId ? loaded.segments : NO_SEGMENTS;
+  const transcript = loaded?.trackId === trackId ? loaded : keptTranscript(trackId);
+  return transcript?.segments ?? NO_SEGMENTS;
 }
 
 /** One track's transcript (remounted per track, so search and following reset). */

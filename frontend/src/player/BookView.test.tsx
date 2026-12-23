@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as endpoints from '../api/endpoints';
 import type { EbookContent, EbookDocument, EbookSync, TranscriptSegment } from '../api/types';
 import FocusPlayerPage from '../pages/FocusPlayerPage';
+import { forgetPlayerText, loadBook, loadTranscript } from './playerText';
 import { pagesOf, sentenceAt, sentencePlaces } from './readalong';
 
 const mocks = vi.hoisted(() => ({ player: {} as Record<string, unknown>, time: { position: 0, duration: 100 } }));
@@ -36,7 +37,6 @@ const documents = [
   page(1, 2, `<h1>${text(1, 'One')}</h1><p>${text(2, 'It was ')}<i>${text(2, 'late')}</i>${text(2, '.')}</p>`),
   page(3, 2, `<p>${text(3, 'Rain fell.')} ${text(4, 'It stopped.')}</p>`),
 ];
-/** Each test has its own book: the last one opened is kept. */
 let bookId = 100;
 const sync = (changes: Partial<EbookSync> = {}): EbookSync => ({
   id: bookId,
@@ -86,6 +86,7 @@ describe('the transcript box', () => {
   });
   afterEach(() => {
     cleanup();
+    forgetPlayerText();
     vi.clearAllMocks();
     vi.useRealTimers();
   });
@@ -106,6 +107,19 @@ describe('the transcript box', () => {
     mocks.time = { position: 9, duration: 100 };
     view.rerender(<MemoryRouter><FocusPlayerPage /></MemoryRouter>);
     expect(now()).toEqual(['Rain fell.']);
+  });
+
+  it('has the text at once when it was loaded before', async () => {
+    await Promise.all([loadBook(1, 10), loadTranscript(10)]);
+    open();
+    expect(now()).toEqual(['It was ', 'late', '.']);
+    cleanup();
+    vi.mocked(endpoints.getEbookSync).mockResolvedValue({ id: null, tracks: [], waiting: [] });
+    forgetPlayerText();
+    await Promise.all([loadBook(1, 10), loadTranscript(10)]);
+    open();
+    expect(screen.getByText('it was light')).toBeTruthy();
+    await act(async () => {});
   });
 
   it('plays from a sentence, also one in the next track', async () => {
@@ -169,6 +183,7 @@ describe('the transcript box', () => {
     await waitFor(() => expect(now()).not.toEqual([]));
     expect(all('[tabindex="0"]').map((el) => el.dataset.s)).toEqual(['1', '2', '3', '4']);
     cleanup();
+    forgetPlayerText();
     vi.mocked(endpoints.getEbookSync).mockResolvedValue(sync({ tracks: [{ track_id: 10, cues: [[1, 2], [3, 8]] }] }));
     open();
     await waitFor(() => expect(now()).not.toEqual([]));

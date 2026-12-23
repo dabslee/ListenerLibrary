@@ -2,6 +2,7 @@
 // player above the tab bar that opens the full-screen player when tapped.
 // The full-screen player covers it.
 
+import { useEffect } from 'react';
 import { Link } from 'react-router';
 import { useAppModals } from '../components/AppModals';
 import CoverArt from '../components/CoverArt';
@@ -11,6 +12,7 @@ import ArtistLink from './ArtistLink';
 import { usePlayer, usePlayerTime } from './context';
 import { RemoteDeviceNote, SeekBar, SleepButton, SpeedSelect, Transport, VolumeControl } from './Controls';
 import { cleanIconUrl } from './logic';
+import { loadBook, loadTranscript } from './playerText';
 
 /** The mini player's progress, along its top edge. */
 function ProgressLine() {
@@ -27,6 +29,16 @@ export default function PlayerBar() {
   const { openBookmarks, openQueue } = useAppModals();
   // Opening the player doesn't leave the page (data-leave: useLeaveWarning).
   const toPlayer = { to: PLAYER_PATH, state: usePlayerLinkState(), 'data-leave': '' };
+
+  // So that the full-screen player opens with its text.
+  const trackId = track?.id;
+  const playlistId = playlist?.id;
+  useEffect(() => {
+    if (trackId === undefined) return;
+    // It asks again itself.
+    loadTranscript(trackId).catch(() => {});
+    loadBook(playlistId, trackId).catch(() => {});
+  }, [trackId, playlistId]);
 
   return (
     <section className="player-bar" aria-label="Player">
