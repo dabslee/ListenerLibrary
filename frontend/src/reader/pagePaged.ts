@@ -429,7 +429,7 @@ export class PagedSurface implements Surface {
   setPrefs(prefs: ReaderPrefs): void {
     const { prefs: old } = this;
     this.prefs = prefs;
-    const names = ['size', 'font', 'bold', 'spacing', 'margins', 'align', 'columns'] as const;
+    const names = ['size', 'font', 'bold', 'spacing', 'paragraphs', 'margins', 'align', 'columns'] as const;
     if (names.every((name) => old[name] === prefs[name])) return;
     this.settle();
     this.doc?.setPrefs(prefs);

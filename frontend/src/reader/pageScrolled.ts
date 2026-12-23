@@ -401,7 +401,7 @@ export class ScrolledSurface implements Surface {
   setPrefs(prefs: ReaderPrefs): void {
     const { prefs: old } = this;
     this.prefs = prefs;
-    const names = ['size', 'font', 'bold', 'spacing', 'margins', 'align'] as const;
+    const names = ['size', 'font', 'bold', 'spacing', 'paragraphs', 'margins', 'align'] as const;
     if (names.every((name) => old[name] === prefs[name])) return;
     if (!this.anchor) this.anchorHere();
     this.density *= (prefs.size / old.size) ** 2;

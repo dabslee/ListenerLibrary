@@ -15,8 +15,9 @@ export const READER_THEMES = [
   { value: 'gray', label: 'Gray' },
   { value: 'black', label: 'Black' },
 ] as const;
+/** Between lines, and between paragraphs. */
 export const SPACINGS = [
-  { value: 'book', label: "The book's" },
+  { value: 'book', label: 'Book default' },
   { value: 'tight', label: 'Tight' },
   { value: 'normal', label: 'Normal' },
   { value: 'loose', label: 'Loose' },
@@ -27,7 +28,7 @@ export const MARGINS = [
   { value: 'wide', label: 'Wide' },
 ] as const;
 export const ALIGNS = [
-  { value: 'book', label: "The book's" },
+  { value: 'book', label: 'Book default' },
   { value: 'left', label: 'Left' },
   { value: 'justify', label: 'Justified' },
 ] as const;
@@ -61,6 +62,7 @@ export interface ReaderPrefs {
   size: (typeof SIZES)[number];
   bold: boolean;
   spacing: (typeof SPACINGS)[number]['value'];
+  paragraphs: (typeof SPACINGS)[number]['value'];
   margins: (typeof MARGINS)[number]['value'];
   align: (typeof ALIGNS)[number]['value'];
   flow: (typeof FLOWS)[number]['value'];
@@ -81,6 +83,7 @@ export const DEFAULT_READER_PREFS: ReaderPrefs = {
   size: 100,
   bold: false,
   spacing: 'book',
+  paragraphs: 'book',
   margins: 'normal',
   align: 'book',
   flow: 'pages',
@@ -104,6 +107,7 @@ export function parseReaderPrefs(raw: unknown): ReaderPrefs {
     size: pick(SIZES, saved.size, d.size),
     bold: saved.bold === true,
     spacing: from(SPACINGS, saved.spacing, d.spacing),
+    paragraphs: from(SPACINGS, saved.paragraphs, d.paragraphs),
     margins: from(MARGINS, saved.margins, d.margins),
     align: from(ALIGNS, saved.align, d.align),
     flow: from(FLOWS, saved.flow, d.flow),

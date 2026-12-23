@@ -51,6 +51,13 @@ describe('settingsCss', () => {
     expect(settingsCss(DEFAULT_READER_PREFS)).toBe(':host { --reader-scale: 1; font-size: 18px; }');
   });
 
+  it('spaces paragraphs, with what the book has on top of its usual gap', () => {
+    const css = settingsCss({ ...DEFAULT_READER_PREFS, paragraphs: 'loose' });
+    expect(css).toContain('[data-gap] { margin-top: calc(1.2em + var(--reader-extra, 0em)) !important; }');
+    expect(css).not.toContain('line-height');
+    expect(settingsCss({ ...DEFAULT_READER_PREFS, spacing: 'loose' })).not.toContain('margin');
+  });
+
   it('leaves code its own font', () => {
     const css = settingsCss({ ...DEFAULT_READER_PREFS, size: 150, font: 'merriweather', spacing: 'loose', align: 'left' });
     expect(css).toContain('--reader-scale: 1.5; font-size: 27px');

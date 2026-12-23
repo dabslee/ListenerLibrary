@@ -118,3 +118,32 @@ export class WheelPages {
     return step;
   }
 }
+
+/** A gap larger than this (in em) is no paragraph spacing, but a break. */
+const MAX_USUAL_GAP = 1.5;
+/** Gaps that differ by less look the same. */
+const SAME_GAP = 0.25;
+
+/**
+ * Of the gaps between a document's paragraphs (in em), what each has on top of
+ * the usual one. Many books mark a new scene, or a title, by nothing but that,
+ * so it stays whatever spacing the reader picks. null for a smaller gap: lines
+ * that belong together, as in a poem.
+ */
+export function paragraphExtras(gaps: readonly number[]): Array<number | null> {
+  const counts = new Map<number, number>();
+  for (const gap of gaps) {
+    const rounded = Math.round(gap * 20) / 20;
+    if (rounded <= MAX_USUAL_GAP) counts.set(rounded, (counts.get(rounded) ?? 0) + 1);
+  }
+  let usual = 0;
+  let most = 0;
+  for (const [gap, count] of counts) {
+    if (count > most || (count === most && gap < usual)) [usual, most] = [gap, count];
+  }
+  return gaps.map((gap) => {
+    const extra = gap - usual;
+    if (extra <= -SAME_GAP) return null;
+    return extra < SAME_GAP ? 0 : Math.round(extra * 100) / 100;
+  });
+}

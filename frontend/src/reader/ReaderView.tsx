@@ -182,12 +182,13 @@ export default function ReaderView({ content, sync, onClose, onLeave, onGone }: 
     frame.current = 0;
   }, []);
 
-  // The next track, or one that was lined up meanwhile; and once nothing holds the page anymore.
+  // The next track, or one that was lined up meanwhile; once nothing holds the page anymore;
+  // and in the other layout, which starts with what was at the top of the screen.
   const isHeld = !!menu || (!!panel && panel.name !== 'settings');
   useEffect(() => {
     setNow(audioNow()?.sentence ?? -1);
     if (!isHeld) follow();
-  }, [cues, isHeld, following, audioNow, follow]);
+  }, [cues, isHeld, following, prefs.flow, audioNow, follow]);
 
   const canPlay = useCallback((sentence: number): boolean => {
     if (starts.has(sentence)) return true;

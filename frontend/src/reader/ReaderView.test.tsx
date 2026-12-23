@@ -199,6 +199,14 @@ describe('the audio', () => {
     expect([marked(), place()]).toEqual([[], '0 2']);
   });
 
+  it('is still on the page in the other layout', async () => {
+    setReaderPrefs({ flow: 'scroll' });
+    const { playTo } = draw();
+    await playTo(85);
+    act(() => setReaderPrefs({ flow: 'pages' }));
+    expect([marked(), place()]).toEqual([[8], '0 2']);
+  });
+
   it('goes on with the next track', async () => {
     const { playTo } = draw();
     await playTo(5, { currentTrack: queue[1] });

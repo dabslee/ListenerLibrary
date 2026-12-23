@@ -174,11 +174,13 @@ export function pageLook(content: EbookContent): PageLook {
 }
 
 const LINE_HEIGHTS = { tight: 1.25, normal: 1.5, loose: 1.85 } as const;
+/** In em. What the book has more than usual above a paragraph (paragraphExtras) is added. */
+const PARAGRAPH_GAPS = { tight: 0, normal: 0.6, loose: 1.2 } as const;
 /** Is written in a font of its own, which says what it is. */
 const CODE = 'pre, code, kbd, samp, tt';
 
 /** The reader's text settings, as CSS that comes last. */
-export function settingsCss({ size, font, bold, spacing, align }: ReaderPrefs): string {
+export function settingsCss({ size, font, bold, spacing, paragraphs, align }: ReaderPrefs): string {
   // On what the page is in: many books set `html { font-size: 100% }`.
   const rules = [`:host { --reader-scale: ${size / 100}; font-size: ${(18 * size) / 100}px; }`];
   if (align === 'left') rules.push('html { --reader-justified: left; }');
@@ -191,6 +193,11 @@ export function settingsCss({ size, font, bold, spacing, align }: ReaderPrefs): 
   if (spacing !== 'book') {
     rules.push(`html, body, body * { line-height: ${LINE_HEIGHTS[spacing]} !important; }`);
     rules.push('sup, sub, sup *, sub * { line-height: 0 !important; }');
+  }
+  if (paragraphs !== 'book') {
+    // Marked in pageDocument.ts.
+    rules.push(`[data-gap] { margin-top: calc(${PARAGRAPH_GAPS[paragraphs]}em + var(--reader-extra, 0em)) !important; }`);
+    rules.push('[data-gap-below] { margin-bottom: 0 !important; }');
   }
   return rules.join('\n');
 }

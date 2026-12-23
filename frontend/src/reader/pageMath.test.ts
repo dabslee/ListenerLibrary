@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { columnsFor, firstWhere, shiftFor, swipeTurn, WheelPages, zoneAt } from './pageMath';
+import { columnsFor, firstWhere, paragraphExtras, shiftFor, swipeTurn, WheelPages, zoneAt } from './pageMath';
 
 const prefs = { margins: 'normal', size: 100, columns: 'auto' } as const;
 
@@ -45,6 +45,22 @@ it('finds the first that passes', () => {
 
 it('has a zone at either side', () => {
   expect([0, 93, 100, 281, 282].map((x) => zoneAt(x, 375))).toEqual(['back', 'back', 'middle', 'middle', 'forward']);
+});
+
+describe('paragraphExtras', () => {
+  it('keeps what sets a scene or a title apart', () => {
+    expect(paragraphExtras([0, 0, 3, 0, 1, 0.06, 0])).toEqual([0, 0, 3, 0, 1, 0, 0]);
+    expect(paragraphExtras([1, 1, 2.5, 1.1])).toEqual([0, 0, 1.5, 0]);
+  });
+
+  it('keeps lines together that the book has closer than its paragraphs', () => {
+    expect(paragraphExtras([1, 1, 0, 0, 1])).toEqual([0, 0, null, null, 0]);
+  });
+
+  it('takes no break for the usual gap', () => {
+    expect(paragraphExtras([3, 3])).toEqual([3, 3]);
+    expect(paragraphExtras([])).toEqual([]);
+  });
 });
 
 describe('swipeTurn', () => {

@@ -8,7 +8,7 @@ import {
 } from './prefs';
 import ReaderPanel from './ReaderPanel';
 
-const FONT_OPTIONS = [{ value: 'book', label: "The book's" }, ...FONTS] as const;
+const FONT_OPTIONS = [{ value: 'book', label: 'Book default' }, ...FONTS] as const;
 
 /** One of a few, in a row. Native radio buttons, so arrow keys work. */
 function Choice<T extends string>({
@@ -134,6 +134,7 @@ export function SettingsPanel({ onClose }: { onClose: () => void }) {
       <FontPicker font={prefs.font} />
       <Switch label="Bold" on={prefs.bold} onChange={(bold) => set({ bold })} />
       <Choice label="Line spacing" options={SPACINGS} value={prefs.spacing} onChange={(spacing) => set({ spacing })} />
+      <Choice label="Paragraph spacing" options={SPACINGS} value={prefs.paragraphs} onChange={(paragraphs) => set({ paragraphs })} />
       <Choice label="Margins" options={MARGINS} value={prefs.margins} onChange={(margins) => set({ margins })} />
       <Choice label="Alignment" options={ALIGNS} value={prefs.align} onChange={(align) => set({ align })} />
       <Choice label="Layout" options={FLOWS} value={prefs.flow} onChange={(flow) => set({ flow })} />

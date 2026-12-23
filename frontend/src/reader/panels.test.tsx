@@ -69,9 +69,10 @@ describe('SettingsPanel', () => {
     fireEvent.click(screen.getByRole('radio', { name: 'Sepia' }));
     fireEvent.click(screen.getByRole('radio', { name: 'Merriweather' }));
     fireEvent.click(within(screen.getByRole('radiogroup', { name: 'Margins' })).getByRole('radio', { name: 'Wide' }));
+    fireEvent.click(within(screen.getByRole('radiogroup', { name: 'Paragraph spacing' })).getByRole('radio', { name: 'Loose' }));
     fireEvent.click(screen.getByRole('switch', { name: 'Bold' }));
     fireEvent.click(screen.getByRole('switch', { name: 'Highlight the sentence being read' }));
-    expect(getReaderPrefs()).toMatchObject({ size: 110, theme: 'sepia', font: 'merriweather', margins: 'wide', bold: true, markSpoken: false });
+    expect(getReaderPrefs()).toMatchObject({ size: 110, theme: 'sepia', font: 'merriweather', margins: 'wide', spacing: 'book', paragraphs: 'loose', bold: true, markSpoken: false });
     fireEvent.click(screen.getByRole('radio', { name: 'Scroll' }));
     expect(screen.queryByRole('radiogroup', { name: 'Columns' })).toBeNull();
   });

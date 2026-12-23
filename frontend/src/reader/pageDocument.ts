@@ -4,7 +4,7 @@
 import type { EbookAnnotation, EbookContent } from '../api/types';
 import { drawPage, type SentenceElements } from '../player/bookPage';
 import { paintMarks } from './marks';
-import { firstWhere } from './pageMath';
+import { firstWhere, paragraphExtras } from './pageMath';
 import { pageLook, settingsCss } from './pageStyles';
 import type { ReaderPrefs } from './prefs';
 import { domPoint } from './selection';
@@ -12,6 +12,11 @@ import { domPoint } from './selection';
 const hasSize = (rect: DOMRect) => rect.width > 0 && rect.height > 0;
 /** How far to look for a character that takes up room: one at the end of a line may not. */
 const NEAR_CHARS = 12;
+
+/** Has text and is one paragraph of it: some books have nothing but `div`s. */
+const isParagraph = (el: Element | null): el is HTMLElement =>
+  !!el && /^(?:P|DIV)$/.test(el.tagName) && !!el.querySelector('x-s')
+  && !el.querySelector('p, div, h1, h2, h3, h4, h5, h6, ul, ol, dl, table, blockquote, section, pre, hr');
 
 /** What is painted besides the reader's own highlights. */
 export interface Paint {
@@ -32,10 +37,13 @@ export class DrawnDocument {
   private readonly settings: HTMLStyleElement;
   private now = -1;
   private flash = -1;
+  private paragraphs: ReaderPrefs['paragraphs'];
+  private hasGaps = false;
 
   constructor(content: EbookContent, readonly index: number, prefs: ReaderPrefs) {
     drawPage(this.host, content.documents[index], content, this.sentences, pageLook(content));
     this.root = this.host.shadowRoot!;
+    this.paragraphs = prefs.paragraphs;
     this.settings = document.createElement('style');
     this.settings.textContent = settingsCss(prefs);
     this.root.querySelector('html')!.before(this.settings);
@@ -52,6 +60,7 @@ export class DrawnDocument {
   }
 
   setPrefs(prefs: ReaderPrefs): void {
+    this.paragraphs = prefs.paragraphs;
     const css = settingsCss(prefs);
     if (css !== this.settings.textContent) this.settings.textContent = css;
   }
@@ -144,12 +153,35 @@ export class DrawnDocument {
 
   // --- Fitting ---
 
+  /** Find the gaps between paragraphs, for the reader's own spacing (settingsCss). It has to be on the page, which says how large the book's are. */
+  private markGaps(): void {
+    if (this.hasGaps || this.paragraphs === 'book' || !this.host.isConnected) return;
+    this.hasGaps = true;
+    const found: Array<{ above: HTMLElement; el: HTMLElement; gap: number }> = [];
+    for (const el of this.body.querySelectorAll<HTMLElement>('p, div')) {
+      const above = el.previousElementSibling;
+      if (!isParagraph(el) || !isParagraph(above)) continue;
+      const [upper, lower] = [getComputedStyle(above), getComputedStyle(el)];
+      if ([upper, lower].some(({ display, float }) => display !== 'block' || (float && float !== 'none'))) continue;
+      const gap = Math.max(parseFloat(upper.marginBottom) || 0, parseFloat(lower.marginTop) || 0);
+      found.push({ above, el, gap: gap / (parseFloat(lower.fontSize) || 16) });
+    }
+    paragraphExtras(found.map(({ gap }) => gap)).forEach((extra, i) => {
+      if (extra === null) return;
+      const { above, el } = found[i];
+      above.setAttribute('data-gap-below', '');
+      el.setAttribute('data-gap', '');
+      if (extra) el.style.setProperty('--reader-extra', `${extra}em`);
+    });
+  }
+
   /** Change what is too wide for a column, too tight in it, or can't go on on the next page. */
   fit(width: number, height: number): void {
     for (const el of this.root.querySelectorAll('[data-wide], [data-tight], [data-whole]')) {
       for (const name of ['data-wide', 'data-tight', 'data-whole']) el.removeAttribute(name);
     }
     if (width <= 0) return;
+    this.markGaps();
     const { body } = this;
     const whole: Element[] = [];
     const tight = new Set<Element>();
