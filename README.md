@@ -97,6 +97,18 @@ Everything else in `media/` nginx can serve itself, except the books people read
 location ^~ /media/ebooks/ { return 404; }
 ```
 
+A playlist upload is answered only once its files are saved and any `.m4b` is split into chapters, which can take longer than the 60 seconds nginx waits by default (the browser then gets a 504 although the playlist is created):
+
+```nginx
+location = /api/playlists/upload/ {
+    proxy_pass http://127.0.0.1:5000;
+    include /etc/nginx/proxy_params;
+    proxy_buffering off;
+    proxy_request_buffering off;
+    proxy_read_timeout 30m;
+}
+```
+
 With `DEBUG` off, the session and CSRF cookies are `Secure` and the CSRF cookie is named `__Host-csrftoken` (so a sibling subdomain can't plant one; `csrftoken` with `DEBUG` on). The first deploy with that name changes the CSRF cookie once: tabs left open from before it get a CSRF error on their next change until they are reloaded. HSTS is sent on requests Django sees as https, i.e. when nginx sets `X-Forwarded-Proto: https` (30 days, no `includeSubDomains`; override with `SECURE_HSTS_SECONDS`), and only `https://listen.brandonssandbox.com` is a trusted CSRF origin (override with a comma-separated `CSRF_TRUSTED_ORIGINS` environment variable).
 
 ## Tests

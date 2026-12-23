@@ -244,6 +244,11 @@ export default function UploadPlaylistPage() {
         setErrors({
           __all__: ['Upload failed. Check your connection and try again.'],
         });
+      } else if (err instanceof ApiError && err.status === 504) {
+        // nginx stopped waiting; the server carries on.
+        setErrors({
+          __all__: ['The server is still working on this. Check your playlists in a few minutes before uploading it again.'],
+        });
       } else if (err instanceof ApiError) {
         setErrors(Object.keys(err.errors).length ? err.errors : { __all__: [err.message] });
       } else {
