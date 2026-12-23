@@ -49,7 +49,7 @@ class LastModifiedSortingTest(ApiTestCase):
         now = timezone.now()
         Track.objects.filter(pk=self.old.pk).update(updated_at=now - timedelta(days=2))
         Track.objects.filter(pk=self.mid.pk).update(updated_at=now - timedelta(days=1))
-        Track.objects.filter(pk=self.new.pk).update(updated_at=now)
+        Track.objects.filter(pk=self.new.pk).update(updated_at=now - timedelta(hours=1))
         self.client.force_login(self.user)
 
     def names(self):
