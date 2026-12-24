@@ -33,7 +33,7 @@ from django.views.csrf import csrf_failure as django_csrf_failure
 from django.views.decorators.csrf import csrf_exempt, ensure_csrf_cookie
 from mutagen import File as MutagenFile
 
-from . import booknotes, epub, m4b, readalong
+from . import bookmarks as all_bookmarks, booknotes, epub, m4b, readalong
 from .epub_css import storable
 from .forms import (
     PictureForm, BookmarkForm, PlaylistForm, PlaylistUploadForm, TrackForm, TrackUploadForm, TranscriptUploadForm,
@@ -1918,6 +1918,12 @@ def bookmarks(request):
 
     bookmark.save()
     return JsonResponse({'bookmark': bookmark_dto(bookmark, user)}, status=201)
+
+
+@api_view('GET')
+def grouped_bookmarks(request):
+    """Those of the audio and those made in books, together (player/bookmarks.py)."""
+    return JsonResponse(all_bookmarks.grouped(request.user))
 
 
 @api_view('DELETE')

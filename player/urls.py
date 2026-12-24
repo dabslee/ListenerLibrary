@@ -47,6 +47,7 @@ api_patterns = [
     path('api/update_playback_state/', api.legacy_update_playback_state, name='update_playback_state'),
 
     path('api/bookmarks/', api.bookmarks, name='api_bookmarks'),
+    path('api/bookmarks/grouped/', api.grouped_bookmarks, name='api_grouped_bookmarks'),
     path('api/bookmarks/<int:bookmark_id>/', api.bookmark_detail, name='api_bookmark_detail'),
     path('api/bookmarks/<int:bookmark_id>/play/', api.play_bookmark, name='api_play_bookmark'),
 

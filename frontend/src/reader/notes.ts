@@ -131,7 +131,7 @@ const sameNote = (a: EbookAnnotation, b: EbookAnnotation) =>
   a.updated_at_ms === b.updated_at_ms && a.kind === b.kind && a.color === b.color && a.note === b.note && a.text === b.text &&
   String([a.start, a.end]) === String([b.start, b.end]);
 
-const inBookOrder = (a: EbookAnnotation, b: EbookAnnotation) =>
+export const inBookOrder = (a: EbookAnnotation, b: EbookAnnotation) =>
   a.start[0] - b.start[0] || a.start[1] - b.start[1] || a.created_at_ms - b.created_at_ms || (a.id < b.id ? -1 : 1);
 
 function newId(): string {

@@ -177,6 +177,21 @@ interface Bookmark {
   shuffle: boolean;
 }
 
+interface GroupedBookmarks {
+  bookmarks: Bookmark[];     // in no book, by name
+  books: Array<{             // by playlist name; only those with bookmarks
+    ebook_id: number;
+    playlist: { id: number; name: string };
+    bookmarks: Array<        // in the book's order
+      | (Bookmark & { kind: 'audio' })
+      | {
+          kind: 'book'; id: string; start: EbookPoint; text: string; note: string;   // of the EbookAnnotation
+          // Where it is read; null while its chapter isn't lined up.
+          track: { id: number; name: string } | null; position: number | null;
+        }>;
+  }>;
+}
+
 interface Paginated<T> {
   results: T[];
   count: number;
@@ -532,6 +547,7 @@ Player rules on this device (not synced):
 | Method + path | Body | Response |
 |---|---|---|
 | `GET /api/bookmarks/` | | `Bookmark[]` by name |
+| `GET /api/bookmarks/grouped/` | | `GroupedBookmarks`: these and the ones made in books |
 | `POST /api/bookmarks/` | `{name, track_id?, position?, playlist_id?, shuffle?}`; without `track_id` it uses the stored playback state | `201 {bookmark}`; `400` if there is nothing to bookmark |
 | `DELETE /api/bookmarks/<id>/` | | `{status: 'success', message}` |
 | `POST /api/bookmarks/<id>/play/` | `{device_id?, device_name?}` | `{state: PlaybackState}` (also stored as the playback state, on the caller's device, with `is_playing: false`) |
@@ -541,6 +557,17 @@ reports `is_playing` itself once audio actually starts. Recording it as
 playing up front would make the device that is really playing hand off even
 if the caller's `play()` is then refused (autoplay policy), leaving nothing
 playing anywhere.
+
+**Bookmarks in books.** One made in the player is a `Bookmark` (a time), one
+made in the e-reader an `EbookAnnotation` (a place in the text), and each stays
+that. Where a chapter is lined up, the one can be found in the other's terms,
+so both are shown in both places. The Bookmarks window gets them from
+`player/bookmarks.py`: one from a book is played from its sentence, or, while
+the chapter isn't lined up, opened in the e-reader (`frontend/src/reader/openAt.ts`).
+The book is then in the player, paused, and what another device plays doesn't
+replace it until the player is closed or something is played here.
+The e-reader makes marks of the player's (`frontend/src/reader/audioMarks.ts`)
+for its notebook and ribbon; unlike its own these need the server.
 
 ## Themes and looks
 

@@ -80,6 +80,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       playTrack: engine.playTrack,
       toggleIfCurrent: engine.toggleIfCurrent,
       playPlaylist: engine.playPlaylist,
+      followDevices: engine.followDevices,
       loadPlaybackState: engine.loadPlaybackState,
       play: engine.play,
       pause: engine.pause,

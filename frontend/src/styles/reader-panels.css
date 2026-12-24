@@ -344,6 +344,11 @@
   align-items: center;
   padding: 0 0.25rem;
 }
+.notebook-audio {
+  margin: 0 auto 0 0.5rem;
+  color: var(--ll-muted);
+  font-size: 0.85rem;
+}
 .notebook-entry .note-form {
   padding: 0.5rem 0.75rem;
 }

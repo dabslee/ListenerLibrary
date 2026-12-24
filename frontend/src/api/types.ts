@@ -201,6 +201,31 @@ export interface Bookmark {
   shuffle: boolean;
 }
 
+/** A bookmark made in the e-reader (an EbookAnnotation), in GroupedBookmarks. */
+export interface PageBookmark {
+  id: string;
+  start: EbookPoint;
+  text: string;
+  note: string;
+  /** Where it is read; null while its chapter isn't lined up with the book. */
+  track: { id: number; name: string } | null;
+  position: number | null;
+}
+
+export interface BookBookmarks {
+  ebook_id: number;
+  playlist: PlaylistRef;
+  /** In the order of the book. */
+  bookmarks: Array<(Bookmark & { kind: 'audio' }) | (PageBookmark & { kind: 'book' })>;
+}
+
+export interface GroupedBookmarks {
+  /** Those that are in no book. */
+  bookmarks: Bookmark[];
+  /** The books with bookmarks. */
+  books: BookBookmarks[];
+}
+
 export interface Paginated<T> {
   results: T[];
   count: number;

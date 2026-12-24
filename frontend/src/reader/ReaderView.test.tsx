@@ -4,6 +4,7 @@ import type { EbookAnnotation, EbookContent, EbookDocument, EbookReading, EbookS
 import { endJumpBack, getJumpBack } from '../player/jumpBack';
 import { bookText, fractionOf } from './bookText';
 import { reloadReaderPrefs, setReaderPrefs } from './prefs';
+import { forgetOpenAt, openNextAt } from './openAt';
 import ReaderView from './ReaderView';
 import { IDLE_MS } from './useIdleHide';
 
@@ -11,6 +12,13 @@ const mocks = vi.hoisted(() => ({
   player: {} as Record<string, unknown>,
   time: { position: 0, duration: 100 },
   notes: {} as Record<string, unknown>,
+  listBookmarks: vi.fn(),
+  deleteBookmark: vi.fn(),
+}));
+vi.mock('../api/endpoints', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../api/endpoints')>()),
+  listBookmarks: mocks.listBookmarks,
+  deleteBookmark: mocks.deleteBookmark,
 }));
 vi.mock('../auth/AuthContext', () => ({ useAuth: () => ({ user: { id: 1 } }) }));
 vi.mock('../player/context', async (importOriginal) => ({
@@ -21,7 +29,7 @@ vi.mock('../player/context', async (importOriginal) => ({
 vi.mock('../player/Controls', () => ({
   RemoteDeviceNote: () => null, SpeedSelect: () => <select aria-label="Playback speed" />, Transport: () => null, SleepButton: () => null,
 }));
-vi.mock('./notes', () => ({ useBookNotes: () => mocks.notes }));
+vi.mock('./notes', async (importOriginal) => ({ ...(await importOriginal<typeof import('./notes')>()), useBookNotes: () => mocks.notes }));
 vi.mock('./panels', () => {
   const panel = (name: string) => ({ onClose, html }: { onClose: () => void; html?: string }) => (
     <section role="dialog" aria-label={name}>
@@ -108,6 +116,7 @@ function draw(book = content) {
 }
 
 beforeEach(() => {
+  mocks.listBookmarks.mockResolvedValue([]);
   mocks.time = { position: 0, duration: 120 };
   mocks.player = {
     currentTrack: queue[0], playlist: { id: 1, name: 'Rain' }, queue, isPlaying: true, playbackRate: 1,
@@ -132,6 +141,7 @@ afterEach(() => {
   endJumpBack();
   localStorage.clear();
   reloadReaderPrefs();
+  forgetOpenAt();
   vi.restoreAllMocks();
 });
 
@@ -734,6 +744,82 @@ describe('taps', () => {
     draw();
     tap(200, root().querySelector('x-h')!);
     screen.getByRole('dialog', { name: 'menu' });
+  });
+});
+
+it('shows the bookmarks made in the player, and deletes them', async () => {
+  const bookmark = { id: 9, name: 'Good part', track: { id: 1, name: 'Track 1' }, position: 45, playlist: null, shuffle: false };
+  mocks.listBookmarks.mockResolvedValue([bookmark, { ...bookmark, id: 10, track: { id: 99, name: 'Song' } }]);
+  mocks.deleteBookmark.mockResolvedValue({});
+  mocks.player = { ...mocks.player, isPlaying: false };
+  const { again } = draw();
+  await waitFor(() => expect(mocks.listBookmarks).toHaveBeenCalled());
+  const ribbon = () => button('Bookmark this page').getAttribute('aria-pressed');
+  expect(ribbon()).toBe('false');
+  // The fifth sentence, which the second page begins with.
+  press('ArrowRight');
+  await waitFor(() => expect(ribbon()).toBe('true'));
+  const ask = vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValue(true);
+  fireEvent.click(button('Bookmark this page'));
+  expect(ask).toHaveBeenCalledWith('Delete the bookmark "Good part"?');
+  expect(mocks.deleteBookmark).not.toHaveBeenCalled();
+  mocks.notes = { ...mocks.notes, annotations: [{ id: 'b', kind: 'bookmark', start: [5, 0], end: [5, 0], color: 'yellow', note: '', text: '', created_at_ms: 1, updated_at_ms: 1 }] };
+  again();
+  fireEvent.click(button('Bookmark this page'));
+  expect(ask).toHaveBeenLastCalledWith('Delete the 2 bookmarks on this page?');
+  expect(mocks.deleteBookmark).toHaveBeenCalledWith(9);
+  expect(mocks.notes.remove).toHaveBeenCalledWith('b');
+});
+
+describe('opened at a bookmark', () => {
+  it('shows its page, whatever is playing', async () => {
+    openNextAt(5, [16, 0]);
+    mocks.notes = { ...mocks.notes, opened: { document: 0, sentence: 1, following: true, recorded_at_ms: 1 } };
+    const { playTo } = draw();
+    expect(place()).toBe('10 1');
+    await playTo(5);
+    expect(place()).toBe('10 1');
+    expect(mocks.notes.setReading).toHaveBeenLastCalledWith({ document: 2, sentence: 14, following: false });
+    expect(mocks.player.seek).not.toHaveBeenCalled();
+    // Only this once.
+    cleanup();
+    draw();
+    expect(place()).toBe('0 0');
+  });
+
+  it('offers the way back to where the book was, once that is known', () => {
+    openNextAt(5, [16, 0]);
+    mocks.player = { ...mocks.player, isPlaying: false };
+    mocks.notes = { ...mocks.notes, opened: undefined };
+    const { again } = draw();
+    expect(getJumpBack()).toBeNull();
+    mocks.notes = { ...mocks.notes, opened: { document: 0, sentence: 5, following: false, recorded_at_ms: 1 } };
+    again();
+    const { point } = getJumpBack()!;
+    if (point.kind !== 'page') throw new Error('not a page');
+    expect(point.label).toMatch(/^1\d%$/);
+    act(() => point.go());
+    expect(place()).toBe('0 1');
+    // Not when it is on this page anyway.
+    cleanup();
+    endJumpBack();
+    openNextAt(5, [6, 0]);
+    draw();
+    expect([place(), getJumpBack()]).toEqual(['0 1', null]);
+  });
+
+  it('does not wait for what the server knows', () => {
+    openNextAt(5, [16, 0]);
+    mocks.notes = { ...mocks.notes, opened: undefined };
+    mocks.player = { ...mocks.player, isPlaying: false };
+    draw();
+    expect([place(), classes().includes('is-opening')]).toEqual(['10 1', false]);
+  });
+
+  it('is not for another book', () => {
+    openNextAt(6, [16, 0]);
+    draw();
+    expect(place()).toBe('0 0');
   });
 });
 

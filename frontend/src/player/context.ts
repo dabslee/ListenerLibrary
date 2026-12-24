@@ -37,6 +37,8 @@ export interface PlayOptions {
   position?: number;
   /** playPlaylist: turn shuffle on and start with a random track. */
   shuffle?: boolean;
+  /** playPlaylist: false loads it paused, for reading along; see followDevices. */
+  autoplay?: boolean;
 }
 
 export interface RemoteDevice {
@@ -107,6 +109,12 @@ export interface PlayerApi {
   /** If the track is the one in the player, play/pause it; false when it isn't. */
   toggleIfCurrent(trackId: number): boolean;
   playPlaylist(playlist: PlaylistRef, tracks: PlayableTrack[], startIndex?: number, opts?: PlayOptions): void;
+  /**
+   * What another device plays may take the place again of a playlist that was
+   * loaded without autoplay. (Until then, or until it is played here, only
+   * that device's place in the same playlist does.)
+   */
+  followDevices(): void;
   /** Load a server state (e.g. a bookmark). Autoplays by default. */
   loadPlaybackState(state: PlaybackState, opts?: { autoplay?: boolean }): void;
   play(): void;
@@ -163,6 +171,7 @@ export type PlayerActions = Pick<
   | 'playTrack'
   | 'toggleIfCurrent'
   | 'playPlaylist'
+  | 'followDevices'
   | 'loadPlaybackState'
   | 'play'
   | 'pause'

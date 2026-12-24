@@ -29,6 +29,7 @@ PROTECTED = [
     ('post', '/api/playback/'),
     ('post', '/api/update_playback_state/'),
     ('get', '/api/bookmarks/'),
+    ('get', '/api/bookmarks/grouped/'),
     ('delete', '/api/bookmarks/1/'),
     ('post', '/api/bookmarks/1/play/'),
 ]

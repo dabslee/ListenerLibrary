@@ -270,6 +270,40 @@ describe('quiet pauses whose event never fires', () => {
     expect(audio.el.paused).toBe(true);
   });
 
+  it('keeps a book that was opened to read while another device plays', async () => {
+    const book = { id: 9, name: 'Rain' };
+    const chapter = (id: number, position = 0): PlayableTrack => ({ ...podcast(id, position), type: 'audiobook' });
+    await setup();
+    const internals = engine as unknown as Internals;
+    const phone = (extra: Partial<PlaybackState> = {}) => remoteState(podcast(1), { position: 2000, recorded_at_ms: serverNow() + 1000, ...extra });
+    const poll = async (state: PlaybackState) => {
+      serverState = state;
+      internals.lastActionAt = 0;
+      await internals.poll(false);
+    };
+    await poll(phone());
+    expect(snap.remoteDevice?.isPlaying).toBe(true);
+
+    engine.playPlaylist(book, [chapter(7, 500), chapter(8)], 0, { autoplay: false });
+    audio.flush();
+    // The server doesn't take this while the phone plays.
+    answerPost = async () => ({ status: 'success', applied_state: false, state: phone(), server_time_ms: serverNow() }) as never;
+    await waitForPost({ track_id: 7, position: 500, is_playing: false });
+    expect([snap.track?.id, snap.isPlaying, snap.remoteDevice]).toEqual([7, false, null]);
+    await poll(phone({ recorded_at_ms: serverNow() + 6000 }));
+    await poll(phone({ recorded_at_ms: serverNow() + 7000, is_playing: false }));
+    internals.tick();
+    expect([snap.track?.id, snap.playlist]).toEqual([7, book]);
+
+    // Heard further on the phone: from there.
+    await poll(remoteState(chapter(8), { playlist: book, position: 40, is_playing: false, recorded_at_ms: serverNow() + 8000 }));
+    expect(snap.track?.id).toBe(8);
+    // The player was closed.
+    engine.followDevices();
+    await poll(phone({ recorded_at_ms: serverNow() + 9000 }));
+    expect(snap.track?.id).toBe(1);
+  });
+
   it('clears the playing state on logout', async () => {
     await setup();
     engine.playTrack(song(1));

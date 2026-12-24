@@ -2,7 +2,7 @@
 // ReaderPage.tsx draws the pages; this decides which one, and what is next to it.
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import type { EbookAnnotation, EbookContent, EbookCue, EbookSync } from '../api/types';
+import type { EbookAnnotation, EbookContent, EbookCue, EbookPoint, EbookSync } from '../api/types';
 import { useAuth } from '../auth/AuthContext';
 import { useToast } from '../components/Toasts';
 import { formatLong } from '../lib/format';
@@ -14,7 +14,9 @@ import { bookClock, cueAt, secondsBetween, sentencePlaces } from '../player/read
 import {
   bookText, chapterAt, chaptersOf, documentOf, fractionOf, locationCount, locationOf, placeOf, sentenceAtFraction, shorten, type BookText,
 } from './bookText';
-import { useBookNotes } from './notes';
+import { useAudioMarks, type ReaderMark } from './audioMarks';
+import { inBookOrder, useBookNotes } from './notes';
+import { forgetOpenAt, openAt } from './openAt';
 import type { Paint } from './pageDocument';
 import { ScrolledSurface } from './pageScrolled';
 import type { Cause, PageView, Surface, Target } from './pageTypes';
@@ -83,6 +85,11 @@ function useBookText(content: EbookContent): BookText | null {
   return text;
 }
 
+/** Where someone is who has read `share` (0 to 1) of a sentence. */
+const pointIn = (page: Surface, sentence: number, share: number): EbookPoint => [
+  sentence, Math.floor(share * (page.drawn().find((d) => d.sentences.has(sentence))?.length(sentence) ?? 0)),
+];
+
 const isPlaceSame = (a: PageView | null, b: PageView | null) =>
   !!a && !!b && a.place.document === b.place.document && a.place.sentence === b.place.sentence && a.offset === b.offset && a.page === b.page;
 
@@ -119,7 +126,10 @@ export default function ReaderView({ content, sync, onClose, onLeave, onGone }: 
   const [isDragging, setIsDragging] = useState(false);
   /** The sentence the slider was last dragged to, which the controls shouldn't hide; -1 once they are gone. */
   const [landed, setLanded] = useState(-1);
-  const [following, setFollowing] = useState(true);
+  /** A place that was picked to open the book at. */
+  const [asked] = useState(() => openAt(content.id));
+  useEffect(forgetOpenAt, []);
+  const [following, setFollowing] = useState(!asked);
   const [controls, setControls] = useState(true);
   /** Asked for with a screen reader's button: they stay until they are hidden with it. */
   const [isPinned, setIsPinned] = useState(false);
@@ -239,18 +249,19 @@ export default function ReaderView({ content, sync, onClose, onLeave, onGone }: 
   // --- Where the book opens ---
 
   /** The reader has been somewhere already: what comes in late doesn't lead away from there. */
-  const moved = useRef(false);
+  const moved = useRef(!!asked);
   const startAt = useCallback((): Target => {
+    if (asked) return { ...placeOf(content, asked[0]), offset: asked[1], exact: true };
     const { opened } = notes;
     const saved = opened && opened.document < content.documents.length ? { document: opened.document, sentence: opened.sentence } : null;
     const at = audioNow();
     if (!isPlaying && saved && !opened!.following) return saved;
     if (at) return { document: documentOf(content.documents, at.sentence), sentence: at.sentence, exact: true };
     return saved ?? { document: 0 };
-  }, [notes, content, audioNow, isPlaying]);
+  }, [asked, notes, content, audioNow, isPlaying]);
   /** What is playing has a place in the book, so it says where to open it. */
   const isLed = isPlaying && now >= 0;
-  const isKnown = notes.opened !== undefined || isLed;
+  const isKnown = notes.opened !== undefined || isLed || !!asked;
   useEffect(() => {
     if (placed) return;
     const open = () => {
@@ -386,6 +397,9 @@ export default function ReaderView({ content, sync, onClose, onLeave, onGone }: 
     setFlash(sentence);
     flashTimer.current = setTimeout(() => setFlash(-1), FLASH_MS);
   }, []);
+  useEffect(() => {
+    if (asked) point(asked[0]);
+  }, [asked, point]);
 
   /** What a way back to a page is called; `sentence` is the one that was read there, as the slider counts. */
   const labelOf = useCallback((from: PageView, sentence: number) => {
@@ -403,6 +417,23 @@ export default function ReaderView({ content, sync, onClose, onLeave, onGone }: 
       },
     });
   }, [labelOf]);
+
+  // Opened at a bookmark: the way back is to where the book would have opened.
+  const wasOffered = useRef(!asked);
+  const { opened } = notes;
+  useEffect(() => {
+    if (wasOffered.current || !placed || !text || opened === undefined) return;
+    wasOffered.current = true;
+    if (!opened || opened.document >= content.documents.length || surface.current?.isShown(opened.sentence)) return;
+    offerJumpBack({
+      kind: 'page',
+      label: `${Math.floor(fractionOf(text, opened.sentence) * 100)}%`,
+      go: () => {
+        surface.current?.go({ document: opened.document, sentence: opened.sentence }, 'jump');
+        setFollowing(opened.following);
+      },
+    });
+  }, [placed, text, opened, content]);
 
   /** Go somewhere else in the book, offering the way back unless it is on this page. */
   const jump = useCallback((target: Target) => {
@@ -574,8 +605,8 @@ export default function ReaderView({ content, sync, onClose, onLeave, onGone }: 
   /** The sentence being read begins on this page, and the narrator is on the next one already. */
   const isBefore = (seen: PageView, at: { sentence: number; share: number }) => {
     if (seen.first === at.sentence || seen.last !== at.sentence) return false;
-    const length = surface.current?.drawn().find((d) => d.sentences.has(at.sentence))?.length(at.sentence) ?? 0;
-    return !surface.current?.isPointShown([at.sentence, Math.floor(at.share * length)]);
+    const page = surface.current;
+    return !page?.isPointShown(pointIn(page, at.sentence, at.share));
   };
   const onView = (seen: PageView, cause: Cause) => {
     setView((old) => (old && JSON.stringify(old) === JSON.stringify(seen) ? old : seen));
@@ -675,17 +706,30 @@ export default function ReaderView({ content, sync, onClose, onLeave, onGone }: 
   // --- Marks ---
 
   const { annotations } = notes;
+  const { marks: audioMarks, remove: removeAudio } = useAudioMarks(sync, text);
+  /** With the bookmarks made in the player. */
+  const marks = useMemo<readonly ReaderMark[]>(() => (audioMarks.length ? [...annotations, ...audioMarks].sort(inBookOrder) : annotations), [annotations, audioMarks]);
+  const removeMark = (id: string) => {
+    const audio = audioMarks.find((m) => m.id === id)?.audio;
+    if (audio) removeAudio(audio);
+    else notes.remove(id);
+  };
   const bookmarks = useMemo(
-    () => (view ? annotations.filter((a) => a.kind === 'bookmark' && surface.current?.isPointShown(a.start)) : []),
-    [annotations, view],
+    () => {
+      const page = surface.current;
+      if (!view || !page) return [];
+      // One made in the player is also on the page its sentence goes on, when it had been read that far.
+      return marks.filter((a) => a.kind === 'bookmark' && (page.isPointShown(a.start) || (!!a.share && page.isPointShown(pointIn(page, a.start[0], a.share)))));
+    },
+    [marks, view],
   );
   const hasText = !!view && view.first <= view.last;
   const toggleBookmark = () => {
     if (!view) return;
     if (bookmarks.length) {
-      const noted = bookmarks.find((b) => b.note);
-      if (noted && !window.confirm(deleteQuestion(noted))) return;
-      return bookmarks.forEach((b) => notes.remove(b.id));
+      const noted = bookmarks.filter((b) => b.note);
+      if (noted.length && !window.confirm(bookmarks.length > 1 ? `Delete the ${bookmarks.length} bookmarks on this page?` : deleteQuestion(noted[0]))) return;
+      return bookmarks.forEach((b) => removeMark(b.id));
     }
     let begins = '';
     for (let n = view.place.sentence; text && n < text.sentences.length && begins.length < view.offset + BOOKMARK_CHARS; n++) begins += `${text.sentences[n]} `;
@@ -781,7 +825,7 @@ export default function ReaderView({ content, sync, onClose, onLeave, onGone }: 
         {panel?.name === 'settings' && <SettingsPanel onClose={closePanel} />}
         {panel?.name === 'contents' && view && <ContentsPanel onClose={closePanel} content={content} place={view.place} onGo={goTo} />}
         {panel?.name === 'search' && <SearchPanel key={panel.query ?? ''} onClose={closePanel} content={content} initialQuery={panel.query} onGo={goTo} />}
-        {panel?.name === 'notebook' && <NotebookPanel onClose={closePanel} content={content} notes={notes} onGo={goTo} />}
+        {panel?.name === 'notebook' && <NotebookPanel onClose={closePanel} content={content} notes={{ annotations: marks, change: notes.change, remove: removeMark }} onGo={goTo} />}
         {panel?.name === 'lookup' && <LookupPanel onClose={closePanel} text={panel.text} />}
         {panel?.name === 'note' && (
           <FootnotePanel

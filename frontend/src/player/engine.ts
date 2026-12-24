@@ -117,6 +117,8 @@ export class PlayerEngine {
   private q: L.Queue = L.EMPTY_QUEUE;
   /** See claimStart. */
   private startClaim = 0;
+  /** A playlist was loaded without playing it: another device's doesn't replace it (followDevices). */
+  private staysHere = false;
   /** When to ask again for the playlist's tracks, after that failed; 0: no need. */
   private queueRetryAt = 0;
   /** What played when the page closed was queued by hand: the track of its playlist to go on from. */
@@ -282,7 +284,13 @@ export class PlayerEngine {
     this.replaceQueue(q.index === -1 ? { ...q, index: 0 } : q);
     this.update({ playlist: { id: playlist.id, name: playlist.name }, shuffle });
     const track = this.q.queue[this.q.index];
-    this.startTrack(track, this.startPositionFor(track, opts));
+    const autoplay = opts.autoplay ?? true;
+    this.startTrack(track, this.startPositionFor(track, opts), autoplay);
+    this.staysHere = !autoplay;
+  };
+
+  followDevices = (): void => {
+    this.staysHere = false;
   };
 
   loadPlaybackState = (state: PlaybackState, opts: { autoplay?: boolean } = {}): void => {
@@ -728,6 +736,7 @@ export class PlayerEngine {
 
   /** A user-chosen track: take over from any remote device and play it. */
   private startTrack(track: PlayableTrack, startPosition: number, autoplay = true): void {
+    this.staysHere = false;
     this.startClaim++;
     this.markAction();
     this.takeOver(false);
@@ -844,6 +853,7 @@ export class PlayerEngine {
   }
 
   private handlePlay = (): void => {
+    this.staysHere = false;
     this.update({ isPlaying: true });
     // Also covers play from the lock screen / OS controls (default handler).
     this.markAction();
@@ -1200,6 +1210,8 @@ export class PlayerEngine {
       localPlaying: !audio.paused,
       allowSameDevice,
     });
+    // Someone is reading here. (The same book goes on from where it was heard elsewhere.)
+    if (this.staysHere && kind === 'adopt' && res.state.playlist?.id !== this.snap.playlist?.id) return 'none';
     if (kind === 'yield') this.yieldTo(res.state, res.server_time_ms);
     else if (kind === 'adopt') this.adopt(res.state, res.server_time_ms);
     return kind;
@@ -1477,6 +1489,7 @@ export class PlayerEngine {
   /** Logged out (or another user): stop, forget everything, report nothing. */
   private reset(): void {
     this.overrides.clear();
+    this.staysHere = false;
     this.otherDeviceActivityMs = 0;
     this.replayPending = false;
     this.sessionExpired = false;

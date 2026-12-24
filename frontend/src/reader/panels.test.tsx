@@ -189,6 +189,24 @@ describe('NotebookPanel', () => {
     expect(onGo).toHaveBeenCalledWith({ document: 0, sentence: 0 }, { flash: 0 });
   });
 
+  it('has the bookmarks made in the player, without a note to change', () => {
+    const audio = { id: 9, name: 'Good part', track: { id: 1, name: 'Track' }, position: 75, playlist: null, shuffle: false };
+    const all = { ...notes(), annotations: [...annotations, { ...note('audio-9', 30, { kind: 'bookmark', note: 'Good part', text: 'Lantern 30' }), audio }] };
+    open(all);
+    const last = within(entries()[3]);
+    last.getByText('Good part');
+    expect(entries()[3].textContent).toContain('From the player, at 1:15');
+    expect(last.queryByRole('button', { name: 'Edit note' })).toBeNull();
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true);
+    fireEvent.click(last.getByRole('button', { name: 'Delete' }));
+    expect(confirm).toHaveBeenCalledWith('Delete the bookmark "Good part"?');
+    expect(all.remove).toHaveBeenCalledWith('audio-9');
+    filter('Notes');
+    expect(entries()).toHaveLength(1);
+    filter('Bookmarks');
+    expect(entries()).toHaveLength(2);
+  });
+
   it('changes the color and the note', () => {
     const { change } = open();
     const last = within(entries()[2]);

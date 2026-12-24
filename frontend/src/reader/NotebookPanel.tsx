@@ -1,9 +1,11 @@
 // The highlights, notes and bookmarks: to go to, change, delete and save as a file.
 
 import { useMemo, useRef, useState } from 'react';
-import type { EbookAnnotation, EbookContent } from '../api/types';
+import type { EbookContent } from '../api/types';
 import { EmptyState } from '../components/PageParts';
 import { useToast } from '../components/Toasts';
+import type { ReaderMark } from './audioMarks';
+import { formatTime } from '../lib/format';
 import { describePlace, placeOf } from './bookText';
 import NoteForm, { COLORS } from './NoteForm';
 import { notesAsText, type BookNotes } from './notes';
@@ -13,9 +15,9 @@ import type { GoTo } from './types';
 
 const FILTERS = [
   { value: 'all', label: 'All', none: 'Nothing marked yet', has: () => true },
-  { value: 'highlights', label: 'Highlights', none: 'No highlights yet', has: (a: EbookAnnotation) => a.kind === 'highlight' },
-  { value: 'notes', label: 'Notes', none: 'No notes yet', has: (a: EbookAnnotation) => !!a.note },
-  { value: 'bookmarks', label: 'Bookmarks', none: 'No bookmarks yet', has: (a: EbookAnnotation) => a.kind === 'bookmark' },
+  { value: 'highlights', label: 'Highlights', none: 'No highlights yet', has: (a: ReaderMark) => a.kind === 'highlight' },
+  { value: 'notes', label: 'Notes', none: 'No notes yet', has: (a: ReaderMark) => !!a.note && !a.audio },
+  { value: 'bookmarks', label: 'Bookmarks', none: 'No bookmarks yet', has: (a: ReaderMark) => a.kind === 'bookmark' },
 ] as const;
 
 /** Download the notes; on a phone, share them, which is how a file is saved there. */
@@ -37,8 +39,13 @@ async function saveAsFile(name: string, text: string): Promise<void> {
   window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
 }
 
-export const deleteQuestion = ({ kind, note }: EbookAnnotation) =>
-  kind === 'bookmark' ? (note ? 'Delete this bookmark and its note?' : 'Delete this bookmark?') : note ? 'Delete this highlight and its note?' : 'Delete this highlight?';
+/** What the notebook shows and changes. */
+export interface Notebook extends Pick<BookNotes, 'change' | 'remove'> {
+  annotations: readonly ReaderMark[];
+}
+
+export const deleteQuestion = ({ kind, note, audio }: ReaderMark) =>
+  audio ? `Delete the bookmark "${audio.name}"?` : kind === 'bookmark' ? (note ? 'Delete this bookmark and its note?' : 'Delete this bookmark?') : note ? 'Delete this highlight and its note?' : 'Delete this highlight?';
 
 function Entry({
   annotation,
@@ -49,15 +56,15 @@ function Entry({
   onGo,
   onDelete,
 }: {
-  annotation: EbookAnnotation;
+  annotation: ReaderMark;
   content: EbookContent;
-  notes: BookNotes;
+  notes: Notebook;
   editing: boolean;
   onEdit: (on: boolean) => void;
   onGo: () => void;
   onDelete: () => void;
 }) {
-  const { id, kind, color, note, text, start } = annotation;
+  const { id, kind, color, note, text, start, audio } = annotation;
   const editRef = useRef<HTMLButtonElement>(null);
   const isHighlight = kind === 'highlight';
   const doneEditing = () => {
@@ -68,7 +75,7 @@ function Entry({
     <li className="notebook-entry" data-color={isHighlight ? color : undefined}>
       <button type="button" className="notebook-text" title="Go to this place" onClick={onGo}>
         <span className="notebook-quote">
-          {!isHighlight && <i className="fas fa-bookmark" aria-hidden="true"></i>}
+          {!isHighlight && <i className={`fas ${audio ? 'fa-headphones' : 'fa-bookmark'}`} aria-hidden="true"></i>}
           <span>{text || 'Bookmark'}</span>
         </span>
         <Where content={content} sentence={start[0]} />
@@ -102,9 +109,15 @@ function Entry({
                 ))}
               </div>
             )}
-            <button ref={editRef} type="button" className="icon-btn ms-auto" title={note ? 'Edit note' : 'Add note'} aria-label={note ? 'Edit note' : 'Add note'} onClick={() => onEdit(true)}>
-              <i className="fas fa-pen" aria-hidden="true"></i>
-            </button>
+            {audio ? (
+              <span className="notebook-audio">
+                From the player, at <span className="tabular">{formatTime(audio.position)}</span>
+              </span>
+            ) : (
+              <button ref={editRef} type="button" className="icon-btn ms-auto" title={note ? 'Edit note' : 'Add note'} aria-label={note ? 'Edit note' : 'Add note'} onClick={() => onEdit(true)}>
+                <i className="fas fa-pen" aria-hidden="true"></i>
+              </button>
+            )}
             <button type="button" className="icon-btn" title="Delete" aria-label="Delete" onClick={onDelete}>
               <i className="fas fa-trash" aria-hidden="true"></i>
             </button>
@@ -115,7 +128,7 @@ function Entry({
   );
 }
 
-export function NotebookPanel({ content, notes, onGo, onClose }: { content: EbookContent; notes: BookNotes; onGo: GoTo; onClose: () => void }) {
+export function NotebookPanel({ content, notes, onGo, onClose }: { content: EbookContent; notes: Notebook; onGo: GoTo; onClose: () => void }) {
   const toast = useToast();
   const [filter, setFilter] = useState<(typeof FILTERS)[number]['value']>('all');
   const [editing, setEditing] = useState<string | null>(null);
@@ -134,7 +147,7 @@ export function NotebookPanel({ content, notes, onGo, onClose }: { content: Eboo
       toast("Couldn't save the file.", 'error');
     });
   };
-  const remove = (annotation: EbookAnnotation) => {
+  const remove = (annotation: ReaderMark) => {
     if (!window.confirm(deleteQuestion(annotation))) return;
     notes.remove(annotation.id);
     // The list goes with its last entry.

@@ -10,6 +10,7 @@ import type {
   EbookNotes,
   EbookReading,
   EbookSync,
+  GroupedBookmarks,
   HomeFeed,
   LibraryInfo,
   Paginated,
@@ -196,7 +197,9 @@ export const postPlayback = (update: PlaybackUpdate, opts?: RequestOptions) =>
   api.post<PlaybackUpdateResponse>('/api/playback/', update, { quiet401: true, ...opts });
 
 // --- Bookmarks ---
-export const listBookmarks = () => api.get<Bookmark[]>('/api/bookmarks/');
+export const listBookmarks = (opts?: RequestOptions) => api.get<Bookmark[]>('/api/bookmarks/', opts);
+/** With the ones made in the e-reader, by book. */
+export const listGroupedBookmarks = () => api.get<GroupedBookmarks>('/api/bookmarks/grouped/');
 export const createBookmark = (body: {
   name: string;
   track_id?: number;
