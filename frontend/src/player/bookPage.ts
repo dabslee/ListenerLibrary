@@ -5,14 +5,25 @@
 import { ebookFileUrl } from '../api/endpoints';
 import type { EbookContent, EbookDocument } from '../api/types';
 
+/** Is written in a font of its own, which says what it is. */
+const CODE = 'pre, code, kbd, samp, tt';
+
+/**
+ * CSS for a book in another font than its own; bold, italics and the like stay.
+ * In a layer, as an `!important` there also wins from the book's own.
+ */
+export const fontCss = (stack: string): string =>
+  `@layer { html, body, body *:not(${CODE}, :is(${CODE}) *) { font-family: ${stack} !important; } }`;
+
 const BEFORE = `
 html, body { display: block; margin: 0; }
 /* As wide as the box at most. The server puts the same limit in the book's own. */
 :where(html *) { max-width: 100%; box-sizing: border-box; }
 :where(img[width][height]) { height: auto; }
 `;
-/** After the book's own styles: the colors are the theme's, as in the transcript. */
+/** After the book's own styles: the colors and the font are the app's, as in the transcript. */
 const AFTER = `
+${fontCss('var(--ll-font)')}
 html, body { width: auto !important; height: auto !important; max-height: none !important; overflow: visible !important; }
 pre { white-space: pre-wrap; }
 [data-wide] { width: auto !important; min-width: 0 !important; }

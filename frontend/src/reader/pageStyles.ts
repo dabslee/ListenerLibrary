@@ -4,7 +4,7 @@
 
 import type { EbookContent } from '../api/types';
 import { fontStack } from '../lib/fonts';
-import type { PageLook } from '../player/bookPage';
+import { fontCss, type PageLook } from '../player/bookPage';
 import type { ReaderPrefs } from './prefs';
 
 const SCALE = 'var(--reader-scale,1)';
@@ -176,8 +176,6 @@ export function pageLook(content: EbookContent): PageLook {
 const LINE_HEIGHTS = { tight: 1.25, normal: 1.5, loose: 1.85 } as const;
 /** In em. What the book has more than usual above a paragraph (paragraphExtras) is added. */
 const PARAGRAPH_GAPS = { tight: 0, normal: 0.6, loose: 1.2 } as const;
-/** Is written in a font of its own, which says what it is. */
-const CODE = 'pre, code, kbd, samp, tt';
 
 /** The reader's text settings, as CSS that comes last. */
 export function settingsCss({ size, font, bold, spacing, paragraphs, align }: ReaderPrefs): string {
@@ -185,7 +183,7 @@ export function settingsCss({ size, font, bold, spacing, paragraphs, align }: Re
   const rules = [`:host { --reader-scale: ${size / 100}; font-size: ${(18 * size) / 100}px; }`];
   if (align === 'left') rules.push('html { --reader-justified: left; }');
   if (align === 'justify') rules.push('html { --reader-ragged: justify; }');
-  if (font !== 'book') rules.push(`html, body, body *:not(${CODE}, :is(${CODE}) *) { font-family: ${fontStack(font)} !important; }`);
+  if (font !== 'book') rules.push(fontCss(fontStack(font)));
   if (bold) {
     rules.push('html, body, body * { font-weight: 700 !important; }');
     rules.push(':is(h1, h2, h3, h4, h5, h6, b, strong), :is(h1, h2, h3, h4, h5, h6, b, strong) * { font-weight: 900 !important; }');

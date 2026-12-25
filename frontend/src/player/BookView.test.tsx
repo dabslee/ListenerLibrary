@@ -132,6 +132,8 @@ describe('the transcript box', () => {
     expect(all('img')[0].getAttribute('src')).toBe(`/api/ebooks/${bookId}/files/4/`);
     expect(roots()[1].querySelector('html[lang=en] > body.b > h1')?.textContent).toBe('One');
     expect(roots()[1].querySelectorAll('style')[1].textContent).toBe('p{margin:0}');
+    // In the app's font.
+    expect(roots()[1].querySelectorAll('style')[2].textContent).toContain('font-family: var(--ll-font) !important');
     mocks.time = { position: 9, duration: 100 };
     view.rerender(<MemoryRouter><FocusPlayerPage /></MemoryRouter>);
     expect(now()).toEqual(['Rain fell.']);

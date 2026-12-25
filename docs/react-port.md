@@ -405,8 +405,10 @@ interface EbookReading { document: number; sentence: number; following: boolean;
   it (`frontend/src/reader/carry.ts`).
 - **Showing it.** `frontend/src/player/BookView.tsx` takes the place of the
   transcript for tracks that are lined up. Each page is drawn in a shadow root,
-  so its styles don't touch the app. Fonts have to be added to the document
-  (`@font-face` does nothing in a shadow root), under names of our own.
+  so its styles don't touch the app. It is written in the app's font; only code
+  keeps the book's. The e-reader has a font setting of its own, and starts with
+  the book's. Those have to be added to the document (`@font-face` does nothing
+  in a shadow root), under names of our own.
 - **Lining up.** `player/align.py` looks for runs of three words that both the
   track's transcript and the book have, keeps the longest chain of them that
   goes forward in both, and times the words between by interpolating. Each
