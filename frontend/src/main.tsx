@@ -14,6 +14,7 @@ import { AuthProvider } from './auth/AuthContext';
 import { AppModalsProvider } from './components/AppModals';
 import { AppErrorBoundary } from './components/ErrorBoundary';
 import { ToastProvider } from './components/Toasts';
+import { FriendsProvider } from './friends/FriendsContext';
 import { registerServiceWorker } from './offline';
 import { PlayerProvider } from './player/PlayerProvider';
 
@@ -29,9 +30,11 @@ createRoot(document.getElementById('root')!).render(
         <ToastProvider>
           <AuthProvider>
             <PlayerProvider>
-              <AppModalsProvider>
-                <App />
-              </AppModalsProvider>
+              <FriendsProvider>
+                <AppModalsProvider>
+                  <App />
+                </AppModalsProvider>
+              </FriendsProvider>
             </PlayerProvider>
           </AuthProvider>
         </ToastProvider>

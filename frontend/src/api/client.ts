@@ -21,6 +21,11 @@ export class ApiError extends Error {
   }
 }
 
+/** For `.catch` on a deletion: what was already gone counts as deleted. */
+export function ignoreGone(err: unknown): void {
+  if (!(err instanceof ApiError && err.status === 404)) throw err;
+}
+
 export function getCookie(name: string): string | null {
   for (const part of document.cookie ? document.cookie.split(';') : []) {
     const c = part.trim();

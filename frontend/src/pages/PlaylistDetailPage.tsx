@@ -2,7 +2,8 @@
 // plays it (podcasts and audiobooks resume where the listener stopped); the
 // list can be filtered by title, its transcripts searched, the whole thing
 // saved for offline and, by its owner, reordered and edited.
-// Shared-with-me playlists (is_owner false) are read-only.
+// The owner can share it with friends. Shared-with-me playlists (is_owner
+// false) are read-only, but can be removed from one's own.
 
 import {
   closestCenter,
@@ -19,19 +20,22 @@ import { arrayMove, SortableContext, sortableKeyboardCoordinates, verticalListSo
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Dropdown } from 'react-bootstrap';
 import { Link, useParams } from 'react-router';
-import { ApiError } from '../api/client';
-import { getPlaylist, removePlaylistTrack, reorderPlaylist, updatePlaylist } from '../api/endpoints';
+import { ApiError, ignoreGone } from '../api/client';
+import { getPlaylist, removePlaylistTrack, reorderPlaylist, unsharePlaylist, updatePlaylist } from '../api/endpoints';
 import type { PlaylistDetail, PlaylistRef, Track, TrackType, TranscriptSearchHit } from '../api/types';
+import { useAuth } from '../auth/AuthContext';
 import { focusIfLost } from '../lib/focus';
 import ConfirmModal from '../components/ConfirmModal';
 import Avatar from '../components/Avatar';
-import { updateSavedTracks } from '../offline';
+import { recheckSavedTracks, updateSavedTracks } from '../offline';
 import CoverArt from '../components/CoverArt';
 import { EmptyState, ErrorAlert, Meter, RowsSkeleton, SearchBox } from '../components/PageParts';
+import BookFriends from '../components/playlists/BookFriends';
 import EbookModal from '../components/playlists/EbookModal';
 import DeletePlaylistModal from '../components/playlists/DeletePlaylistModal';
 import PlaylistOfflineButton from '../components/playlists/PlaylistOfflineButton';
 import PlaylistTrackRow from '../components/playlists/PlaylistTrackRow';
+import ShareModal from '../components/playlists/ShareModal';
 import TranscriptSearch from '../components/TranscriptSearch';
 import { MENU_POPPER } from '../lib/menu';
 import { useToast } from '../components/Toasts';
@@ -57,6 +61,7 @@ export default function PlaylistDetailPage() {
 
 function PlaylistDetailView({ id }: { id: number }) {
   const navigate = useNavigateWhenShown();
+  const { user } = useAuth();
   const toast = useToast();
   const player = usePlayer();
   const playback = usePlaylistPlayback();
@@ -73,6 +78,11 @@ function PlaylistDetailView({ id }: { id: number }) {
   const removedFrom = useRef(0);
   const [removing, setRemoving] = useState(false);
   const [toDelete, setToDelete] = useState<PlaylistRef | null>(null);
+  const [sharing, setSharing] = useState<PlaylistRef | null>(null);
+  /** Counts how often the sharing dialog was used. */
+  const [shares, setShares] = useState(0);
+  const [leaving, setLeaving] = useState(false);
+  const [leaveBusy, setLeaveBusy] = useState(false);
   const [ebookOf, setEbookOf] = useState<PlaylistRef | null>(null);
   const tint = useCoverTint(playlist?.image_url);
 
@@ -260,6 +270,23 @@ function PlaylistDetailView({ id }: { id: number }) {
     }
   };
 
+  const leave = async () => {
+    if (!user) return;
+    setLeaveBusy(true);
+    try {
+      await unsharePlaylist(playlist.id, user.id).catch(ignoreGone);
+      toast(`Removed "${playlist.name}".`, 'success');
+      setLeaving(false);
+      recheckSavedTracks();
+      void player.recheckAccess();
+      navigate('/playlists/', { replace: true });
+    } catch (err) {
+      toast(err instanceof ApiError ? err.message : "Couldn't remove the playlist.", 'error');
+    } finally {
+      setLeaveBusy(false);
+    }
+  };
+
   const hasTranscripts = items.some((t) => t.transcript_status === 'completed');
 
   return (
@@ -329,6 +356,9 @@ function PlaylistDetailView({ id }: { id: number }) {
               <Dropdown.Item as={Link} to={`/playlists/${playlist.id}/edit/`}>
                 <i className="fas fa-pen" aria-hidden="true"></i>Edit playlist
               </Dropdown.Item>
+              <Dropdown.Item as="button" type="button" onClick={() => setSharing(ref)}>
+                <i className="fas fa-user-group" aria-hidden="true"></i>Share
+              </Dropdown.Item>
               {(isBook || playlist.ebook_id) && (
                 <Dropdown.Item as="button" type="button" onClick={() => setEbookOf(ref)}>
                   <i className="fas fa-book-open" aria-hidden="true"></i>
@@ -366,9 +396,23 @@ function PlaylistDetailView({ id }: { id: number }) {
             </Dropdown.Menu>
           </Dropdown>
         )}
+        {!isOwner && (
+          <Dropdown>
+            <Dropdown.Toggle as="button" type="button" id="playlist-menu-btn" className="icon-btn" bsPrefix="playlist-menu" aria-label="Playlist options" title="Options">
+              <i className="fas fa-ellipsis" aria-hidden="true"></i>
+            </Dropdown.Toggle>
+            <Dropdown.Menu className="playlist-menu" popperConfig={MENU_POPPER}>
+              <Dropdown.Item as="button" type="button" className="text-danger" onClick={() => setLeaving(true)}>
+                <i className="fas fa-circle-minus" aria-hidden="true"></i>Remove from my playlists
+              </Dropdown.Item>
+            </Dropdown.Menu>
+          </Dropdown>
+        )}
       </div>
 
       {loadError && <ErrorAlert message={loadError} onRetry={() => setReloadKey((k) => k + 1)} />}
+
+      {isBook && <BookFriends playlistId={playlist.id} version={shares} />}
 
       {(items.length >= FILTER_FROM || searchInput || hasTranscripts) && (
 
@@ -445,6 +489,27 @@ function PlaylistDetailView({ id }: { id: number }) {
         }}
       >
         Remove "<strong>{toRemove?.name}</strong>" from this playlist? It stays in your library.
+      </ConfirmModal>
+
+      <ShareModal
+        playlist={sharing}
+        onHide={() => setSharing(null)}
+        onExited={() => {
+          setShares((n) => n + 1);
+          focusIfLost('#playlist-menu-btn');
+        }}
+      />
+
+      <ConfirmModal
+        show={leaving}
+        title="Remove playlist"
+        confirmLabel="Remove"
+        busy={leaveBusy}
+        onConfirm={() => void leave()}
+        onHide={() => setLeaving(false)}
+        onExited={() => focusIfLost('#playlist-menu-btn')}
+      >
+        Remove "<strong>{playlist.name}</strong>" from your playlists? To get it back, {playlist.owner_username} has to share it again.
       </ConfirmModal>
 
       <EbookModal

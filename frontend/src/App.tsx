@@ -9,6 +9,7 @@ import AppearancePage from './pages/AppearancePage';
 import DownloadsPage from './pages/DownloadsPage';
 import EditTrackPage from './pages/EditTrackPage';
 import FocusPlayerPage from './pages/FocusPlayerPage';
+import FriendsPage from './pages/FriendsPage';
 import HomePage from './pages/HomePage';
 import LoginPage from './pages/LoginPage';
 import NotFoundPage from './pages/NotFoundPage';
@@ -61,6 +62,7 @@ function Pages({ page, covered }: { page: Location; covered: boolean }) {
         <Route path="/playlists/upload/" element={authed(<UploadPlaylistPage />)} />
         <Route path="/playlists/:id/" element={authed(<PlaylistDetailPage />)} />
         <Route path="/playlists/:id/edit/" element={authed(<PlaylistFormPage mode="edit" />)} />
+        <Route path="/friends/" element={authed(<FriendsPage />)} />
         <Route path="/downloads/" element={authed(<DownloadsPage />)} />
         <Route path="/appearance/" element={authed(<AppearancePage />)} />
         <Route path="/profile/" element={authed(<ProfilePage />)} />

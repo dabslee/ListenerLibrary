@@ -4,12 +4,14 @@
 import { api, qs, type RequestOptions } from './client';
 import type {
   Bookmark,
+  BookPlace,
   Ebook,
   EbookAnnotation,
   EbookContent,
   EbookNotes,
   EbookReading,
   EbookSync,
+  FriendsInfo,
   GroupedBookmarks,
   HomeFeed,
   LibraryInfo,
@@ -22,6 +24,7 @@ import type {
   PlaylistSummary,
   ProfileInfo,
   SessionInfo,
+  SharePerson,
   Track,
   TrackOption,
   Transcript,
@@ -50,6 +53,7 @@ export const deleteAvatar = () => api.del<{ user: User }>('/api/profile/avatar/'
 export const uploadBackground = (picture: Blob) => api.post<{ user: User }>('/api/profile/background/', pictureForm(picture));
 export const deleteBackground = () => api.del<{ user: User }>('/api/profile/background/');
 export const putAppearance = (appearance: object) => api.put<{ success: true }>('/api/profile/appearance/', { appearance });
+export const putPrivacy = (privacy: { share_listening?: boolean; share_progress?: boolean }) => api.put<{ user: User }>('/api/profile/privacy/', privacy);
 
 // --- Tracks ---
 export type TrackSort = 'name' | 'last_played' | 'last_modified';
@@ -67,9 +71,22 @@ export const listTracks = (q: TrackQuery = {}, opts?: RequestOptions) =>
   api.get<Paginated<Track>>(`/api/tracks/${qs({ ...q })}`, opts);
 export const getHome = (opts?: RequestOptions) => api.get<HomeFeed>('/api/home/', opts);
 export const getLibrary = () => api.get<LibraryInfo>('/api/library/');
-/** Which of these tracks (at most 5000) the user may play, and which user that is. */
-export const getTrackAccess = (trackIds: number[]) =>
-  api.post<{ user_id: number; track_ids: number[] }>('/api/tracks/access/', { track_ids: trackIds }, { quiet401: true });
+interface TrackAccess {
+  user_id: number;
+  track_ids: number[];
+}
+/** The most ids one request may ask about. */
+const ACCESS_BATCH = 5000;
+/** Which of these tracks the user may play, and which user that is. */
+export async function getTrackAccess(trackIds: number[]): Promise<TrackAccess> {
+  const answer = await api.post<TrackAccess>('/api/tracks/access/', { track_ids: trackIds.slice(0, ACCESS_BATCH) }, { quiet401: true });
+  if (trackIds.length > ACCESS_BATCH) {
+    const rest = await getTrackAccess(trackIds.slice(ACCESS_BATCH));
+    if (rest.user_id !== answer.user_id) throw new Error('Someone else signed in');
+    answer.track_ids.push(...rest.track_ids);
+  }
+  return answer;
+}
 export const getTrackOptions = () => api.get<TrackOption[]>('/api/tracks/options/');
 /**
  * fields: name, artist, type, file, icon?, source_file?, request_transcript?,
@@ -124,7 +141,8 @@ export interface PlaylistQuery {
   owner?: PlaylistOwnerFilter;
   artist?: string;
   kind?: TrackType | '';
-  sort?: PlaylistSort;
+  /** last_shared: shared with the user most recently first. */
+  sort?: PlaylistSort | 'last_shared';
   page?: number;
   per_page?: number;
 }
@@ -154,6 +172,29 @@ export const togglePlaylistTrack = (playlistId: number, trackId: number, action:
   });
 export const removePlaylistTrack = (playlistId: number, trackId: number) =>
   api.del<{ status: string; message: string }>(`/api/playlists/${playlistId}/tracks/${trackId}/`);
+
+/** The owner's friends, and whoever else can open the playlist. */
+export const getPlaylistShares = (id: number, opts?: RequestOptions) =>
+  api.get<{ people: SharePerson[] }>(`/api/playlists/${id}/shares/`, opts);
+export const sharePlaylist = (id: number, userId: number) =>
+  api.put<{ status: string }>(`/api/playlists/${id}/shares/${userId}/`, undefined);
+/** By the owner, or by the user it is shared with. */
+export const unsharePlaylist = (id: number, userId: number) => api.del<{ status: string }>(`/api/playlists/${id}/shares/${userId}/`);
+
+/** Where friends are in an audiobook they can open, too. In the background, as getFriends. */
+export const getPlaylistFriends = (id: number, opts?: RequestOptions) =>
+  api.get<{ people: BookPlace[] }>(`/api/playlists/${id}/friends/`, { quiet401: true, ...opts });
+
+// --- Friends ---
+/** Asked for in the background, so a 401 doesn't log the app out (see getPlayback). */
+export const getFriends = (opts?: RequestOptions) => api.get<FriendsInfo>('/api/friends/', { quiet401: true, ...opts });
+/** accepted: they had asked the user already. */
+export const askFriend = (username: string) =>
+  api.post<{ status: 'requested' | 'accepted'; username: string }>('/api/friends/requests/', { username });
+export const acceptFriendRequest = (id: number) => api.post<{ status: string }>(`/api/friends/requests/${id}/`);
+/** Decline one, or withdraw the user's own. */
+export const dropFriendRequest = (id: number) => api.del<{ status: string }>(`/api/friends/requests/${id}/`);
+export const endFriendship = (userId: number) => api.del<{ status: string }>(`/api/friends/${userId}/`);
 
 // --- Books to read along in ---
 export const ebookUrl = (playlistId: number) => `/api/playlists/${playlistId}/ebook/`;

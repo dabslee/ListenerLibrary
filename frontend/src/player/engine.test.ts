@@ -15,9 +15,10 @@ vi.mock('../api/endpoints', () => ({
   getPlayback: vi.fn(),
   postPlayback: vi.fn(),
   getPlaylist: vi.fn(),
+  getTrackAccess: vi.fn(),
 }));
 
-import { getPlayback, getPlaylist, postPlayback } from '../api/endpoints';
+import { getPlayback, getPlaylist, getTrackAccess, postPlayback } from '../api/endpoints';
 
 const song = (id: number): PlayableTrack => ({
   id,
@@ -211,6 +212,27 @@ describe('quiet pauses whose event never fires', () => {
     // The last one: nothing is left to play.
     engine.forgetTrack(4);
     expect([snap.track, snap.playlist, snap.isPlaying, audio.el.getAttribute('src')]).toEqual([null, null, false, null]);
+  });
+
+  it('forgets what the user has lost access to, and goes on with the rest', async () => {
+    await setup();
+    // The tests' user ids aren't numbers.
+    const user_id = `engine-test-${nextUser - 1}` as unknown as number;
+    engine.playPlaylist({ id: 5, name: 'Mix' }, [song(1), song(2), song(3)]);
+    audio.flush();
+    engine.enqueue(song(4), 'last');
+    vi.mocked(getTrackAccess).mockRejectedValueOnce(new TypeError('offline'));
+    await engine.recheckAccess();
+    expect(snap.queue).toHaveLength(3);
+
+    vi.mocked(getTrackAccess).mockResolvedValueOnce({ user_id, track_ids: [4] });
+    await engine.recheckAccess();
+    expect(vi.mocked(getTrackAccess).mock.lastCall).toEqual([[1, 2, 3, 4]]);
+    expect([snap.track?.id, snap.upNext, snap.queue]).toEqual([4, [], []]);
+
+    vi.mocked(getTrackAccess).mockResolvedValueOnce({ user_id, track_ids: [] });
+    await engine.recheckAccess();
+    expect([snap.track, snap.playlist, snap.isPlaying]).toEqual([null, null, false]);
   });
 
   it('shows the new name of an edited track', async () => {

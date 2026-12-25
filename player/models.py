@@ -3,6 +3,7 @@ import logging
 from django.db import models, transaction
 from django.contrib.auth.models import User
 from django.utils import timezone
+from django.db.models.functions import Greatest, Least
 from django.db.models.signals import post_delete, post_save
 from django.dispatch import receiver
 from django.conf import settings
@@ -26,6 +27,11 @@ class UserProfile(models.Model):
     # (src/lib/look.ts). Null until they first change something.
     appearance = models.JSONField(null=True, blank=True)
     background = models.ImageField(upload_to='backgrounds/', storage=background_storage, null=True, blank=True)
+    # Whether friends see what this user is listening to, and where they are in
+    # the audiobooks both can open. With a database default, so that code from
+    # before these can still create profiles.
+    share_listening = models.BooleanField(default=True, db_default=True)
+    share_progress = models.BooleanField(default=True, db_default=True)
 
     def __str__(self):
         return self.user.username
@@ -34,6 +40,35 @@ class UserProfile(models.Model):
 def create_user_profile(sender, instance, created, **kwargs):
     if created:
         UserProfile.objects.create(user=instance)
+
+
+class FriendshipQuerySet(models.QuerySet):
+    def of(self, user):
+        return self.filter(models.Q(from_user=user) | models.Q(to_user=user))
+
+    def between(self, user, other):
+        return self.filter(from_user__in=(user, other), to_user__in=(user, other))
+
+
+class Friendship(models.Model):
+    """Two users who are friends or, until the one who was asked accepts, a
+    friend request (player/friends.py)."""
+    from_user = models.ForeignKey(User, on_delete=models.CASCADE, related_name='friendships_asked')
+    to_user = models.ForeignKey(User, on_delete=models.CASCADE, related_name='friendships_received')
+    created_at = models.DateTimeField(default=timezone.now)
+    accepted_at = models.DateTimeField(null=True, blank=True)
+
+    objects = FriendshipQuerySet.as_manager()
+
+    class Meta:
+        constraints = [
+            # One row for a pair, whoever asked.
+            models.UniqueConstraint(Least('from_user', 'to_user'), Greatest('from_user', 'to_user'), name='friendship_pair'),
+            models.CheckConstraint(condition=~models.Q(from_user=models.F('to_user')), name='friendship_not_self'),
+        ]
+
+    def __str__(self):
+        return f"{self.from_user.username} {'and' if self.accepted_at else 'asked'} {self.to_user.username}"
 
 
 class TrackQuerySet(models.QuerySet):

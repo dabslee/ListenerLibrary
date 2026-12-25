@@ -33,7 +33,7 @@ from django.views.csrf import csrf_failure as django_csrf_failure
 from django.views.decorators.csrf import csrf_exempt, ensure_csrf_cookie
 from mutagen import File as MutagenFile
 
-from . import bookmarks as all_bookmarks, booknotes, epub, m4b, readalong
+from . import bookmarks as all_bookmarks, booknotes, epub, friends as friendships, m4b, readalong
 from .epub_css import storable
 from .forms import (
     PictureForm, BookmarkForm, PlaylistForm, PlaylistUploadForm, TrackForm, TrackUploadForm, TranscriptUploadForm,
@@ -43,9 +43,10 @@ from .models import (
     Bookmark, Ebook, EbookAnnotation, EbookContent, EbookReading, Playlist, PlaylistItem, PodcastProgress, Track, Transcript,
     UserPlaybackState, UserProfile, UserTrackLastPlayed, delete_file_if_unused,
 )
+from .progress import place_in_book
 from .serializers import (
     accessible_playlist_ids, accessible_track_ids, annotation_dto, bookmark_dto, ebook_dto, file_url, finite, is_finished,
-    matches, playback_state_dto, playlist_detail,
+    matches, person_dto, playback_state_dto, playlist_detail,
     playlist_ref, playlist_summary_dto, reading_dto, serialize_tracks, storage_info, storage_limit, storage_usage,
     track_dto, track_option_dto, transcript_dto, user_dto, with_playlist_stats, with_transcript_status,
 )
@@ -463,6 +464,22 @@ def appearance(request):
     return JsonResponse({'success': True})
 
 
+@api_view('PUT')
+def privacy(request):
+    """What friends see: share_listening (what the user is listening to) and
+    share_progress (where they are in audiobooks both can open). What isn't
+    sent stays."""
+    settings_sent = {name: request.data[name] for name in ('share_listening', 'share_progress') if name in request.data}
+    errors = {name: ['Expected true or false.'] for name, value in settings_sent.items() if not isinstance(value, bool)}
+    if errors or not settings_sent:
+        raise validation_error(errors or {'__all__': ['Nothing to change.']})
+    user_profile = request.user.userprofile
+    for name, value in settings_sent.items():
+        setattr(user_profile, name, value)
+    user_profile.save(update_fields=list(settings_sent))
+    return JsonResponse({'user': user_dto(request.user)})
+
+
 # --- Tracks ---
 
 @api_view('GET', 'POST')
@@ -589,17 +606,6 @@ def _playlists_to_play_in(tracks, user):
     return chosen
 
 
-def _next_chapter(book, index, positions, played):
-    """The index to go on at after finishing book[index], or None. Chapters
-    the user marked as played without playing them are skipped; ones heard
-    before are not, so a book can be listened to again."""
-    for i in range(index + 1, len(book)):
-        chapter = book[i]
-        if chapter.id in played or not is_finished(positions.get(chapter.id) or 0, chapter.duration):
-            return i
-    return None
-
-
 def _continue_listening(user):
     """What the user is part-way through, most recently played first: podcast
     episodes, and audiobooks (one entry per book, at the chapter to resume).
@@ -648,14 +654,11 @@ def _continue_listening(user):
             book = chapters[playlist.id]
             seen.update(t.id for t in book)
             index = next(i for i, t in enumerate(book) if t.id == track_id)
-            if is_finished(position, track.duration):
-                index = _next_chapter(book, index, positions, played_ids)
-                if index is None:
-                    continue
-                track = book[index]
-                saved = positions.get(track.id) or 0
-                position = 0 if is_finished(saved, track.duration) else saved
-            picks.append((track, playlist, {
+            place = place_in_book(book, index, positions, played_ids)
+            if place is None:
+                continue
+            index, position = place
+            picks.append((book[index], playlist, {
                 'chapter': index + 1,
                 'chapter_count': len(book),
                 'elapsed': finite(sum(t.duration for t in book[:index]) + position),
@@ -1044,7 +1047,8 @@ def _paged_playlists(request):
     artist: playlists holding at least one track by that artist;
     kind: playlists holding at least one track of that type;
     sort: 'last_played' (default: most recently played track first, never
-    played last), 'name' or 'last_modified'; page."""
+    played last), 'name', 'last_modified' or 'last_shared' (shared with the
+    user most recently first, their own last); page."""
     user = request.user
     queryset = Playlist.objects.accessible_by(user)
 
@@ -1076,6 +1080,11 @@ def _paged_playlists(request):
         queryset = queryset.order_by(Lower('name'), 'id')
     elif sort == 'last_modified':
         queryset = queryset.order_by('-updated_at', '-id')
+    elif sort == 'last_shared':
+        shares = Playlist.accessors.through.objects.filter(user=user, playlist=models.OuterRef('pk'))
+        queryset = queryset.annotate(share_id=models.Subquery(shares.values('id'))).order_by(
+            models.F('share_id').desc(nulls_last=True), '-id',
+        )
     else:
         queryset = queryset.order_by(
             models.F('user_last_played').desc(nulls_last=True), Lower('name'), 'id'
@@ -1372,6 +1381,89 @@ def remove_playlist_track(request, playlist_id, track_id):
     item.delete()
     playlist.touch()
     return JsonResponse({'status': 'success', 'message': 'Track removed from playlist.'})
+
+
+# --- Friends (player/friends.py) and the playlists they share ---
+
+@api_view('GET')
+def friends(request):
+    """The user's friends, with what they are listening to, and the requests
+    that wait for an answer, newest first."""
+    friend_dtos, incoming, outgoing = friendships.overview(request.user)
+    return JsonResponse({'friends': friend_dtos, 'incoming': incoming, 'outgoing': outgoing})
+
+
+@api_view('POST')
+def friend_requests(request):
+    """Ask someone, by username, to be friends. Asking who has already asked
+    the user accepts that."""
+    username = request.data.get('username')
+    username = username.strip() if isinstance(username, str) else ''
+    if not username:
+        raise validation_error({'username': ['Enter a username.']})
+    try:
+        other, accepted = friendships.ask(request.user, username)
+    except friendships.CannotAsk as e:
+        raise validation_error({'username': [str(e)]})
+    return JsonResponse({'status': 'accepted' if accepted else 'requested', 'username': other.username}, status=201)
+
+
+@api_view('POST', 'DELETE')
+def friend_request(request, request_id):
+    """Accept a request (POST: only who was asked), or decline or withdraw it."""
+    done = (friendships.accept if request.method == 'POST' else friendships.drop_request)(request.user, request_id)
+    if not done:
+        raise ApiError(404, 'This friend request is no longer there.')
+    return JsonResponse({'status': 'success'})
+
+
+@api_view('DELETE')
+def friend(request, user_id):
+    """End a friendship. The playlists the two shared with each other are unshared."""
+    if not friendships.end(request.user, user_id):
+        raise Http404
+    return JsonResponse({'status': 'success'})
+
+
+@api_view('GET')
+def playlist_shares(request, playlist_id):
+    """Who the owner can share a playlist with (their friends) and who has it.
+    The admin can give it to others, too."""
+    playlist = _owned_playlist(request, playlist_id)
+    having = {person.id: person for person in playlist.accessors.select_related('userprofile')}
+    having.pop(request.user.id, None)
+    people = {person.id: person for person in friendships.friends_of(request.user)}
+    return JsonResponse({'people': [
+        {**person_dto(person), 'is_friend': person.id in people, 'has_access': person.id in having}
+        for person in sorted({**having, **people}.values(), key=lambda p: (p.username.lower(), p.id))
+    ]})
+
+
+@api_view('GET')
+def playlist_friends(request, playlist_id):
+    """Where the user's friends who can open this audiobook are in it. Empty
+    for other playlists."""
+    playlist = get_object_or_404(Playlist.objects.accessible_by(request.user), pk=playlist_id)
+    return JsonResponse({'people': friendships.places_in_book(request.user, playlist)})
+
+
+@api_view('PUT', 'DELETE')
+def playlist_share(request, playlist_id, user_id):
+    """Share a playlist with a friend, or stop. Someone it is shared with can
+    remove themselves, too."""
+    user = request.user
+    if request.method == 'DELETE' and user_id == user.id:
+        mine = Playlist.accessors.through.objects.filter(user=user, playlist=playlist_id)
+        if not mine.delete()[0]:
+            raise Http404
+        return JsonResponse({'status': 'success'})
+
+    playlist = _owned_playlist(request, playlist_id)
+    if request.method == 'DELETE':
+        playlist.accessors.remove(user_id)
+    elif not friendships.share(user, user_id, playlist):
+        raise ApiError(400, 'You can only share with friends.')
+    return JsonResponse({'status': 'success'})
 
 
 # --- Books to read along in (player/readalong.py) ---

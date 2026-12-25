@@ -81,7 +81,14 @@ def user_dto(user):
         'avatar_url': avatar_url(user),
         'appearance': profile.appearance if profile else None,
         'background_url': file_url(profile.background) if profile else None,
+        'share_listening': profile.share_listening if profile else True,
+        'share_progress': profile.share_progress if profile else True,
     }
+
+
+def person_dto(user):
+    """What other people see of a user."""
+    return {'id': user.id, 'username': user.username, 'avatar_url': avatar_url(user)}
 
 
 def playlist_ref(playlist):

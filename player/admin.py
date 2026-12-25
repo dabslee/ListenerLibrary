@@ -2,7 +2,7 @@ from django.contrib import admin
 from .models import (
     UserProfile, Track, UserPlaybackState, PodcastProgress, Bookmark,
     Transcript, UserTrackLastPlayed, Playlist, PlaylistItem, Ebook,
-    EbookAnnotation, EbookReading,
+    EbookAnnotation, EbookReading, Friendship,
 )
 
 
@@ -56,6 +56,14 @@ class EbookReadingAdmin(admin.ModelAdmin):
     list_display = ('user', 'ebook', 'sentence')
     list_select_related = ('user', 'ebook__playlist')
     raw_id_fields = ('user', 'ebook')
+
+
+@admin.register(Friendship)
+class FriendshipAdmin(admin.ModelAdmin):
+    list_display = ('from_user', 'to_user', 'created_at', 'accepted_at')
+    list_select_related = ('from_user', 'to_user')
+    search_fields = ('from_user__username', 'to_user__username')
+    raw_id_fields = ('from_user', 'to_user')
 
 
 admin.site.register(Track)

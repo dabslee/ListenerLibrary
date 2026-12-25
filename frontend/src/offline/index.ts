@@ -61,25 +61,12 @@ async function cacheIcon(url: string): Promise<void> {
 
 const ACCESS_REFRESH_MS = 60_000;
 
-/** The most ids one request may ask about. */
-const ACCESS_BATCH = 5000;
-
-async function getAccess(ids: number[]) {
-  const answer = await getTrackAccess(ids.slice(0, ACCESS_BATCH));
-  if (ids.length > ACCESS_BATCH) {
-    const rest = await getAccess(ids.slice(ACCESS_BATCH));
-    if (rest.user_id !== answer.user_id) throw new Error('Someone else signed in');
-    answer.track_ids.push(...rest.track_ids);
-  }
-  return answer;
-}
-
 const store: OfflineStore = createOfflineStore({
   db,
   fetch: (input, init) => fetch(input, init),
   channel: typeof BroadcastChannel !== 'undefined' ? new BroadcastChannel(CHANNEL_NAME) : null,
   cacheIcon,
-  getAccess,
+  getAccess: (ids) => getTrackAccess(ids),
   now: () => Date.now(),
 });
 
@@ -129,6 +116,9 @@ export function useOfflineSnapshot(): OfflineSnapshot {
 
 /** Bring the copies saved on this device in line with what the server says about these tracks. */
 export const updateSavedTracks = (tracks: readonly PlayableTrack[]): Promise<void> => store.updateSaved(tracks.map(toDownloadTrack));
+
+/** The user may have lost access to some of them just now. */
+export const recheckSavedTracks = (): void => void store.checkAccess();
 
 /** A track that was deleted: nothing could remove its saved copy later. */
 export const dropSavedTrack = (id: number): Promise<void> => store.removeTrack(id);

@@ -148,6 +148,8 @@ export interface PlayerApi {
   refreshPlaylist(playlistId: number): Promise<void>;
   /** Tell the player a track was deleted. */
   forgetTrack(trackId: number): void;
+  /** The user may have lost access to tracks just now: forget those. */
+  recheckAccess(): Promise<void>;
   removeFromUpNext(index: number): void;
   clearUpNext(): void;
   /** Mark a podcast episode or chapter as played (or not started). */
@@ -192,6 +194,7 @@ export type PlayerActions = Pick<
   | 'syncTrack'
   | 'refreshPlaylist'
   | 'forgetTrack'
+  | 'recheckAccess'
   | 'clearUpNext'
   | 'markPlayed'
 >;

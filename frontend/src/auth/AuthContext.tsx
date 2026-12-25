@@ -80,11 +80,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [offline, setOffline] = useState(false);
   const [ended, setEnded] = useState<AuthState['ended']>(null);
   const signedIn = useRef(false);
+  const latest = useRef(user);
   useEffect(() => {
     signedIn.current = !!user;
+    latest.current = user;
   }, [user]);
 
+  /** Counts the changes, to tell whether an answer is from before one. */
+  const changes = useRef(0);
   const applyUser = useCallback((u: User | null) => {
+    changes.current++;
     setUser(u);
     writeCachedUser(u);
   }, []);
@@ -163,14 +168,21 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (user === undefined) return;
     const onStorage = (e: StorageEvent) => {
-      if (e.key === CACHED_USER_KEY && readCachedUser()?.id !== userId) void refresh();
+      if (e.key !== CACHED_USER_KEY) return;
+      const cached = readCachedUser();
+      if (cached?.id !== userId) void refresh();
+      else if (cached) {
+        // Changed in the other tab's settings.
+        changes.current++;
+        setUser(cached);
+      }
     };
     window.addEventListener('storage', onStorage);
     return () => window.removeEventListener('storage', onStorage);
   }, [user, userId, refresh]);
 
-  // An app left open picks up a look changed on another device when the user
-  // comes back to it.
+  // An app left open picks up a look or privacy settings changed on another
+  // device when the user comes back to it.
   useEffect(() => {
     if (userId === undefined) return;
     let last = Date.now();
@@ -178,17 +190,24 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       if (document.visibilityState !== 'visible' || Date.now() - last < LOOK_REFRESH_MS) return;
       last = Date.now();
       const since = lookVersion();
+      const before = changes.current;
       endpoints
         .getSession()
         .then((s) => {
-          if (s.user?.id === userId) syncLook(s.user, since);
-          else applySession(s.user, since);
+          if (s.user?.id !== userId) {
+            applySession(s.user, since);
+            return;
+          }
+          syncLook(s.user, since);
+          const known = latest.current;
+          const changed = known && s.user && (s.user.share_listening !== known.share_listening || s.user.share_progress !== known.share_progress);
+          if (changed && before === changes.current) applyUser(s.user);
         })
         .catch(() => {});
     };
     document.addEventListener('visibilitychange', onVisible);
     return () => document.removeEventListener('visibilitychange', onVisible);
-  }, [userId, applySession]);
+  }, [userId, applySession, applyUser]);
 
   const value = useMemo<AuthState>(
     () => ({

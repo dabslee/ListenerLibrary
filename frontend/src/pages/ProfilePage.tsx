@@ -1,10 +1,10 @@
-// Settings: the user's picture, a way to the Appearance page, this device's
-// name for playback handoff, and the user's storage usage.
+// Settings: the user's picture, a way to the Appearance page, what friends see,
+// this device's name for playback handoff, and the user's storage usage.
 
 import { useEffect, useRef, useState, type ChangeEvent, type FormEvent, type ReactNode } from 'react';
 import { Link } from 'react-router';
 import { ApiError } from '../api/client';
-import { deleteAvatar, getProfile, uploadAvatar } from '../api/endpoints';
+import { deleteAvatar, getProfile, putPrivacy, uploadAvatar } from '../api/endpoints';
 import type { ProfileInfo, User } from '../api/types';
 import { useAuth } from '../auth/AuthContext';
 import Avatar from '../components/Avatar';
@@ -60,7 +60,7 @@ function ProfileSection({ user }: { user: User }) {
             </button>
           )}
         </div>
-        <div className="form-text">Visible to people you share playlists with.</div>
+        <div className="form-text">Visible to your friends and to people you send a friend request.</div>
       </div>
     </section>
   );
@@ -75,6 +75,55 @@ function AppearanceLink() {
       </div>
       <i className="fas fa-chevron-right text-muted" aria-hidden="true"></i>
     </Link>
+  );
+}
+
+const PRIVACY = [
+  { name: 'share_listening', label: "Show friends what I'm listening to" },
+  { name: 'share_progress', label: 'Show friends where I am in audiobooks we share' },
+] as const;
+
+function PrivacySection({ user }: { user: User }) {
+  const { updateUser } = useAuth();
+  const toast = useToast();
+  /** What was just picked, until the server has it. */
+  const [picked, setPicked] = useState<{ name: string; on: boolean } | null>(null);
+
+  const change = async (name: (typeof PRIVACY)[number]['name'], on: boolean) => {
+    if (picked) return;
+    setPicked({ name, on });
+    try {
+      updateUser((await putPrivacy({ [name]: on })).user);
+    } catch (err) {
+      toast(err instanceof ApiError ? err.message : "Couldn't reach the server. Nothing was changed.", 'error');
+    } finally {
+      setPicked(null);
+    }
+  };
+
+  return (
+    <section className="panel">
+      <h2>Privacy</h2>
+      {PRIVACY.map(({ name, label }) => (
+        <div key={name} className="setting-row">
+          <label htmlFor={name}>{label}</label>
+          <div className="form-check form-switch">
+            <input
+              id={name}
+              type="checkbox"
+              role="switch"
+              className="form-check-input"
+              checked={picked?.name === name ? picked.on : (user[name] ?? true)}
+              aria-describedby="privacy-help"
+              onChange={(e) => void change(name, e.target.checked)}
+            />
+          </div>
+        </div>
+      ))}
+      <div id="privacy-help" className="form-text">
+        When one is off, friends see "Private" there.
+      </div>
+    </section>
   );
 }
 
@@ -183,6 +232,7 @@ export default function ProfilePage() {
       </div>
       {user && <ProfileSection user={user} />}
       <AppearanceLink />
+      {user && <PrivacySection user={user} />}
       <DeviceSection />
       <StorageSection />
     </div>

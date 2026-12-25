@@ -20,6 +20,7 @@ api_patterns = [
     path('api/profile/avatar/', api.avatar, name='api_avatar'),
     path('api/profile/background/', api.background, name='api_background'),
     path('api/profile/appearance/', api.appearance, name='api_appearance'),
+    path('api/profile/privacy/', api.privacy, name='api_privacy'),
     path('api/library/', api.library, name='api_library'),
     path('api/home/', api.home, name='api_home'),
     path('api/transcripts/', api.transcripts, name='api_transcripts'),
@@ -32,6 +33,15 @@ api_patterns = [
     path('api/playlists/<int:playlist_id>/tracks/', api.toggle_playlist_track, name='api_toggle_playlist_track'),
     path('api/playlists/<int:playlist_id>/tracks/<int:track_id>/', api.remove_playlist_track,
          name='api_remove_playlist_track'),
+
+    path('api/playlists/<int:playlist_id>/shares/', api.playlist_shares, name='api_playlist_shares'),
+    path('api/playlists/<int:playlist_id>/shares/<int:user_id>/', api.playlist_share, name='api_playlist_share'),
+    path('api/playlists/<int:playlist_id>/friends/', api.playlist_friends, name='api_playlist_friends'),
+
+    path('api/friends/', api.friends, name='api_friends'),
+    path('api/friends/requests/', api.friend_requests, name='api_friend_requests'),
+    path('api/friends/requests/<int:request_id>/', api.friend_request, name='api_friend_request'),
+    path('api/friends/<int:user_id>/', api.friend, name='api_friend'),
 
     path('api/playlists/<int:playlist_id>/ebook/', api.playlist_ebook, name='api_playlist_ebook'),
     path('api/playlists/<int:playlist_id>/ebook/transcribe/', api.transcribe_for_ebook, name='api_ebook_transcribe'),

@@ -56,9 +56,10 @@ working:
 | `/playlists/upload/` | Upload a folder of tracks as a playlist |
 | `/playlists/:id/` | Playlist detail |
 | `/playlists/:id/edit/` | Edit playlist |
+| `/friends/` | Friends, what they are listening to, friend requests, and the playlists shared with the user |
 | `/downloads/` | Offline downloads |
 | `/appearance/` | Theme, accent color, background, corners, buttons and font |
-| `/profile/` | Settings: profile picture, this device's name, storage |
+| `/profile/` | Settings: profile picture, privacy, this device's name, storage |
 | `/login/` | Login (`/accounts/login/` redirects here) |
 | `/register/` | Register |
 
@@ -105,6 +106,42 @@ interface User {
   avatar_url: string | null;
   background_url: string | null; // the picture behind the pages
   appearance: object | null;     // the look, as lib/look.ts saves it
+  share_listening: boolean;      // friends see what the user listens to
+  share_progress: boolean;       // friends see where they are in audiobooks both can open
+}
+
+// What others see of a user.
+interface Person {
+  id: number;
+  username: string;
+  avatar_url: string | null;
+}
+
+interface Friend extends Person {
+  status: 'listening' | 'idle' | 'private';
+  listening: {
+    name: string;
+    artist: string | null;
+    type: TrackType;
+    book: string | null;         // the audiobook a chapter is from
+    image_url: string | null;
+    playlist_id: number | null;  // only when the user can open that playlist
+  } | null;
+}
+
+// Where a friend is in an audiobook.
+interface BookPlace extends Person {
+  status: 'started' | 'finished' | 'not_started' | 'private';
+  chapter: number | null;        // from 1; only when started
+  chapter_count: number;
+  elapsed: number;               // seconds into the whole book
+  duration: number;
+}
+
+interface FriendRequest {
+  id: number;
+  user: Person;                  // the other one; without a picture when the user asked
+  created_at: string;
 }
 
 interface Track {
@@ -231,7 +268,28 @@ interface StorageInfo { usage: number; limit: number; percentage: number; }
 | `DELETE /api/profile/avatar/` | | `{user: User}` |
 | `POST`, `DELETE /api/profile/background/` | as for the avatar, but kept larger | `{user: User}` |
 | `PUT /api/profile/appearance/` | `{appearance}`: the options that changed; the others stay | `{success: true}` |
+| `PUT /api/profile/privacy/` | `{share_listening?: bool, share_progress?: bool}` | `{user: User}` |
 | `GET /api/profile/` | | `{user: User, storage: StorageInfo, track_count, playlist_count}` |
+
+### Friends
+
+| Method + path | Body | Response |
+|---|---|---|
+| `GET /api/friends/` | | `{friends: Friend[], incoming: FriendRequest[], outgoing: FriendRequest[]}` |
+| `POST /api/friends/requests/` | `{username}` | `201 {status: 'requested' \| 'accepted', username}`: `accepted` when they had asked the user already; `400` with the reason in `errors.username` |
+| `POST /api/friends/requests/<id>/` | | `{status: 'success'}`; accepts a request to the user, `404` when it is gone |
+| `DELETE /api/friends/requests/<id>/` | | `{status: 'success'}`; declines a request to the user, or withdraws their own |
+| `DELETE /api/friends/<user id>/` | | `{status: 'success'}`; ends the friendship and unshares the playlists the two shared with each other |
+
+A username matches exactly, or in other capitals if only one user has it.
+`listening` comes from the playback state (below): a friend is listening when
+it says so and was updated in the last 60 seconds. The page asks every 10
+seconds, the rest of the app every minute (for the number of requests in the
+menu), and neither while the app is hidden (`src/friends/FriendsContext.tsx`).
+
+A friend's place in a book is where "Resume" would take them
+(`player/progress.py`, as for the home page): the chapter played last or, when
+that is finished, the next one.
 
 ### Tracks
 
@@ -289,7 +347,7 @@ the old views, plus:
 | Method + path | Body / query | Response |
 |---|---|---|
 | `GET /api/playlists/` | | `PlaylistSummary[]` (owned or shared with me) |
-| `GET /api/playlists/?page=N` | `&search=&owner=mine\|shared&artist=&kind=song\|podcast\|audiobook&sort=last_played\|name\|last_modified&per_page=` (10 per page, at most 60) | `Paginated<PlaylistSummary>` |
+| `GET /api/playlists/?page=N` | `&search=&owner=mine\|shared&artist=&kind=song\|podcast\|audiobook&sort=last_played\|name\|last_modified\|last_shared&per_page=` (10 per page, at most 60) | `Paginated<PlaylistSummary>` |
 | `POST /api/playlists/` | multipart `name, image?, tracks` (repeated track ids) | `201 {playlist: PlaylistSummary}` |
 | `POST /api/playlists/upload/` | multipart `name, artist?, image?, default_track_type, default_track_icon?, tracks, ebook?` (repeated audio files; an `.m4b` becomes one track per chapter) | `201 {playlist: PlaylistSummary}` |
 | `GET /api/playlists/<id>/` | `?search=` | `PlaylistDetail` |
@@ -298,6 +356,10 @@ the old views, plus:
 | `POST /api/playlists/<id>/reorder/` | `{track_ids: number[]}` | `{status: 'success'}` |
 | `POST /api/playlists/<id>/tracks/` | `{track_id, action?: 'add'\|'remove'}`; without `action` it toggles | `{status, action: 'added'\|'removed', message}` |
 | `DELETE /api/playlists/<id>/tracks/<track_id>/` | | `{status, message}` |
+| `GET /api/playlists/<id>/shares/` | | `{people: (Person & {is_friend, has_access})[]}` (owner only): their friends, and anyone else the admin gave access |
+| `GET /api/playlists/<id>/friends/` | | `{people: BookPlace[]}`: where the user's friends who can open this audiobook are in it, playing or not, furthest first. `[]` for a playlist that isn't all audiobook chapters |
+| `PUT /api/playlists/<id>/shares/<user id>/` | | `{status: 'success'}` (owner only); `400` when that user isn't a friend |
+| `DELETE /api/playlists/<id>/shares/<user id>/` | | `{status: 'success'}` (the owner, or that user themselves) |
 
 `tracks` and `track_ids` take at most 5000 ids (`400` above that), and a
 playlist upload at most 500 files.
@@ -612,8 +674,8 @@ As in the template version, except for who sees the downloads:
   requests are network-first with the cached shell as fallback, so every
   SPA route opens offline. GET `/api/` responses are network-first with a
   cache fallback, so the last-seen library and playlists show offline
-  (`/api/session/`, `/api/playback/`, auth and search requests are never
-  cached).
+  (`/api/session/`, `/api/playback/`, `/api/friends/`, a playlist's shares
+  and friends, auth and search requests are never cached).
 - Network-first requests (navigations, cached API reads, unhashed static
   files) give the network 4 s; then the cached copy is served if there is
   one, and a late API answer still refreshes the cache. With nothing cached

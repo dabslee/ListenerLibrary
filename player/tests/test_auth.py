@@ -67,9 +67,9 @@ class AuthTests(ApiTestCase):
     def test_login_and_session(self):
         response = self.post_json('/api/auth/login/', {'username': 'listener', 'password': 'secret-pass-123'})
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.json(), {'user': {'id': self.user.id, 'username': 'listener', 'avatar_url': None, 'appearance': None, 'background_url': None}})
+        self.assertEqual(response.json(), {'user': {'id': self.user.id, 'username': 'listener', 'avatar_url': None, 'appearance': None, 'background_url': None, 'share_listening': True, 'share_progress': True}})
         session = self.client.get('/api/session/').json()
-        self.assertEqual(session, {'authenticated': True, 'user': {'id': self.user.id, 'username': 'listener', 'avatar_url': None, 'appearance': None, 'background_url': None}})
+        self.assertEqual(session, {'authenticated': True, 'user': {'id': self.user.id, 'username': 'listener', 'avatar_url': None, 'appearance': None, 'background_url': None, 'share_listening': True, 'share_progress': True}})
 
     def test_bad_credentials(self):
         response = self.post_json('/api/auth/login/', {'username': 'listener', 'password': 'wrong'})
@@ -101,7 +101,7 @@ class RegisterTests(ApiTestCase):
         response = self.register()
         self.assertEqual(response.status_code, 200)
         user = User.objects.get(username='newbie')
-        self.assertEqual(response.json(), {'user': {'id': user.id, 'username': 'newbie', 'avatar_url': None, 'appearance': None, 'background_url': None}})
+        self.assertEqual(response.json(), {'user': {'id': user.id, 'username': 'newbie', 'avatar_url': None, 'appearance': None, 'background_url': None, 'share_listening': True, 'share_progress': True}})
         self.assertTrue(UserProfile.objects.filter(user=user).exists())
         self.assertTrue(self.client.get('/api/session/').json()['authenticated'])
 

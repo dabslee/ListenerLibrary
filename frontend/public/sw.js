@@ -62,9 +62,12 @@ const SESSION_PATH = '/api/session/';
 //                   that and could report a stale login.
 //   /api/playback/  live cross-device sync state; a stale copy would make the
 //                   player adopt an old position.
+//   /api/friends/, a playlist's shares/ and friends/   who listens to what
+//                   now, who has access and where they are in a book: wrong
+//                   rather than useful when old.
 //   /api/transcripts/search/ and ?search= lists: one entry per keystroke,
 //                   useless offline.
-const API_NO_CACHE_RE = /^\/api\/(session|playback|update_playback_state|auth)\/|^\/api\/transcripts\/search\//;
+const API_NO_CACHE_RE = /^\/api\/(session|playback|update_playback_state|auth|friends)\/|^\/api\/transcripts\/search\/|^\/api\/playlists\/\d+\/(shares|friends)\//;
 
 // Navigations Django answers itself: its own pages (/admin/, password change
 // under /accounts/) and file downloads. Never answer them with the SPA shell.

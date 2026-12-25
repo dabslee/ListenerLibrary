@@ -249,6 +249,63 @@ export interface User {
   /** How the app looks for them (lib/look.ts); null until it was first saved. */
   appearance?: Record<string, unknown> | null;
   background_url?: string | null;
+  /** Whether friends see what they listen to; missing from a user cached before friends. */
+  share_listening?: boolean;
+  /** Whether friends see where they are in the audiobooks both can open. */
+  share_progress?: boolean;
+}
+
+/** What others see of a user. */
+export interface Person {
+  id: number;
+  username: string;
+  avatar_url: string | null;
+}
+
+export interface Friend extends Person {
+  /** private: they chose not to show it. */
+  status: 'listening' | 'idle' | 'private';
+  listening: {
+    name: string;
+    artist: string | null;
+    type: TrackType;
+    /** The audiobook a chapter is from. */
+    book: string | null;
+    image_url: string | null;
+    /** The playlist it plays in, when the user can open that. */
+    playlist_id: number | null;
+  } | null;
+}
+
+export interface FriendRequest {
+  id: number;
+  /** The other one: who asked, or who was asked (then without a picture). */
+  user: Person;
+  created_at: string;
+}
+
+export interface FriendsInfo {
+  friends: Friend[];
+  incoming: FriendRequest[];
+  outgoing: FriendRequest[];
+}
+
+/** Where a friend is in an audiobook. */
+export interface BookPlace extends Person {
+  /** private: they chose not to show it. */
+  status: 'started' | 'finished' | 'not_started' | 'private';
+  /** From 1; only when started. */
+  chapter: number | null;
+  chapter_count: number;
+  /** Seconds into the whole book. */
+  elapsed: number;
+  duration: number;
+}
+
+/** A friend, or someone else the admin gave access, in a playlist's sharing. */
+export interface SharePerson extends Person {
+  is_friend: boolean;
+  has_access: boolean;
 }
 
 export interface SessionInfo {

@@ -8,7 +8,7 @@
 // always see the latest values.
 
 import { ApiError } from '../api/client';
-import { getPlayback, getPlaylist, postPlayback } from '../api/endpoints';
+import { getPlayback, getPlaylist, getTrackAccess, postPlayback } from '../api/endpoints';
 import type { PlaybackResponse, PlaybackState, PlaybackUpdate, PlaybackUpdateResponse, PlaylistRef } from '../api/types';
 import type { ToastKind } from '../components/Toasts';
 import { shuffleArray } from '../lib/format';
@@ -479,6 +479,27 @@ export class PlayerEngine {
     this.update({ track: null });
     if (L.canGoNext(this.snap)) this.goNext(isPlaying);
     else this.unload();
+  };
+
+  /**
+   * The user may have lost access to tracks just now (they left a shared
+   * playlist, or ended a friendship): forget those, the current one last.
+   */
+  recheckAccess = async (): Promise<void> => {
+    const { userId } = this;
+    const listed = () => [...this.q.original, ...this.snap.upNext, ...(this.snap.track ? [this.snap.track] : [])];
+    const ids = [...new Set(listed().map((t) => t.id))];
+    if (!userId || !ids.length) return;
+    try {
+      const { user_id, track_ids } = await getTrackAccess(ids);
+      if (userId !== this.userId || String(user_id) !== String(userId)) return;
+      const allowed = new Set(track_ids);
+      const current = this.snap.track?.id;
+      const lost = ids.filter((id) => !allowed.has(id)).sort((a, b) => Number(a === current) - Number(b === current));
+      lost.forEach(this.forgetTrack);
+    } catch {
+      /* offline: they fail when they are played */
+    }
   };
 
   private renewCurrent(current: PlayableTrack | undefined): void {

@@ -6,6 +6,7 @@ import { Link, NavLink, useLocation } from 'react-router';
 import { listPlaylistsPage } from '../../api/endpoints';
 import type { PlaylistSummary } from '../../api/types';
 import { useAuth } from '../../auth/AuthContext';
+import { RequestCount, useFriends } from '../../friends/FriendsContext';
 import { useMediaQuery } from '../../lib/useMediaQuery';
 import { usePlayer } from '../../player/context';
 import { useAppModals } from '../AppModals';
@@ -14,7 +15,7 @@ import AccountMenu from './AccountMenu';
 import Brand from './Brand';
 import SidebarResizer from './SidebarResizer';
 import SleepChip from './SleepChip';
-import { DOWNLOADS, HOME, PLAYLISTS, SEARCH, TRACKS, TRANSCRIPTS, type NavItem } from './nav';
+import { DOWNLOADS, FRIENDS, HOME, PLAYLISTS, SEARCH, TRACKS, TRANSCRIPTS, type NavItem } from './nav';
 
 /** Uploading and editing a track belong to Tracks, whatever their addresses. */
 const navClass =
@@ -28,6 +29,7 @@ function SideLink({ item }: { item: NavItem }) {
     <NavLink to={item.to} end={item.end} className={navClass('side-link', item, pathname)}>
       <i className={`fas ${item.icon}`} aria-hidden="true"></i>
       {item.label}
+      {item === FRIENDS && <RequestCount className="ms-auto" />}
     </NavLink>
   );
 }
@@ -38,6 +40,12 @@ function RecentPlaylists() {
   const { playlist } = usePlayer();
   const { pathname } = useLocation();
   const [recent, setRecent] = useState<PlaylistSummary[]>([]);
+  // Their playlists come and go with them. The first answer is no change.
+  const friends = useFriends().info?.friends.map((f) => f.id).sort((a, b) => a - b).join();
+  const [known, setKnown] = useState({ friends, changes: 0 });
+  if (friends !== undefined && friends !== known.friends) {
+    setKnown({ friends, changes: known.friends === undefined ? 0 : known.changes + 1 });
+  }
   // Refreshed when another playlist starts, and on the pages that change them.
   const loaded = useRef(false);
   const editing = /^\/playlists\/$|^\/upload/.test(pathname);
@@ -60,7 +68,7 @@ function RecentPlaylists() {
       clearTimeout(timer);
       controller.abort();
     };
-  }, [user, playlist?.id, editing]);
+  }, [user, playlist?.id, editing, known.changes]);
 
   if (!recent.length) return null;
   return (
@@ -89,7 +97,7 @@ export function Sidebar() {
     <div className="sidebar">
       <Brand />
       <nav className="side-nav" aria-label="Main">
-        {[HOME, SEARCH, PLAYLISTS, TRACKS, DOWNLOADS, TRANSCRIPTS].map((item) => (
+        {[HOME, SEARCH, PLAYLISTS, TRACKS, FRIENDS, DOWNLOADS, TRANSCRIPTS].map((item) => (
           <SideLink key={item.to} item={item} />
         ))}
         <button type="button" className="side-link" onClick={openBookmarks}>

@@ -100,6 +100,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       syncTrack: engine.syncTrack,
       refreshPlaylist: engine.refreshPlaylist,
       forgetTrack: engine.forgetTrack,
+      recheckAccess: engine.recheckAccess,
       removeFromUpNext: engine.removeFromUpNext,
       clearUpNext: engine.clearUpNext,
       markPlayed: engine.markPlayed,
