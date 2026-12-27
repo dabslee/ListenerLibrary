@@ -4,6 +4,7 @@ import { Dropdown } from 'react-bootstrap';
 import { Link, useNavigate } from 'react-router';
 import { useAuth } from '../../auth/AuthContext';
 import { RequestCount } from '../../friends/FriendsContext';
+import { useSharedSessions } from '../../sessions/context';
 import Avatar from '../Avatar';
 import { useAppModals } from '../AppModals';
 import { useToast } from '../Toasts';
@@ -11,13 +12,15 @@ import { FRIENDS, TRANSCRIPTS } from './nav';
 
 export default function AccountMenu({ compact = false }: { compact?: boolean }) {
   const { user, logout } = useAuth();
-  const { openSleepTimer, openBookmarks } = useAppModals();
+  const { openSleepTimer, openBookmarks, openSession } = useAppModals();
+  const { quit } = useSharedSessions();
   const toast = useToast();
   const navigate = useNavigate();
   if (!user) return null;
 
   const handleLogout = async () => {
     try {
+      await quit();
       await logout();
     } catch {
       // AuthContext has already logged this device out, and ends the session
@@ -34,7 +37,7 @@ export default function AccountMenu({ compact = false }: { compact?: boolean }) 
       <Dropdown.Toggle as="button" type="button" className="account-toggle" bsPrefix="account-menu">
         <span className="visually-hidden">Account: </span>
         <span className="position-relative">
-          <Avatar name={user.username} url={user.avatar_url} />
+          <Avatar name={user.username} url={user.avatar_url} color={user.avatar_color} />
           {/* The sidebar has it on Friends. */}
           {compact && <RequestCount className="on-avatar" />}
         </span>
@@ -49,6 +52,9 @@ export default function AccountMenu({ compact = false }: { compact?: boolean }) 
             <RequestCount className="ms-auto" />
           </Dropdown.Item>
         )}
+        <Dropdown.Item as="button" type="button" onClick={openSession}>
+          <i className="fas fa-headphones" aria-hidden="true"></i>Shared session
+        </Dropdown.Item>
         <Dropdown.Item as="button" type="button" onClick={openSleepTimer}>
           <i className="fas fa-moon" aria-hidden="true"></i>Sleep timer
         </Dropdown.Item>

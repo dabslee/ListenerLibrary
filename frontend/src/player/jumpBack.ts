@@ -24,6 +24,13 @@ export interface JumpBackOffer {
 
 let offer: JumpBackOffer | null = null;
 const listeners = new Set<() => void>();
+/** Set while the audio isn't the listener's to move: in someone's shared session. */
+let audioLocked = false;
+
+export function lockAudioJumps(locked: boolean): void {
+  audioLocked = locked;
+  if (locked) endJumpBack('audio');
+}
 
 function change(next: JumpBackOffer | null) {
   if (next === offer) return;
@@ -58,6 +65,7 @@ interface AudioPlace {
 
 /** Before the audio goes from one place to another: offer the way back, unless it isn't far. */
 export function offerAudioJumpBack(from: AudioPlace, to: AudioPlace): void {
+  if (audioLocked) return;
   // Five seconds with the arrow keys can come out as a hair more.
   if (from.trackId !== to.trackId || Math.abs(to.position - from.position) > MIN_JUMP_S + 0.01) {
     offerJumpBack({ kind: 'audio', trackId: from.trackId, position: from.position });

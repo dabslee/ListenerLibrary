@@ -3,6 +3,7 @@
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { usePlayer } from '../player/context';
+import { useGuest } from '../sessions/context';
 import { RemoteDeviceNote, SleepButton, SpeedSelect, Transport } from '../player/Controls';
 
 export type PanelName = 'contents' | 'search' | 'notebook' | 'settings';
@@ -200,6 +201,8 @@ export function AudioButtons({ onBack, onPlayHere }: { onBack?: () => void; onPl
 
 export function ReaderFooter({ info, percent, onNextInfo, children }: { info: string; percent: number | null; onNextInfo: () => void; children?: ReactNode }) {
   const { currentTrack, isPlaying, togglePlay } = usePlayer();
+  // Only for going on when the browser stopped the sound of a shared session.
+  const waits = useGuest()?.blocked;
   return (
     <div className="reader-footer">
       <button
@@ -207,7 +210,7 @@ export function ReaderFooter({ info, percent, onNextInfo, children }: { info: st
         className="icon-btn icon-btn-sm"
         title={isPlaying ? 'Pause' : 'Play'}
         aria-label={isPlaying ? 'Pause' : 'Play'}
-        disabled={!currentTrack}
+        disabled={!currentTrack || waits === false}
         // After a click with the mouse Space goes on playing and pausing, rather than pressing this.
         onClick={(e) => {
           togglePlay();

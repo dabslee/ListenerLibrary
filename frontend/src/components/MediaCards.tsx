@@ -5,7 +5,7 @@ import { Link } from 'react-router';
 import type { ContinueItem, PlaylistSummary, Track } from '../api/types';
 import { formatLong } from '../lib/format';
 import { countLabel, isSpoken, kindLabel } from '../lib/media';
-import { usePlayer, usePlayerTime, type PlayableTrack } from '../player/context';
+import { useOwnPlayer, useOwnPlayerTime, usePlayer, usePlayerActions, type PlayableTrack } from '../player/context';
 import { usePlaylistPlayback } from '../player/usePlaylistPlayback';
 import CoverArt from './CoverArt';
 import { Meter } from './PageParts';
@@ -90,7 +90,7 @@ function ContinueProgress({ item, position }: { item: ContinueItem; position: nu
 }
 
 function LiveContinueProgress({ item }: { item: ContinueItem }) {
-  return <ContinueProgress item={item} position={usePlayerTime().position} />;
+  return <ContinueProgress item={item} position={useOwnPlayerTime().position} />;
 }
 
 /** The same book at the chapter in the player, which moves on while the page is open. */
@@ -102,9 +102,11 @@ function atChapter(item: ContinueItem, queue: readonly PlayableTrack[], index: n
 
 /** Something part-way through: one tap carries on. */
 export function ContinueCard({ item: saved }: { item: ContinueItem }) {
-  const { currentTrack, isPlaying, ended, getPodcastPosition, toggleIfCurrent, playTrack, queue, queueIndex, playingQueued } = usePlayer();
+  // How far they are is about their own player, also while they listen along with a friend.
+  const { currentTrack, playlist: loaded, isPlaying, ended, getPodcastPosition, queue, queueIndex, playingQueued } = useOwnPlayer();
+  const { toggleIfCurrent, playTrack } = usePlayerActions();
   const playback = usePlaylistPlayback();
-  const bookLoaded = saved.book && playback.isCurrent(saved.playlist?.id) && !playingQueued && queue[queueIndex];
+  const bookLoaded = saved.book && loaded && loaded.id === saved.playlist?.id && currentTrack && !ended && !playingQueued && queue[queueIndex];
   const item = bookLoaded ? atChapter(saved, queue, queueIndex) : saved;
   const { track, playlist, book } = item;
   const current = currentTrack?.id === track.id;

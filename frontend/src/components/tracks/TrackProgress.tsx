@@ -8,7 +8,7 @@
 
 import type { Track } from '../../api/types';
 import { formatLong } from '../../lib/format';
-import { usePlayer, usePlayerTime } from '../../player/context';
+import { useOwnPlayer, useOwnPlayerTime } from '../../player/context';
 import { isFinished } from '../../player/logic';
 import { Meter } from '../PageParts';
 
@@ -33,12 +33,12 @@ export function ProgressView({ position, duration }: { position: number; duratio
 }
 
 function LiveProgress({ track }: { track: ProgressTrack }) {
-  const time = usePlayerTime();
+  const time = useOwnPlayerTime();
   return <ProgressView position={time.position} duration={time.duration > 0 ? time.duration : track.duration} />;
 }
 
 export default function TrackProgress({ track }: { track: ProgressTrack }) {
-  const player = usePlayer();
+  const player = useOwnPlayer();
   if (player.currentTrack?.id === track.id && !player.ended) return <LiveProgress track={track} />;
   return (
     <ProgressView

@@ -14,6 +14,8 @@ import type {
   FriendsInfo,
   GroupedBookmarks,
   HomeFeed,
+  HostedSession,
+  JoinedSession,
   LibraryInfo,
   Paginated,
   PlaybackResponse,
@@ -24,14 +26,17 @@ import type {
   PlaylistSummary,
   ProfileInfo,
   SessionInfo,
+  SessionInvitation,
+  SessionQueue,
+  SharedState,
   SharePerson,
   Track,
   TrackOption,
+  TrackType,
   Transcript,
   TranscriptListItem,
   TranscriptSearchHit,
   TranscriptSegment,
-  TrackType,
   User,
 } from './types';
 
@@ -195,6 +200,31 @@ export const acceptFriendRequest = (id: number) => api.post<{ status: string }>(
 /** Decline one, or withdraw the user's own. */
 export const dropFriendRequest = (id: number) => api.del<{ status: string }>(`/api/friends/requests/${id}/`);
 export const endFriendship = (userId: number) => api.del<{ status: string }>(`/api/friends/${userId}/`);
+
+// --- Shared sessions ---
+// Mostly asked for in the background (see getPlayback for quiet401).
+const sessionUrl = (id: number) => `/api/shared-sessions/${id}/`;
+export const getSharedSessions = (opts?: RequestOptions) =>
+  api.get<{ hosting: HostedSession | null; invitations: SessionInvitation[] }>('/api/shared-sessions/', { quiet401: true, ...opts });
+/** Replaces the one the user has open. */
+export const startSharedSession = (client: string, state: SharedState) =>
+  api.post<{ session: HostedSession }>('/api/shared-sessions/', { client, ...state });
+/** What the host plays, or that their page is closing. A 404 when the session is over, or runs elsewhere. */
+export const reportSharedSession = (id: number, client: string, state: SharedState | { leaving: true }, opts?: RequestOptions) =>
+  api.post<{ session: HostedSession; server_time_ms: number }>(sessionUrl(id), { client, ...state }, { quiet401: true, ...opts });
+export const endSharedSession = (id: number) => api.del<{ status: string }>(sessionUrl(id));
+export const inviteToSession = (id: number, userId: number) => api.put<{ session: HostedSession }>(`${sessionUrl(id)}members/${userId}/`, {});
+export const removeFromSession = (id: number, userId: number) => api.del<{ session: HostedSession }>(`${sessionUrl(id)}members/${userId}/`);
+export const joinSharedSession = (id: number) => api.post<{ session: JoinedSession }>(`${sessionUrl(id)}join/`);
+export const leaveSharedSession = (id: number, opts?: RequestOptions) =>
+  api.del<{ status: string }>(`${sessionUrl(id)}join/`, { quiet401: true, ...opts });
+/** A 404 when it is over, or the user isn't in it any more. */
+export const getSharedSession = (id: number, opts?: RequestOptions) =>
+  api.get<{ session: JoinedSession }>(sessionUrl(id), { quiet401: true, ...opts });
+
+/** What plays next in it. */
+export const getSessionQueue = (id: number, opts?: RequestOptions) =>
+  api.get<SessionQueue>(`${sessionUrl(id)}queue/`, { quiet401: true, ...opts });
 
 // --- Books to read along in ---
 export const ebookUrl = (playlistId: number) => `/api/playlists/${playlistId}/ebook/`;

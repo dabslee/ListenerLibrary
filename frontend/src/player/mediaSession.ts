@@ -99,6 +99,20 @@ export function setMediaHandlers(h: MediaHandlers | null): void {
 }
 
 /**
+ * The buttons of who listens along in a shared session, in place of
+ * setMediaHandlers' (null for those): play goes on listening, and pause does
+ * nothing, as only the host pauses.
+ */
+export function setListenerHandlers(listen: (() => void) | null): void {
+  const ms = session();
+  if (!ms) return;
+  setMediaHandlers(null);
+  if (!listen) return;
+  setHandler(ms, 'play', listen);
+  setHandler(ms, 'pause', () => {});
+}
+
+/**
  * Make iOS show the buttons of the current handlers.
  *
  * WebKit leaves out the skip buttons and the scrubber as long as it doesn't

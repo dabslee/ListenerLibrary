@@ -343,7 +343,8 @@
   max-width: 640px;
   margin-inline: auto;
 }
-.reader-controls #player-remote-device {
+.reader-controls #player-remote-device,
+.reader-controls .session-note {
   text-align: center;
 }
 .reader-controls .slider {

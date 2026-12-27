@@ -39,6 +39,7 @@ import { useBook } from '../player/useBook';
 // in index.html for offline, which is when a saved book has to open.
 import ReaderView from '../reader/ReaderView';
 import { setReaderPrefs, useReaderPrefs } from '../reader/prefs';
+import { useGuest, useInSession } from '../sessions/context';
 
 /** Center line `index` in the scrollable transcript, or the last one before it that the search shows. */
 function scrollToLine(container: HTMLElement | null, index: number, behavior: ScrollBehavior = scrollBehavior()) {
@@ -244,11 +245,12 @@ function PanelTab({ tab, selected, onSelect, children }: { tab: Tab; selected: b
 function TimeLeft() {
   const { currentTrack, playlist, queue, queueIndex, playbackRate } = usePlayer();
   const { position, duration } = usePlayerTime();
+  const guest = useGuest();
   if (!currentTrack || !isSpoken(currentTrack.type) || duration <= 0) return null;
   let left = duration - position;
   let prefix = '';
   let suffix = ' left';
-  if (currentTrack.type === 'audiobook' && playlist && queue[queueIndex]?.id === currentTrack.id && queue.length > 1) {
+  if (currentTrack.type === 'audiobook' && (guest ? guest.hasChapters : playlist) && queue[queueIndex]?.id === currentTrack.id && queue.length > 1) {
     left += queue.slice(queueIndex + 1).reduce((total, t) => total + (t.duration || 0), 0);
     prefix = `Chapter ${queueIndex + 1} of ${queue.length} · `;
     suffix = ' left in book';
@@ -275,6 +277,17 @@ function SleepTool() {
   );
 }
 
+function SessionTool() {
+  const { openSession } = useAppModals();
+  const on = useInSession();
+  return (
+    <button type="button" className={`focus-tool${on ? ' on' : ''}`} onClick={openSession}>
+      <i className="fas fa-headphones" aria-hidden="true"></i>
+      Together<span className="visually-hidden">: shared session</span>
+    </button>
+  );
+}
+
 /** The e-reader crashed: it would again the next time the player is opened. */
 function ReaderFailed() {
   const toast = useToast();
@@ -286,15 +299,16 @@ function ReaderFailed() {
 }
 
 function Player({ close }: { close: () => void }) {
-  const { currentTrack: track, playlist, upNext } = usePlayer();
+  const { currentTrack: track, playlist, queue, upNext } = usePlayer();
   const { openBookmarks } = useAppModals();
+  const guest = useGuest();
   const panelRef = useRef<HTMLDivElement>(null);
   const [picked, setPicked] = useState<Tab | null>(null);
   const { loading: transcriptLoading, segments } = useTranscript(track?.id);
   const artwork = cleanIconUrl(track?.icon_url);
   const tint = useCoverTint(artwork);
 
-  const isBook = track?.type === 'audiobook' && !!playlist;
+  const isBook = guest ? guest.hasChapters : track?.type === 'audiobook' && !!playlist;
   const { loading, book, reload } = useBook(playlist?.id, track?.id);
   const inBook = !!book?.content && book.sync.tracks.some((t) => t.track_id === track?.id);
   // The book replaces the transcript, so nothing is shown before it is known which.
@@ -303,9 +317,11 @@ function Player({ close }: { close: () => void }) {
   // There is going to be something, so its tab is there from the start.
   const isLoading = !hasTranscript && !isWaiting && (loading || transcriptLoading) && track?.transcript_status === 'completed';
   const hasText = hasTranscript || isWaiting || isLoading;
-  const hasQueue = !!playlist || upNext.length > 0;
+  // In a shared session it is the host's, and may be all that is known of their playlist.
+  const hasQueue = guest ? isBook || queue.length > 1 || upNext.length > 0 : !!playlist || upNext.length > 0;
   const hasPanel = !!track && (hasText || hasQueue);
-  const tab: Tab = (picked === 'transcript' ? hasText : hasTranscript || isLoading) && picked !== 'queue' ? 'transcript' : 'queue';
+  const isTextOnly = !!guest && !hasQueue;
+  const tab: Tab = isTextOnly || ((picked === 'transcript' ? hasText : hasTranscript || isLoading) && picked !== 'queue') ? 'transcript' : 'queue';
   const queueLabel = isBook ? 'Chapters' : 'Up next';
 
   const content = book?.content;
@@ -336,10 +352,12 @@ function Player({ close }: { close: () => void }) {
           <i className="fas fa-chevron-down" aria-hidden="true"></i>
         </button>
         <div className="focus-from">
-          {playlist && (
+          {playlist ? (
             <Link className="plain-link" to={`/playlists/${playlist.id}/`} title="Go to playlist">
               {playlist.name}
             </Link>
+          ) : (
+            guest?.book
           )}
         </div>
         {track && content && (
@@ -353,7 +371,7 @@ function Player({ close }: { close: () => void }) {
         <EmptyState
           isPage
           icon="fa-headphones"
-          title="No track selected"
+          title={guest ? `${guest.host.username} isn't playing anything` : 'No track selected'}
           actions={
             <Link to="/" className="btn btn-primary" replace>
               Go home
@@ -379,16 +397,21 @@ function Player({ close }: { close: () => void }) {
             <SeekBar />
             <Transport />
             <div className="focus-tools">
-              <label className="focus-tool">
-                <SpeedSelect />
-                Speed
-              </label>
+              {!guest && (
+                <label className="focus-tool">
+                  <SpeedSelect />
+                  Speed
+                </label>
+              )}
               <SleepTool />
-              <button type="button" className="focus-tool" onClick={openBookmarks}>
-                <i className="fas fa-bookmark" aria-hidden="true"></i>
-                Bookmark
-              </button>
-              {hasPanel && (
+              <SessionTool />
+              {!guest && (
+                <button type="button" className="focus-tool" onClick={openBookmarks}>
+                  <i className="fas fa-bookmark" aria-hidden="true"></i>
+                  Bookmark
+                </button>
+              )}
+              {hasPanel && !isTextOnly && (
                 <button
                   type="button"
                   className="focus-tool"
@@ -412,9 +435,11 @@ function Player({ close }: { close: () => void }) {
                     Transcript
                   </PanelTab>
                 )}
-                <PanelTab tab="queue" selected={tab === 'queue'} onSelect={setPicked}>
-                  {queueLabel}
-                </PanelTab>
+                {!isTextOnly && (
+                  <PanelTab tab="queue" selected={tab === 'queue'} onSelect={setPicked}>
+                    {queueLabel}
+                  </PanelTab>
+                )}
               </div>
               {tab === 'transcript' && inBook ? (
                 <BookView key={`${track.id}-${book.content!.id}`} trackId={track.id} content={book.content!} sync={book.sync} />
@@ -428,8 +453,9 @@ function Player({ close }: { close: () => void }) {
                 </div>
               ) : (
                 <div className="focus-panel-body">
-                  <div className="overflow-auto px-2 pt-2">
-                    {isBook ? <QueueList key={playlist.id} chapters /> : <QueueList key="queue" />}
+                  {/* A guest's rows have nothing to focus, to scroll it with the keyboard. */}
+                  <div className="overflow-auto px-2 pt-2" tabIndex={guest ? 0 : undefined}>
+                    {isBook ? <QueueList key={playlist?.id ?? guest?.book} chapters /> : <QueueList key="queue" />}
                   </div>
                 </div>
               )}

@@ -10,9 +10,11 @@ import { PageCoverContext, PLAYER_PATH, usePlayerLinkState } from '../lib/pageCo
 import { isSpoken } from '../lib/media';
 import ArtistLink from './ArtistLink';
 import { usePlayer, usePlayerTime } from './context';
-import { RemoteDeviceNote, SeekBar, SleepButton, SpeedSelect, Transport, VolumeControl } from './Controls';
+import { useGuest } from '../sessions/context';
+import { RemoteDeviceNote, SeekBar, SessionButton, SleepButton, SpeedSelect, Transport, VolumeControl } from './Controls';
 import JumpBackButton from './JumpBackButton';
 import { cleanIconUrl } from './logic';
+import ScrollingLine from './ScrollingLine';
 import { loadBook, loadTranscript } from './playerText';
 
 /** The mini player's progress, along its top edge. */
@@ -28,6 +30,7 @@ function ProgressLine() {
 export default function PlayerBar() {
   const { currentTrack: track, playlist, remoteDevice } = usePlayer();
   const { openBookmarks, openQueue } = useAppModals();
+  const guest = useGuest();
   const covered = useContext(PageCoverContext);
   // Opening the player doesn't leave the page (data-leave: useLeaveWarning).
   const toPlayer = { to: PLAYER_PATH, state: usePlayerLinkState(), 'data-leave': '' };
@@ -42,30 +45,34 @@ export default function PlayerBar() {
     loadBook(playlistId, trackId).catch(() => {});
   }, [trackId, playlistId]);
 
+  const title = track ? track.name : guest ? `${guest.host.username}'s session` : 'No track selected';
+
   return (
-    <section className="player-bar" aria-label="Player">
+    <section className={`player-bar${guest ? ' for-guest' : ''}`} aria-label="Player">
       <ProgressLine />
       {/* The full-screen player has its own. */}
       {!covered && <JumpBackButton />}
       <div className="player-now">
         <CoverArt src={cleanIconUrl(track?.icon_url)} kind={track?.type} />
         <div className="player-text">
-          <div id="player-track-name">{track ? track.name : 'No track selected'}</div>
-          {track &&
-            (remoteDevice?.isPlaying ? (
+          <ScrollingLine key={title} id="player-track-name">
+            {title}
+          </ScrollingLine>
+          {(track || guest) &&
+            (remoteDevice?.isPlaying || guest ? (
               <RemoteDeviceNote />
             ) : (
               <>
-                <div id="player-track-artist">
-                  <ArtistLink artist={track.artist} linked={track.is_owner !== false} />
-                </div>
+                <ScrollingLine key={`by ${track!.artist}`} id="player-track-artist">
+                  <ArtistLink artist={track!.artist} linked={track!.is_owner !== false} />
+                </ScrollingLine>
                 {/* A podcast's artist is often the show itself. */}
-                {playlist && playlist.name !== track.artist && (
-                  <div id="player-playlist-info" className="wide-only">
+                {playlist && playlist.name !== track!.artist && (
+                  <ScrollingLine key={`from ${playlist.name}`} id="player-playlist-info" className="wide-only">
                     <Link id="player-playlist-name" className="plain-link" to={`/playlists/${playlist.id}/`} title="Go to playlist">
                       {playlist.name}
                     </Link>
-                  </div>
+                  </ScrollingLine>
                 )}
               </>
             ))}
@@ -82,12 +89,13 @@ export default function PlayerBar() {
 
       <div className="player-tools wide-only">
         <SpeedSelect />
-        {isSpoken(track?.type) && (
+        {isSpoken(track?.type) && !guest && (
           <button type="button" className="icon-btn" title="Bookmarks" aria-label="Bookmarks" onClick={openBookmarks}>
             <i className="fas fa-bookmark" aria-hidden="true"></i>
           </button>
         )}
         <SleepButton />
+        <SessionButton />
         <button type="button" id="queue-btn" className="icon-btn" title="Queue" aria-label="Queue" onClick={openQueue}>
           <i className="fas fa-list-ul" aria-hidden="true"></i>
         </button>

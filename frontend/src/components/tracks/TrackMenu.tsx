@@ -10,8 +10,9 @@ import type { Track, Transcript } from '../../api/types';
 import { isSpoken } from '../../lib/media';
 import { describeTrackOffline, dropSavedTrack, type OfflineTrackState } from '../../offline';
 import { artistTracksHref } from '../../player/ArtistLink';
-import { usePlayer, usePlayerActions } from '../../player/context';
+import { useOwnPlayer, usePlayerActions } from '../../player/context';
 import { isFinished } from '../../player/logic';
+import { useGuest } from '../../sessions/context';
 import { focusIfLost } from '../../lib/focus';
 import { matches, SEARCH_FROM } from '../../lib/search';
 import ConfirmModal from '../ConfirmModal';
@@ -55,7 +56,7 @@ function OfflineToggle({ offline }: { offline: OfflineTrackState }) {
 
 /** "Mark as played" / "Mark as not played" for a podcast episode or chapter. */
 function MarkPlayedItem({ track, close }: { track: Track; close: () => void }) {
-  const { getPodcastPosition, markPlayed, currentTrack } = usePlayer();
+  const { getPodcastPosition, markPlayed, currentTrack } = useOwnPlayer();
   // The player reports the current track's position itself; without a length
   // there is no end to mark it at.
   if (currentTrack?.id === track.id || !(track.duration > 0)) return null;
@@ -177,6 +178,7 @@ function TrackMenuDialogs({
     <TranscriptMenuItems trackId={track.id} status={track.transcript_status} onChange={onTranscriptChange} onNavigate={close} />
   );
 
+  const isGuest = useGuest() !== null;
   const queue = (where: 'next' | 'last') => {
     enqueue(track, where);
     toast(where === 'next' ? 'Playing next.' : 'Added to the queue.', 'success');
@@ -197,12 +199,17 @@ function TrackMenuDialogs({
         </Modal.Header>
         <Modal.Body className="p-0 menu-list">
           <div className="list-group list-group-flush">
-            <button type="button" className="list-group-item list-group-item-action" onClick={() => queue('next')}>
-              <i className="fas fa-forward-step me-2"></i> Play next
-            </button>
-            <button type="button" className="list-group-item list-group-item-action" onClick={() => queue('last')}>
-              <i className="fas fa-list-ul me-2"></i> Add to queue
-            </button>
+            {/* A friend decides what comes next. */}
+            {!isGuest && (
+              <>
+                <button type="button" className="list-group-item list-group-item-action" onClick={() => queue('next')}>
+                  <i className="fas fa-forward-step me-2"></i> Play next
+                </button>
+                <button type="button" className="list-group-item list-group-item-action" onClick={() => queue('last')}>
+                  <i className="fas fa-list-ul me-2"></i> Add to queue
+                </button>
+              </>
+            )}
             {isSpoken(track.type) && <MarkPlayedItem track={track} close={close} />}
             <OfflineToggle offline={offline} />
             {extras?.(track, close)}

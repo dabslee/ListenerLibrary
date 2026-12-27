@@ -327,7 +327,7 @@ a.plain-link:hover {
   vertical-align: middle;
   font-size: 0.85rem;
   font-weight: 700;
-  text-transform: uppercase;
+  line-height: 1;
   flex-shrink: 0;
   overflow: hidden;
 }
@@ -424,20 +424,68 @@ a.plain-link:hover {
 #share-access-label:focus {
   outline: none;
 }
-.book-friends {
-  margin-bottom: 1.5rem;
+/* Friends' pictures on a book's progress bar. */
+.marked-meter {
+  position: relative;
+  padding: 1rem 0;
 }
-.book-friends h2 {
-  margin: 0;
-  font-size: 1rem;
+.friend-markers {
+  position: absolute;
+  inset: 0;
 }
-.book-friends ul {
+.friend-marker {
+  position: absolute;
+  top: 50%;
+  transform: translate(-50%, -50%);
+}
+.friend-marker:hover,
+.friend-marker:focus-within {
+  z-index: 1;
+}
+.friend-marker > button {
+  display: flex;
+  /* Easier to hit than what shows. */
+  padding: 0.35rem 0;
+  border: 0;
+  border-radius: 1rem;
+  background: none;
+}
+.friend-marker .avatar,
+.friend-marker-more {
+  box-shadow: 0 0 0 2px var(--ll-bg);
+}
+.friend-marker-more {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 15rem), 1fr));
-  gap: 0 2rem;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  background: var(--ll-surface-3);
+  color: var(--ll-text);
+  font-size: 0.7rem;
+  font-weight: 700;
+}
+.friend-places {
+  --bs-popover-max-width: min(22rem, calc(100vw - 1rem));
+  --bs-popover-bg: var(--ll-surface);
+  --bs-popover-border-color: var(--ll-panel-edge);
+  --bs-popover-body-color: var(--ll-text);
+  width: max-content;
+  outline: none;
+  text-align: left;
+}
+.friend-places ul {
+  max-height: 16rem;
+  overflow-y: auto;
   margin: 0;
-  padding: 0;
+  padding: 0.35rem 0.75rem;
   list-style: none;
+}
+.friend-places li {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.35rem 0;
 }
 .request-count {
   min-width: 1.15rem;
@@ -1218,10 +1266,34 @@ div.playlist-menu {
 .player-text a:focus-visible {
   outline-offset: -2px; /* the line clips what is outside it */
 }
-.player-text > div {
+/* ScrollingLine.tsx */
+.scrolling-line {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .scrolling-line.scrolls {
+    text-overflow: clip;
+    -webkit-mask-image: linear-gradient(to left, transparent, #000 16px);
+    mask-image: linear-gradient(to left, transparent, #000 16px);
+  }
+  .scrolling-line.scrolls > span {
+    display: inline-block;
+    animation: scrolling-line var(--time) var(--pace) infinite;
+  }
+  .scrolling-line.scrolls:hover > span,
+  .scrolling-line.scrolls:focus-within > span {
+    animation-play-state: paused;
+  }
+}
+@keyframes scrolling-line {
+  from {
+    transform: none;
+  }
+  to {
+    transform: translateX(var(--by));
+  }
 }
 .player-bar #player-track-name {
   color: var(--ll-text);
@@ -1290,6 +1362,10 @@ div.playlist-menu {
     grid-template-columns: minmax(180px, 1fr) minmax(260px, 640px) minmax(max-content, 1fr);
     gap: 1.5rem;
     padding: 0 1rem;
+  }
+  /* No buttons in the middle: the room goes to whose session it is. */
+  .player-bar.for-guest {
+    grid-template-columns: minmax(180px, 1fr) minmax(220px, min(420px, 34%)) minmax(max-content, 1fr);
   }
   .player-now .cover {
     width: 56px;
@@ -1415,6 +1491,12 @@ div.playlist-menu {
 }
 .slider:disabled {
   cursor: default;
+}
+.slider:disabled::-webkit-slider-thumb {
+  opacity: 0;
+}
+.slider:disabled::-moz-range-thumb {
+  opacity: 0;
 }
 .seek-row {
   display: flex;
@@ -1573,6 +1655,9 @@ html.sheet-open {
 }
 .focus .transport {
   justify-content: space-between;
+}
+.focus .guest-transport {
+  justify-content: center;
 }
 .focus .transport .icon-btn {
   width: 52px;
@@ -1856,11 +1941,12 @@ html[data-surface='glass']:is([data-background='cover'], [data-background='photo
   align-items: center;
   border-radius: calc(10px * var(--ll-r));
 }
-.queue-row:hover,
+.queue-row:not(.view-only):hover,
 .queue-row.current {
   background: var(--ll-fill);
 }
-.queue-row > button:first-child {
+.queue-row > button:first-child,
+.queue-row.view-only > div {
   flex: 1;
   min-width: 0;
   display: flex;
@@ -2025,6 +2111,34 @@ html[data-surface='glass']:is([data-background='cover'], [data-background='photo
   color: var(--ll-text);
   font-size: 0.875rem;
   text-align: center;
+}
+
+/* --- Shared sessions --- */
+.session-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 0.4rem 0.75rem;
+  padding: 0.45rem var(--ll-gutter);
+  background: var(--ll-surface-3);
+  color: var(--ll-text);
+  font-size: 0.875rem;
+}
+.session-banner > i,
+.session-note i {
+  color: var(--ll-accent);
+}
+.session-note {
+  color: var(--ll-muted);
+  font-size: 0.8375rem;
+}
+.guest-transport {
+  gap: 0.5rem;
+  min-height: 38px;
+  /* Above the link that opens the full-screen player. */
+  position: relative;
+  z-index: 2;
 }
 
 /* --- Settings and sign-in ------------------------------------------------ */

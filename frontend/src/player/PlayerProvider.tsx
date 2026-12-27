@@ -12,6 +12,7 @@ import { useToast } from '../components/Toasts';
 import {
   PlayerActionsContext,
   PlayerContext,
+  PlayerEngineContext,
   PlayerTimeContext,
   SleepTimerContext,
   type PlayerActions,
@@ -41,15 +42,9 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     if (userId !== undefined) engine.setUser(userId);
   }, [engine, userId]);
 
-  const playingRef = useRef(snap.isPlaying);
-  useEffect(() => {
-    playingRef.current = snap.isPlaying;
-  }, [snap.isPlaying]);
   const onSleepTimerExpired = useCallback(() => {
     // Nothing to say when it was paused already.
-    if (!playingRef.current) return;
-    engine.pause();
-    toast('Playback paused by sleep timer.');
+    if (engine.sleep()) toast('Playback paused by sleep timer.');
   }, [engine, toast]);
   const timer = useSleepTimer(onSleepTimerExpired, toast);
   // The minutes countdown and "end of track" replace each other.
@@ -145,15 +140,17 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   );
 
   return (
-    <PlayerActionsContext.Provider value={actions}>
-      <PlayerContext.Provider value={api}>
-        <SleepTimerContext.Provider value={sleep}>
-          <PlayerTimeContext.Provider value={time}>
-            {children}
-            <audio id="audio-player" ref={audioRef} className="d-none" />
-          </PlayerTimeContext.Provider>
-        </SleepTimerContext.Provider>
-      </PlayerContext.Provider>
-    </PlayerActionsContext.Provider>
+    <PlayerEngineContext.Provider value={engine}>
+      <PlayerActionsContext.Provider value={actions}>
+        <PlayerContext.Provider value={api}>
+          <SleepTimerContext.Provider value={sleep}>
+            <PlayerTimeContext.Provider value={time}>
+              {children}
+              <audio id="audio-player" ref={audioRef} className="d-none" />
+            </PlayerTimeContext.Provider>
+          </SleepTimerContext.Provider>
+        </PlayerContext.Provider>
+      </PlayerActionsContext.Provider>
+    </PlayerEngineContext.Provider>
   );
 }

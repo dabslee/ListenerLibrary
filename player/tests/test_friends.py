@@ -9,6 +9,7 @@ from player.friends import LISTENING_WINDOW, MAX_REQUESTS
 from player.models import (
     Friendship, Playlist, PlaylistItem, PodcastProgress, UserPlaybackState, UserProfile, UserTrackLastPlayed,
 )
+from player.serializers import avatar_color
 
 from .utils import ApiTestCase
 
@@ -193,7 +194,7 @@ class ListeningTest(FriendsTestCase):
         Friendship.objects.create(from_user=self.cat, to_user=self.bob)
         data = self.overview(self.cat)
         self.assertEqual(data['friends'], [])
-        self.assertEqual(set(data['outgoing'][0]['user']), {'id', 'username', 'avatar_url'})
+        self.assertEqual(set(data['outgoing'][0]['user']), {'id', 'username', 'avatar_url', 'avatar_color'})
 
     def test_private(self):
         self.play()
@@ -287,7 +288,7 @@ class PlaylistShareTest(FriendsTestCase):
             self.assertEqual(owner.put(f'{self.url}{self.bob.id}/').status_code, 200)
         self.assertTrue(self.can_open(self.bob))
         self.assertEqual(owner.get(self.url).json()['people'], [
-            {'id': self.bob.id, 'username': 'bob', 'avatar_url': None, 'is_friend': True, 'has_access': True},
+            {'id': self.bob.id, 'username': 'bob', 'avatar_url': None, 'avatar_color': avatar_color(self.bob), 'is_friend': True, 'has_access': True},
         ])
         for _ in range(2):
             self.assertEqual(owner.delete(f'{self.url}{self.bob.id}/').status_code, 200)
@@ -383,8 +384,8 @@ class BookPlacesTest(FriendsTestCase):
     def test_where_they_are_without_playing(self):
         [bob] = self.places(self.ann)
         self.assertEqual(bob, {
-            'id': self.bob.id, 'username': 'bob', 'avatar_url': None, 'status': 'not_started',
-            'chapter': None, 'chapter_count': 4, 'elapsed': 0, 'duration': 400,
+            'id': self.bob.id, 'username': 'bob', 'avatar_url': None, 'avatar_color': avatar_color(self.bob), 'status': 'not_started',
+            'chapter': None, 'chapter_count': 4, 'track_id': None, 'position': 0, 'elapsed': 0, 'duration': 400,
         })
         self.report(self.bob, 0, 100)
         self.report(self.bob, 1, 30, is_playing=False)
@@ -392,11 +393,13 @@ class BookPlacesTest(FriendsTestCase):
         self.post_json('/api/playback/', {'track_id': self.make_track(self.bob).id, 'position': 1}, client=self.as_user(self.bob))
         [bob] = self.places(self.ann)
         self.assertEqual((bob['status'], bob['chapter'], bob['elapsed']), ('started', 2, 130))
+        self.assertEqual((bob['track_id'], bob['position']), (self.chapters[1].id, 30))
 
     def test_after_a_finished_chapter_and_the_whole_book(self):
         self.report(self.bob, 1, 99)
         [bob] = self.places(self.ann)
         self.assertEqual((bob['status'], bob['chapter'], bob['elapsed']), ('started', 3, 200))
+        self.assertEqual((bob['track_id'], bob['position']), (self.chapters[2].id, 0))
         self.report(self.bob, 3, 100)
         [bob] = self.places(self.ann)
         self.assertEqual((bob['status'], bob['chapter'], bob['elapsed']), ('finished', None, 400))

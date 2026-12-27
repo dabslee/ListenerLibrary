@@ -16,6 +16,7 @@ frontend/                 Vite + React + TypeScript SPA
   public/sw.js            service worker source (served by Django at /sw.js)
   src/api/                fetch client (CSRF), DTO types, endpoint helpers
   src/player/             PlayerProvider (audio, queue, sync), player UI
+  src/sessions/           shared sessions: the host's reports, the guest's player
   src/offline/            IndexedDB, downloads, offline hooks, SW registration
   src/pages/              one component per route
   src/components/         shared UI (shell/ = sidebar and tab bar, rows, cards, toasts, modals)
@@ -104,6 +105,7 @@ interface User {
   id: number;
   username: string;
   avatar_url: string | null;
+  avatar_color: string;          // hex; behind the initial shown without a picture
   background_url: string | null; // the picture behind the pages
   appearance: object | null;     // the look, as lib/look.ts saves it
   share_listening: boolean;      // friends see what the user listens to
@@ -115,6 +117,7 @@ interface Person {
   id: number;
   username: string;
   avatar_url: string | null;
+  avatar_color: string;
 }
 
 interface Friend extends Person {
@@ -135,6 +138,8 @@ interface BookPlace extends Person {
   chapter: number | null;        // from 1; only when started
   chapter_count: number;
   elapsed: number;               // seconds into the whole book
+  track_id: number | null;       // the chapter; only when started
+  position: number;              // seconds into it
   duration: number;
 }
 
@@ -180,6 +185,7 @@ interface PlaylistSummary {
   is_owner: boolean;
   owner_username: string;
   owner_avatar_url: string | null;
+  owner_avatar_color: string;
   track_count: number;
   total_duration: number;
   kind: TrackType | 'mixed' | null; // the type its tracks share; null when empty
@@ -279,7 +285,7 @@ interface StorageInfo { usage: number; limit: number; percentage: number; }
 | `POST /api/friends/requests/` | `{username}` | `201 {status: 'requested' \| 'accepted', username}`: `accepted` when they had asked the user already; `400` with the reason in `errors.username` |
 | `POST /api/friends/requests/<id>/` | | `{status: 'success'}`; accepts a request to the user, `404` when it is gone |
 | `DELETE /api/friends/requests/<id>/` | | `{status: 'success'}`; declines a request to the user, or withdraws their own |
-| `DELETE /api/friends/<user id>/` | | `{status: 'success'}`; ends the friendship and unshares the playlists the two shared with each other |
+| `DELETE /api/friends/<user id>/` | | `{status: 'success'}`; ends the friendship, unshares the playlists the two shared with each other and takes them out of each other's shared sessions |
 
 A username matches exactly, or in other capitals if only one user has it.
 `listening` comes from the playback state (below): a friend is listening when
@@ -290,6 +296,91 @@ menu), and neither while the app is hidden (`src/friends/FriendsContext.tsx`).
 A friend's place in a book is where "Resume" would take them
 (`player/progress.py`, as for the home page): the chapter played last or, when
 that is finished, the next one.
+
+### Shared sessions
+
+A host plays to the friends they invited. See `player/shared_sessions.py` and
+`src/sessions/`.
+
+```ts
+interface SharedState {            // what the host's player reports
+  track_id: number | null;
+  next_track_id: number | null;    // what follows by itself
+  playlist_id: number | null;
+  up_next_ids: number[];           // queued by hand, and the rest of the playlist:
+  rest_ids: number[];              // at most the next 100 of each
+  position: number;
+  is_playing: boolean;
+  playback_rate: number;
+  recorded_at: number;             // when it was at `position` (epoch ms, server clock)
+}
+interface HostedSession {
+  id: number;
+  client: string;                  // the browser tab it runs in: a random id
+  members: (Person & {status: 'invited' | 'listening' | 'left'})[];
+}
+interface SessionInvitation {
+  id: number;
+  host: Person;
+  is_in: boolean;
+  has_joined: boolean;             // now or earlier
+  invited_at_ms: number;           // new when they are asked again
+}
+interface JoinedSession {
+  id: number;
+  host: Person;
+  listeners: Person[];             // the other guests
+  track: (Track & {can_open: boolean}) | null;
+  next_track: (Track & {can_open: boolean}) | null;
+  playlist: PlaylistRef | null;    // only when the guest can open it
+  book: string | null;             // the audiobook a chapter is from
+  queue_key: string;               // another one when the host's queue changed
+  position: number; is_playing: boolean; playback_rate: number;
+  recorded_at_ms: number; server_time_ms: number;
+}
+type QueuedTrack = Pick<Track, 'id' | 'name' | 'artist' | 'type' | 'duration' | 'icon_url'>;
+interface SessionQueue {
+  track_id: number | null;         // what played then
+  up_next: QueuedTrack[];
+  rest: QueuedTrack[];
+  chapters: QueuedTrack[] | null;  // all of the book that plays, if its name is told
+}
+```
+
+| Method + path | Body | Response |
+|---|---|---|
+| `GET /api/shared-sessions/` | | `{hosting: HostedSession \| null, invitations: SessionInvitation[]}` |
+| `POST /api/shared-sessions/` | `{client} & SharedState` | `201 {session: HostedSession}`; replaces the one the user hosts, and leaves the one they are in |
+| `POST /api/shared-sessions/<id>/` | `{client} & SharedState`, or `{client, leaving: true}` | `{session: HostedSession, server_time_ms}`; `404` when it is over or runs in another tab |
+| `DELETE /api/shared-sessions/<id>/` | | `{status: 'success'}`; the host ends it |
+| `PUT`, `DELETE /api/shared-sessions/<id>/members/<user id>/` | | `{session: HostedSession}`; the host invites a friend (`400` for others) or takes someone out |
+| `POST /api/shared-sessions/<id>/join/` | | `{session: JoinedSession}`; `404` when it is over or the user isn't invited, `409` while they host one |
+| `DELETE /api/shared-sessions/<id>/join/` | | `{status: 'success'}`; leaves. Joining again works for as long as it is open |
+| `GET /api/shared-sessions/<id>/` | | `{session: JoinedSession}`; `404` for who isn't in it |
+| `GET /api/shared-sessions/<id>/queue/` | | `SessionQueue`; `404` for who isn't in it |
+
+- The host's tab reports at once when something changes and every 5 seconds,
+  which is what keeps the session open (a player that waits for data for over a
+  second reports that it is paused, so guests wait with it): it ends 1 minute after the last
+  report when that said it was playing (2 minutes when not: browsers slow the
+  timers of a silent hidden tab down), or 15 seconds after the page said it was closing (`leaving`). A
+  reload is back before that and goes on with it (`sessionStorage`).
+- Guests ask every 2 seconds. They work out where the host is by now from
+  `position`, `recorded_at_ms` and the server's clock, play a little faster or
+  slower to make up for up to 1.5 seconds, and jump for more. At the end of a
+  track they go on with `next_track` without waiting.
+- While someone is in a session they may stream its current and next track, and
+  read the transcripts and the book that go with them. They can't download them.
+- Guests see the host's queue and a book's chapters, without buttons. They ask
+  for them when `queue_key` changes and once a minute (`sessions/queue.ts`), and
+  they take the place of the lists in the player's context. The tracks in them can't be
+  streamed before they are the next one.
+- The guest's own player stops and keeps what it had. Nothing they hear in a
+  session counts as their own listening. `SharedSessionsProvider` puts what they
+  hear in the player's contexts instead, with actions that only say that the
+  host decides what plays. What shows how far the user is themselves uses
+  `useOwnPlayer()`, and the e-reader doesn't save its place meanwhile.
+- One tab plays: a guest whose other tab starts to play leaves the session.
 
 ### Tracks
 
@@ -675,7 +766,7 @@ As in the template version, except for who sees the downloads:
   SPA route opens offline. GET `/api/` responses are network-first with a
   cache fallback, so the last-seen library and playlists show offline
   (`/api/session/`, `/api/playback/`, `/api/friends/`, a playlist's shares
-  and friends, auth and search requests are never cached).
+  and friends, shared sessions, auth and search requests are never cached).
 - Network-first requests (navigations, cached API reads, unhashed static
   files) give the network 4 s; then the cached copy is served if there is
   one, and a late API answer still refreshes the cache. With nothing cached

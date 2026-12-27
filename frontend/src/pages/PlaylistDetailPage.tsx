@@ -22,15 +22,15 @@ import { Dropdown } from 'react-bootstrap';
 import { Link, useParams } from 'react-router';
 import { ApiError, ignoreGone } from '../api/client';
 import { getPlaylist, removePlaylistTrack, reorderPlaylist, unsharePlaylist, updatePlaylist } from '../api/endpoints';
-import type { PlaylistDetail, PlaylistRef, Track, TrackType, TranscriptSearchHit } from '../api/types';
+import type { BookPlace, PlaylistDetail, PlaylistRef, Track, TrackType, TranscriptSearchHit } from '../api/types';
 import { useAuth } from '../auth/AuthContext';
 import { focusIfLost } from '../lib/focus';
 import ConfirmModal from '../components/ConfirmModal';
 import Avatar from '../components/Avatar';
 import { recheckSavedTracks, updateSavedTracks } from '../offline';
 import CoverArt from '../components/CoverArt';
-import { EmptyState, ErrorAlert, Meter, RowsSkeleton, SearchBox } from '../components/PageParts';
-import BookFriends from '../components/playlists/BookFriends';
+import { EmptyState, ErrorAlert, RowsSkeleton, SearchBox } from '../components/PageParts';
+import BookProgress from '../components/playlists/BookProgress';
 import EbookModal from '../components/playlists/EbookModal';
 import DeletePlaylistModal from '../components/playlists/DeletePlaylistModal';
 import PlaylistOfflineButton from '../components/playlists/PlaylistOfflineButton';
@@ -46,8 +46,8 @@ import { useNavigateWhenShown } from '../lib/pageCover';
 import { useOwnPlaylists } from '../lib/useOwnPlaylists';
 import { useUrlFilters } from '../lib/useUrlFilters';
 import { artistTracksHref } from '../player/ArtistLink';
-import { usePlayer, usePlayerTime } from '../player/context';
-import { isFinished } from '../player/logic';
+import { usePlayer } from '../player/context';
+import { offerAudioJumpBack, PositionKeeper } from '../player/jumpBack';
 import { resumes, usePlaylistPlayback } from '../player/usePlaylistPlayback';
 
 /** A short list needs no title filter. */
@@ -83,6 +83,8 @@ function PlaylistDetailView({ id }: { id: number }) {
   const [shares, setShares] = useState(0);
   const [leaving, setLeaving] = useState(false);
   const [leaveBusy, setLeaveBusy] = useState(false);
+  /** Where the player is; kept while this playlist is in it. */
+  const livePosition = useRef(0);
   const [ebookOf, setEbookOf] = useState<PlaylistRef | null>(null);
   const tint = useCoverTint(playlist?.image_url);
 
@@ -219,6 +221,19 @@ function PlaylistDetailView({ id }: { id: number }) {
   const resuming = current || (resumeAt !== null && (resumeAt > 0 || positionOf(items[resumeAt]) >= 5));
   const onMain = () => (current ? player.togglePlay() : playback.start(playlist));
 
+  const jumpToFriend = (place: BookPlace) => {
+    const track = items.find((t) => t.id === place.track_id);
+    if (!track) return toast('That chapter is no longer in this audiobook.', 'warning');
+    const from =
+      current && player.currentTrack
+        ? { trackId: player.currentTrack.id, position: livePosition.current }
+        : resuming && resumeAt !== null
+          ? { trackId: items[resumeAt].id, position: positionOf(items[resumeAt]) }
+          : null;
+    playRow(track, { position: place.position, exactPosition: true });
+    if (from) offerAudioJumpBack(from, { trackId: track.id, position: place.position });
+  };
+
   const onDragEnd = ({ active, over }: DragEndEvent) => {
     if (!over || active.id === over.id) return;
     const from = items.findIndex((t) => t.id === active.id);
@@ -291,6 +306,7 @@ function PlaylistDetailView({ id }: { id: number }) {
 
   return (
     <>
+      {current && <PositionKeeper at={livePosition} />}
       <header className="hero" style={tint}>
         <div className="hero-inner">
           <CoverArt src={playlist.image_url} kind={kind} />
@@ -300,7 +316,7 @@ function PlaylistDetailView({ id }: { id: number }) {
               {!isOwner && (
                 <span className="text-muted fw-normal">
                   {' shared by '}
-                  <Avatar name={playlist.owner_username} url={playlist.owner_avatar_url} size={20} /> {playlist.owner_username}
+                  <Avatar name={playlist.owner_username} url={playlist.owner_avatar_url} color={playlist.owner_avatar_color} size={20} /> {playlist.owner_username}
                 </span>
               )}
             </div>
@@ -321,7 +337,16 @@ function PlaylistDetailView({ id }: { id: number }) {
               {countLabel(playlist.track_count, kind)}
               {playlist.total_duration > 0 && ` · ${formatLong(playlist.total_duration)}`}
             </div>
-            {isBook && <BookProgress items={items} name={playlist.name} resumeAt={resumeAt} positionOf={positionOf} />}
+            {isBook && (
+              <BookProgress
+                playlist={ref}
+                items={items}
+                resumeAt={resumeAt}
+                positionOf={positionOf}
+                version={shares}
+                onJump={jumpToFriend}
+              />
+            )}
           </div>
         </div>
       </header>
@@ -411,8 +436,6 @@ function PlaylistDetailView({ id }: { id: number }) {
       </div>
 
       {loadError && <ErrorAlert message={loadError} onRetry={() => setReloadKey((k) => k + 1)} />}
-
-      {isBook && <BookFriends playlistId={playlist.id} version={shares} />}
 
       {(items.length >= FILTER_FROM || searchInput || hasTranscripts) && (
 
@@ -523,53 +546,5 @@ function PlaylistDetailView({ id }: { id: number }) {
 
       <DeletePlaylistModal playlist={toDelete} onHide={() => setToDelete(null)} onDeleted={() => navigate('/playlists/', { replace: true })} />
     </>
-  );
-}
-
-interface BookProgressProps {
-  items: Track[];
-  name: string;
-  resumeAt: number | null;
-  positionOf: (track: Track) => number;
-}
-
-/** How far into the whole book the listener is. */
-function BookProgress(props: BookProgressProps) {
-  const { currentTrack, ended } = usePlayer();
-  const { items, resumeAt, positionOf } = props;
-  const live = currentTrack && !ended ? items.findIndex((t) => t.id === currentTrack.id) : -1;
-  if (live >= 0) return <LiveBookProgress {...props} index={live} />;
-  if (resumeAt !== null) return <BookProgressView {...props} index={resumeAt} position={positionOf(items[resumeAt])} />;
-  const last = items.at(-1);
-  if (last && (last.last_played || last.id === currentTrack?.id) && isFinished(positionOf(last), last.duration)) {
-    return (
-      <div className="book-progress">
-        <i className="fas fa-check me-1" aria-hidden="true"></i>Finished
-      </div>
-    );
-  }
-  return null;
-}
-
-/** Follows playback, so only this re-renders as it goes. */
-function LiveBookProgress(props: BookProgressProps & { index: number }) {
-  return <BookProgressView {...props} position={usePlayerTime().position} />;
-}
-
-function BookProgressView({ items, name, index, position }: BookProgressProps & { index: number; position: number }) {
-  const sum = (list: Track[]) => list.reduce((total, t) => total + (t.duration || 0), 0);
-  const total = sum(items);
-  const done = sum(items.slice(0, index)) + position;
-  if (total <= 0 || done < 5) return null;
-  return (
-    <div className="book-progress">
-      <div className="d-flex justify-content-between gap-3 mb-1">
-        <span>
-          Chapter {index + 1} of {items.length}
-        </span>
-        <span>{formatLong(total - done)} left</span>
-      </div>
-      <Meter fraction={done / total} label={`Progress in ${name}`} />
-    </div>
   );
 }

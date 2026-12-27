@@ -2,7 +2,7 @@ from django.contrib import admin
 from .models import (
     UserProfile, Track, UserPlaybackState, PodcastProgress, Bookmark,
     Transcript, UserTrackLastPlayed, Playlist, PlaylistItem, Ebook,
-    EbookAnnotation, EbookReading, Friendship,
+    EbookAnnotation, EbookReading, Friendship, SharedSession, SharedSessionMember,
 )
 
 
@@ -64,6 +64,20 @@ class FriendshipAdmin(admin.ModelAdmin):
     list_select_related = ('from_user', 'to_user')
     search_fields = ('from_user__username', 'to_user__username')
     raw_id_fields = ('from_user', 'to_user')
+
+
+class SharedSessionMemberInline(admin.TabularInline):
+    model = SharedSessionMember
+    extra = 0
+    raw_id_fields = ('user',)
+
+
+@admin.register(SharedSession)
+class SharedSessionAdmin(admin.ModelAdmin):
+    list_display = ('host', 'started_at', 'expires_at', 'track')
+    list_select_related = ('host', 'track')
+    raw_id_fields = ('host', 'track', 'next_track', 'playlist')
+    inlines = [SharedSessionMemberInline]
 
 
 admin.site.register(Track)

@@ -43,6 +43,13 @@ api_patterns = [
     path('api/friends/requests/<int:request_id>/', api.friend_request, name='api_friend_request'),
     path('api/friends/<int:user_id>/', api.friend, name='api_friend'),
 
+    path('api/shared-sessions/', api.shared_session_list, name='api_shared_sessions'),
+    path('api/shared-sessions/<int:session_id>/', api.shared_session, name='api_shared_session'),
+    path('api/shared-sessions/<int:session_id>/queue/', api.shared_session_queue, name='api_shared_session_queue'),
+    path('api/shared-sessions/<int:session_id>/join/', api.shared_session_join, name='api_shared_session_join'),
+    path('api/shared-sessions/<int:session_id>/members/<int:user_id>/', api.shared_session_member,
+         name='api_shared_session_member'),
+
     path('api/playlists/<int:playlist_id>/ebook/', api.playlist_ebook, name='api_playlist_ebook'),
     path('api/playlists/<int:playlist_id>/ebook/transcribe/', api.transcribe_for_ebook, name='api_ebook_transcribe'),
     path('api/playlists/<int:playlist_id>/ebook/sync/', api.ebook_sync, name='api_ebook_sync'),

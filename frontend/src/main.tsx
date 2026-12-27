@@ -17,6 +17,7 @@ import { ToastProvider } from './components/Toasts';
 import { FriendsProvider } from './friends/FriendsContext';
 import { registerServiceWorker } from './offline';
 import { PlayerProvider } from './player/PlayerProvider';
+import { SharedSessionsProvider } from './sessions/SharedSessionsProvider';
 
 registerServiceWorker();
 
@@ -31,9 +32,11 @@ createRoot(document.getElementById('root')!).render(
           <AuthProvider>
             <PlayerProvider>
               <FriendsProvider>
-                <AppModalsProvider>
-                  <App />
-                </AppModalsProvider>
+                <SharedSessionsProvider>
+                  <AppModalsProvider>
+                    <App />
+                  </AppModalsProvider>
+                </SharedSessionsProvider>
               </FriendsProvider>
             </PlayerProvider>
           </AuthProvider>

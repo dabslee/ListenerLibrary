@@ -7,6 +7,7 @@ import { ApiError, ignoreGone } from '../api/client';
 import { acceptFriendRequest, askFriend, dropFriendRequest, endFriendship, listPlaylistsPage } from '../api/endpoints';
 import type { Friend, Person, PlaylistSummary } from '../api/types';
 import { useAuth } from '../auth/AuthContext';
+import { useAppModals } from '../components/AppModals';
 import Avatar from '../components/Avatar';
 import ConfirmModal from '../components/ConfirmModal';
 import CoverArt from '../components/CoverArt';
@@ -18,6 +19,8 @@ import { useFriends } from '../friends/FriendsContext';
 import { focusIfLost } from '../lib/focus';
 import { recheckSavedTracks } from '../offline';
 import { usePlayerActions } from '../player/context';
+import { InvitationList } from '../sessions/SessionModal';
+import { useGuest, useSharedSessions } from '../sessions/context';
 
 const SHARED_LIMIT = 12;
 
@@ -80,7 +83,7 @@ function AddFriend() {
 function PersonRow({ person, children, actions }: { person: Person; children?: ReactNode; actions: ReactNode }) {
   return (
     <li className="person-row">
-      <Avatar name={person.username} url={person.avatar_url} size={44} />
+      <Avatar name={person.username} url={person.avatar_url} color={person.avatar_color} size={44} />
       <div className="flex-grow-1 min-w-0">
         <div className="fw-semibold text-break">{person.username}</div>
         {children}
@@ -143,6 +146,30 @@ function SharedPlaylists({ friendIds }: { friendIds: string }) {
           <PlaylistCard key={p.id} playlist={p} />
         ))}
       </div>
+    </section>
+  );
+}
+
+/** The sessions of friends, and the way to the user's own. */
+function SharedSessions() {
+  const { openSession } = useAppModals();
+  const { hosting, hostingElsewhere, invitations } = useSharedSessions();
+  const guest = useGuest();
+  return (
+    <section className="section">
+      <div className="section-head">
+        <h2>Listen together</h2>
+        {!guest && (
+          <button type="button" className="btn btn-sm btn-secondary" onClick={openSession}>
+            {hosting || hostingElsewhere ? 'Your shared session' : 'Start a shared session'}
+          </button>
+        )}
+      </div>
+      {invitations.length > 0 ? (
+        <InvitationList invitations={invitations} />
+      ) : (
+        <p className="text-muted mb-0">{hosting ? 'Your shared session is on.' : 'Friends you invite to a shared session hear what you play.'}</p>
+      )}
     </section>
   );
 }
@@ -250,6 +277,8 @@ export default function FriendsPage() {
             ))}
           </PeopleSection>
         )}
+
+        {info.friends.length > 0 && <SharedSessions />}
 
         {info.friends.length > 0 ? (
           <PeopleSection title="Your friends">

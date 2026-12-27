@@ -5,6 +5,7 @@ import { endJumpBack, getJumpBack } from '../player/jumpBack';
 import { bookText, fractionOf } from './bookText';
 import { reloadReaderPrefs, setReaderPrefs } from './prefs';
 import { forgetOpenAt, openNextAt } from './openAt';
+import { GuestContext } from '../sessions/context';
 import ReaderView from './ReaderView';
 import { IDLE_MS } from './useIdleHide';
 
@@ -114,6 +115,31 @@ function draw(book = content) {
     },
   };
 }
+
+it('leaves the place alone while a friend leads through the book in a shared session', async () => {
+  mocks.notes.opened = { document: 2, sentence: 25, following: false, recorded_at_ms: 1 };
+  const guest = {
+    sessionId: 7, host: { id: 2, username: 'ann', avatar_url: null, avatar_color: '#000' }, listeners: [], book: 'Rain', hasChapters: true,
+    blocked: false, failed: false, isPlaying: true, listen() {}, leave() {},
+  };
+  const props = { content, sync, onClose: vi.fn(), onLeave: vi.fn(), onGone: vi.fn() };
+  const page = (value: typeof guest | null) => <GuestContext value={value}><ReaderView {...props} /></GuestContext>;
+  const view = render(page(guest));
+  mocks.time = { ...mocks.time, position: 85 };
+  view.rerender(page(guest));
+  await waitFor(() => expect(marked()).toEqual([8]));
+  await act(() => new Promise((resolve) => setTimeout(resolve, 60)));
+  // Nor when they turn a page themselves, or leave: with their own audio paused elsewhere in the book.
+  press('ArrowLeft');
+  await act(() => new Promise((resolve) => setTimeout(resolve, 60)));
+  mocks.player = { ...mocks.player, isPlaying: false };
+  mocks.time = { ...mocks.time, position: 5 };
+  view.rerender(page(null));
+  await act(() => new Promise((resolve) => setTimeout(resolve, 60)));
+  expect(mocks.notes.setReading).not.toHaveBeenCalled();
+  // They are back where they had read to.
+  expect(place()).toBe('10 3');
+});
 
 beforeEach(() => {
   mocks.listBookmarks.mockResolvedValue([]);

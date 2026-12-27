@@ -4,6 +4,7 @@
 import { useState } from 'react';
 import { Modal } from 'react-bootstrap';
 import { useToast } from '../components/Toasts';
+import { useGuest } from '../sessions/context';
 import { usePlayer, useSleepTimerControls } from './context';
 import { formatCountdown } from './logic';
 
@@ -14,6 +15,7 @@ const EXTEND_MINUTES = 5;
 export default function SleepTimerModal({ show, onHide }: { show: boolean; onHide: () => void }) {
   const { state, start, cancel, togglePause, stopAtEnd, setStopAtEnd } = useSleepTimerControls();
   const { currentTrack } = usePlayer();
+  const isGuest = useGuest() !== null;
   const toast = useToast();
   const [minutes, setMinutes] = useState('');
   const active = state.endsAt !== null || state.paused;
@@ -39,7 +41,7 @@ export default function SleepTimerModal({ show, onHide }: { show: boolean; onHid
       <Modal.Body>
         {active ? (
           <div id="active-timer-view" className="text-center">
-            <p className="text-muted mb-1">{state.paused ? 'Paused' : 'Playback stops in'}</p>
+            <p className="text-muted mb-1">{state.paused ? 'Paused' : isGuest ? 'You leave the shared session in' : 'Playback stops in'}</p>
             <p className="display-5 fw-bold tabular mb-3" id="sleep-timer-countdown">
               {formatCountdown(state.remainingMs)}
             </p>
@@ -71,26 +73,28 @@ export default function SleepTimerModal({ show, onHide }: { show: boolean; onHid
           </div>
         ) : (
           <div id="setup-timer-view">
-            <p className="text-muted">Stop playback after</p>
+            <p className="text-muted">{isGuest ? 'Leave the shared session after' : 'Stop playback after'}</p>
             <div className="d-flex flex-wrap gap-2 mb-3">
               {PRESETS.map((m) => (
                 <button key={m} type="button" className="chip" onClick={() => begin(m)}>
                   {m === 60 ? '1 hour' : `${m} min`}
                 </button>
               ))}
-              <button
-                type="button"
-                className="chip"
-                id="sleep-end-of-track"
-                aria-pressed={stopAtEnd}
-                disabled={!currentTrack}
-                onClick={() => {
-                  setStopAtEnd(!stopAtEnd);
-                  onHide();
-                }}
-              >
-                {endLabel}
-              </button>
+              {!isGuest && (
+                <button
+                  type="button"
+                  className="chip"
+                  id="sleep-end-of-track"
+                  aria-pressed={stopAtEnd}
+                  disabled={!currentTrack}
+                  onClick={() => {
+                    setStopAtEnd(!stopAtEnd);
+                    onHide();
+                  }}
+                >
+                  {endLabel}
+                </button>
+              )}
             </div>
             <form
               className="d-flex gap-2"

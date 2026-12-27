@@ -13,6 +13,7 @@ import { useToast } from '../components/Toasts';
 import { formatTime } from '../lib/format';
 import { PLAYER_PATH, pageUnder, usePlayerLinkState } from '../lib/pageCover';
 import { openNextAt } from '../reader/openAt';
+import { useGuest } from '../sessions/context';
 import { setReaderPrefs } from '../reader/prefs';
 import { usePlayer, usePlayerTime } from './context';
 import { usePlaylistPlayback } from './usePlaylistPlayback';
@@ -116,6 +117,7 @@ function Row({ name, about, time, busy, onPick, onDelete }: {
 
 export default function BookmarksModal({ show, onHide }: { show: boolean; onHide: () => void }) {
   const player = usePlayer();
+  const guest = useGuest();
   const { resumePoint } = usePlaylistPlayback();
   const toast = useToast();
   const navigate = useNavigate();
@@ -161,6 +163,11 @@ export default function BookmarksModal({ show, onHide }: { show: boolean; onHide
   /** Start one, and close when that worked. */
   const pick = async (start: () => Promise<void>) => {
     if (busyRef.current) return;
+    // Before anything is asked of the server, which would take it for what they play now.
+    if (guest) {
+      toast(`${guest.host.username} decides what plays. Leave the shared session to open a bookmark.`);
+      return;
+    }
     busyRef.current = true;
     setBusy(true);
     try {
@@ -269,7 +276,8 @@ export default function BookmarksModal({ show, onHide }: { show: boolean; onHide
         </Modal.Title>
       </Modal.Header>
       <Modal.Body>
-        <CreateBookmarkForm onCreated={() => setAttempt((n) => n + 1)} />
+        {/* What a friend's shared session plays may not be the user's to go back to. */}
+        {!guest && <CreateBookmarkForm onCreated={() => setAttempt((n) => n + 1)} />}
         <div id="bookmark-list">
           {failed ? (
             <ErrorAlert message="Couldn't load your bookmarks." onRetry={() => setAttempt((n) => n + 1)} />

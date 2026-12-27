@@ -6,7 +6,7 @@ import { getPlaylist } from '../api/endpoints';
 import type { PlaylistDetail, PlaylistKind, PlaylistRef, Track } from '../api/types';
 import { useToast } from '../components/Toasts';
 import { isSpoken } from '../lib/media';
-import { usePlayer } from './context';
+import { useOwnPlayer, usePlayer } from './context';
 import { resumeIndex } from './logic';
 
 /** Podcasts and audiobooks pick up where the listener left off; music starts from the top. */
@@ -14,20 +14,21 @@ export const resumes = (kind: PlaylistKind): boolean => kind !== 'mixed' && kind
 
 export function usePlaylistPlayback() {
   const { playlist: current, currentTrack, isPlaying, ended, togglePlay, playPlaylist, claimStart, getPodcastPosition } = usePlayer();
+  const ownTrackId = useOwnPlayer().currentTrack?.id;
   const toast = useToast();
 
   /** The track "Resume" goes to, or null when there is nothing to resume. */
   const resumePoint = useCallback(
     (kind: PlaylistKind, items: Track[]): number | null => {
       if (!resumes(kind)) return null;
-      const loaded = items.findIndex((t) => t.id === currentTrack?.id);
+      const loaded = items.findIndex((t) => t.id === ownTrackId);
       return resumeIndex(
         items,
         (i) => getPodcastPosition(items[i].id, items[i].position, items[i].position_recorded_at_ms),
         loaded >= 0 ? loaded : undefined,
       );
     },
-    [getPodcastPosition, currentTrack?.id],
+    [getPodcastPosition, ownTrackId],
   );
 
   /** In the player and not played to its end. */

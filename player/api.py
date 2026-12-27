@@ -33,7 +33,7 @@ from django.views.csrf import csrf_failure as django_csrf_failure
 from django.views.decorators.csrf import csrf_exempt, ensure_csrf_cookie
 from mutagen import File as MutagenFile
 
-from . import bookmarks as all_bookmarks, booknotes, epub, friends as friendships, m4b, readalong
+from . import bookmarks as all_bookmarks, booknotes, epub, friends as friendships, m4b, readalong, shared_sessions
 from .epub_css import storable
 from .forms import (
     PictureForm, BookmarkForm, PlaylistForm, PlaylistUploadForm, TrackForm, TrackUploadForm, TranscriptUploadForm,
@@ -842,8 +842,9 @@ def cancel_transcript(request, track_id):
 @api_view('GET')
 def transcript_segments(request, track_id):
     # Owner or accessor: transcript search already exposes shared tracks'
-    # text, and the focus player shows the transcript of whatever is playing.
-    track = get_object_or_404(Track.objects.accessible_by(request.user).select_related('transcript'), pk=track_id)
+    # text, and the focus player shows the transcript of whatever is playing,
+    # also in a shared session.
+    track = get_object_or_404(shared_sessions.hearable_tracks(request.user).select_related('transcript'), pk=track_id)
     try:
         transcript = track.transcript
     except Transcript.DoesNotExist:
@@ -1466,6 +1467,124 @@ def playlist_share(request, playlist_id, user_id):
     return JsonResponse({'status': 'success'})
 
 
+# --- Shared sessions (player/shared_sessions.py) ---
+
+def _session_state(request):
+    """What the host's player reports: {field: value} for a SharedSession."""
+    data, user = request.data, request.user
+    track_ids = {name: _optional_id(data, name) for name in ('track_id', 'next_track_id')}
+    # Whatever isn't the host's to play isn't theirs to play to others.
+    known = accessible_track_ids(user, track_ids.values())
+    playlist_id = _optional_id(data, 'playlist_id')
+    rate = _float(data.get('playback_rate')) or 1
+    state = {name: value if value in known else None for name, value in track_ids.items()}
+    return {
+        **state,
+        'playlist_id': playlist_id if accessible_playlist_ids(user, [playlist_id]) else None,
+        **{name: _id_list(data, name)[:shared_sessions.QUEUE_KEPT] for name in ('up_next_ids', 'rest_ids')},
+        'position': _position(data.get('position')) or 0,
+        'is_playing': state['track_id'] is not None and _bool(data.get('is_playing')),
+        'playback_rate': min(max(rate, 0.25), 4),
+        'recorded_at': _recorded_at(data.get('recorded_at'), timezone.now()),
+    }
+
+
+def _id_list(data, key):
+    raw = data.get(key)
+    ids = [_int(i) for i in raw] if isinstance(raw, list) else [] if raw is None else [None]
+    # Larger ones than the database has fail when they are looked up.
+    if any(i is None or not 0 < i < 2**63 for i in ids):
+        raise validation_error({key: ['Expected a list of ids.']})
+    return ids
+
+
+def _session_client(request):
+    client = request.data.get('client')
+    if not isinstance(client, str) or not 0 < len(client) <= 64:
+        raise validation_error({'client': ['Expected an id of up to 64 characters.']})
+    return client
+
+
+def _session_over():
+    return ApiError(404, 'This shared session has ended.')
+
+
+def _hosted_session(request, session_id):
+    session = shared_sessions.hosted_by(request.user)
+    if session is None or session.id != session_id:
+        raise _session_over()
+    return session
+
+
+@api_view('GET', 'POST')
+def shared_session_list(request):
+    """The sessions friends invited the user to and the one they have open; or
+    open one, with what plays."""
+    user = request.user
+    if request.method == 'POST':
+        session = shared_sessions.start(user, _session_client(request), _session_state(request))
+        return JsonResponse({'session': shared_sessions.host_dto(session)}, status=201)
+    hosted = shared_sessions.hosted_by(user)
+    return JsonResponse({
+        'hosting': shared_sessions.host_dto(hosted) if hosted else None,
+        'invitations': [shared_sessions.invitation_dto(m) for m in shared_sessions.invited(user)],
+    })
+
+
+@api_view('GET', 'POST', 'DELETE')
+def shared_session(request, session_id):
+    """GET: what plays, for who joined. The host reports that (POST; `leaving`
+    when the page closes) and ends the session (DELETE)."""
+    if request.method == 'GET':
+        member = shared_sessions.listen(request.user, session_id)
+        if member is None:
+            raise _session_over()
+        return JsonResponse({'session': shared_sessions.session_dto(member)})
+    if request.method == 'DELETE':
+        shared_sessions.end(session_id, request.user)
+        return JsonResponse({'status': 'success'})
+    state = None if _bool(request.data.get('leaving')) else _session_state(request)
+    session = shared_sessions.report(session_id, request.user, _session_client(request), state)
+    if session is None:
+        raise _session_over()
+    return JsonResponse({'session': shared_sessions.host_dto(session), 'server_time_ms': _now_ms()})
+
+
+@api_view('GET')
+def shared_session_queue(request, session_id):
+    """What plays next, and a book's chapters, for who joined."""
+    member = shared_sessions.listen(request.user, session_id)
+    if member is None:
+        raise _session_over()
+    return JsonResponse(shared_sessions.queue_dto(member))
+
+
+@api_view('POST', 'DELETE')
+def shared_session_join(request, session_id):
+    """Join (again), or leave."""
+    if request.method == 'DELETE':
+        shared_sessions.leave(request.user, session_id)
+        return JsonResponse({'status': 'success'})
+    try:
+        member = shared_sessions.join(request.user, session_id)
+    except shared_sessions.CannotJoin as e:
+        raise ApiError(409, str(e))
+    if member is None:
+        raise _session_over()
+    return JsonResponse({'session': shared_sessions.session_dto(member)})
+
+
+@api_view('PUT', 'DELETE')
+def shared_session_member(request, session_id, user_id):
+    """The host invites a friend, or takes someone out."""
+    session = _hosted_session(request, session_id)
+    if request.method == 'DELETE':
+        shared_sessions.remove(session, user_id)
+    elif not shared_sessions.invite(session, user_id):
+        raise ApiError(400, 'You can only invite friends.')
+    return JsonResponse({'session': shared_sessions.host_dto(session)})
+
+
 # --- Books to read along in (player/readalong.py) ---
 
 def _ebook_or_none(request, playlist_id):
@@ -1482,7 +1601,7 @@ def _ebook(request, playlist_id):
 
 
 def _ebook_by_id(request, ebook_id, books=Ebook.objects):
-    return get_object_or_404(books, pk=ebook_id, playlist__in=Playlist.objects.accessible_by(request.user))
+    return get_object_or_404(books, pk=ebook_id, playlist__in=shared_sessions.readable_playlists(request.user))
 
 
 def _ebook_dto(ebook):
@@ -1620,7 +1739,7 @@ def ebook_sync(request, playlist_id):
 def track_ebook_sync(request, track_id):
     """The same for a track that is played on its own: from the book of a
     playlist it is in."""
-    playlists = Playlist.objects.accessible_by(request.user)
+    playlists = shared_sessions.readable_playlists(request.user)
     books = Ebook.objects.filter(playlist__in=playlists, playlist__playlistitem__track=track_id).order_by('id')
     return _ebook_sync(next((b for b in books if b.playlist.owner_id == request.user.id), books.first()))
 

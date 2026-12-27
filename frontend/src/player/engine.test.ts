@@ -38,7 +38,7 @@ function fakeAudio() {
   let paused = true;
   let currentTime = 0;
   Object.defineProperty(el, 'paused', { get: () => paused });
-  Object.defineProperty(el, 'readyState', { get: () => 4 });
+  Object.defineProperty(el, 'readyState', { configurable: true, get: () => 4 });
   Object.defineProperty(el, 'currentTime', {
     get: () => currentTime,
     set: (v: number) => {
@@ -751,6 +751,64 @@ describe('picking up again after a reload', () => {
     expect([snap.track?.id, snap.playingQueued]).toEqual([15, true]);
     engine.next();
     expect(snap.track?.id).toBe(3);
+  });
+});
+
+describe('a shared session', () => {
+  const mix = { id: 5, name: 'Mix' };
+
+  it('counts as paused while its own sound is stuck', async () => {
+    await setup();
+    engine.playPlaylist(mix, [song(1), song(2)]);
+    audio.flush();
+    await settle();
+    expect(engine.sharedState()).toMatchObject({ track_id: 1, next_track_id: 2, playlist_id: mix.id, is_playing: true });
+    let readyState = 2;
+    Object.defineProperty(audio.el, 'readyState', { configurable: true, get: () => readyState });
+    audio.el.dispatchEvent(new Event('waiting'));
+    expect(engine.sharedState().is_playing).toBe(true);
+    const now = Date.now();
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(now + 3000);
+    expect(engine.sharedState().is_playing).toBe(false);
+    readyState = 4;
+    audio.el.dispatchEvent(new Event('playing'));
+    expect(engine.sharedState().is_playing).toBe(true);
+    clock.mockRestore();
+    Object.defineProperty(audio.el, 'error', { configurable: true, get: () => ({ code: 2 }) });
+    expect(engine.sharedState().is_playing).toBe(false);
+  });
+
+  it('tells what comes next, as the queue lists it', async () => {
+    await setup();
+    const songs = Array.from({ length: 150 }, (_, i) => song(i + 1));
+    engine.playPlaylist(mix, songs, 1);
+    audio.flush();
+    await settle();
+    engine.enqueue(song(200), 'last');
+    const state = engine.sharedState();
+    expect([state.up_next_ids, state.next_track_id]).toEqual([[200], 200]);
+    expect(state.rest_ids).toEqual(songs.slice(2, 102).map((t) => t.id));
+  });
+
+  it('keeps its own player silent while a friend has the sound', async () => {
+    await setup();
+    engine.playPlaylist(mix, [song(1), song(2)]);
+    audio.flush();
+    await settle();
+    // A playlist that is still being fetched.
+    const isLatest = engine.claimStart();
+    const onSleep = vi.fn();
+    engine.suspend(onSleep);
+    audio.flush();
+    expect([audio.el.paused, snap.isPlaying, isLatest()]).toEqual([true, false, false]);
+    engine.play();
+    engine.playTrack(song(3));
+    expect(audio.el.paused).toBe(true);
+    expect(engine.sleep()).toBe(false);
+    expect(onSleep).toHaveBeenCalledOnce();
+    engine.resume();
+    engine.play();
+    expect(audio.el.paused).toBe(false);
   });
 });
 

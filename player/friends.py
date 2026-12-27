@@ -6,15 +6,15 @@ from datetime import timedelta
 
 from django.contrib.auth.models import User
 from django.db import IntegrityError, transaction
-from django.db.models import Count, Q, Value
-from django.db.models.functions import Coalesce
+from django.db.models import Q
 from django.utils import timezone
 
 from .models import (
-    Friendship, Playlist, PlaylistItem, PodcastProgress, UserPlaybackState, UserTrackLastPlayed,
+    Friendship, Playlist, PodcastProgress, UserPlaybackState, UserTrackLastPlayed,
 )
 from .progress import place_in_book
-from .serializers import accessible_playlist_ids, file_url, finite, iso, person_dto
+from .shared_sessions import end_between
+from .serializers import accessible_playlist_ids, file_url, finite, iso, named_books, person_dto
 
 # A player reports every 5 seconds while it plays. One that hasn't for this
 # long was closed, or lost its connection.
@@ -71,15 +71,7 @@ def _activity(user, friends):
     # A link only to what the user can open themselves.
     playlist_ids = {state.playlist_id for state in playing if state.playlist_id}
     openable = accessible_playlist_ids(user, playlist_ids)
-    stats = PlaylistItem.objects.filter(playlist__in=playlist_ids).values('playlist_id').annotate(
-        chapters=Count('id'), others=Count('id', filter=~Q(track__type='audiobook')),
-        artists=Count(Coalesce('track__artist', Value('')), distinct=True),
-    )
-    # One author's chapters are a book, rather than someone's collection of them.
-    books = {
-        row['playlist_id'] for row in stats
-        if not row['others'] and (row['playlist_id'] in openable or (row['chapters'] > 1 and row['artists'] == 1))
-    }
+    books = named_books(playlist_ids, openable)
 
     def listening_dto(state):
         track = state.track
@@ -129,7 +121,7 @@ def places_in_book(user, playlist):
 
     def place_dto(friend):
         dto = {**person_dto(friend), 'status': 'private', 'chapter': None, 'chapter_count': len(book),
-               'elapsed': 0, 'duration': duration}
+               'track_id': None, 'position': 0, 'elapsed': 0, 'duration': duration}
         if friend.id not in visible:
             return dto
         if friend.id not in latest:
@@ -139,6 +131,7 @@ def places_in_book(user, playlist):
             return {**dto, 'status': 'finished', 'elapsed': duration}
         index, position = place
         return {**dto, 'status': 'started', 'chapter': index + 1,
+                'track_id': book[index].id, 'position': finite(position),
                 'elapsed': finite(sum(track.duration for track in book[:index]) + position)}
 
     order = ('finished', 'started', 'not_started', 'private')
@@ -220,8 +213,8 @@ def drop_request(user, request_id):
 
 
 def end(user, friend_id):
-    """End a friendship, and unshare the playlists the two shared with each
-    other. False when they aren't friends."""
+    """End a friendship, unshare the playlists the two shared with each other
+    and take them out of each other's shared sessions. False when they aren't friends."""
     with transaction.atomic():
         # The lock keeps share() from adding something after the others are gone.
         row = Friendship.objects.select_for_update().between(user, friend_id).filter(accepted_at__isnull=False).first()
@@ -231,6 +224,7 @@ def end(user, friend_id):
         Playlist.accessors.through.objects.filter(
             Q(user=user, playlist__owner=friend_id) | Q(user=friend_id, playlist__owner=user),
         ).delete()
+        end_between(user, friend_id)
     return True
 
 

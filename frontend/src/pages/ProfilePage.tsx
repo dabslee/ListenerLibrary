@@ -8,6 +8,7 @@ import { deleteAvatar, getProfile, putPrivacy, uploadAvatar } from '../api/endpo
 import type { ProfileInfo, User } from '../api/types';
 import { useAuth } from '../auth/AuthContext';
 import Avatar from '../components/Avatar';
+import CropModal from '../components/CropModal';
 import { Meter } from '../components/PageParts';
 import { useToast } from '../components/Toasts';
 import { focusIfLost } from '../lib/focus';
@@ -21,14 +22,18 @@ function ProfileSection({ user }: { user: User }) {
   const toast = useToast();
   const fileRef = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState(false);
+  /** The picture that was picked, while its part to use is. */
+  const [picked, setPicked] = useState<File | null>(null);
 
   const change = async (request: Promise<{ user: User }>, done: string) => {
     setBusy(true);
     try {
       updateUser((await request).user);
       toast(done, 'success');
+      return true;
     } catch (err) {
       toast(err instanceof ApiError ? err.message : "Couldn't reach the server. Your picture is unchanged.", 'error');
+      return false;
     } finally {
       setBusy(false);
     }
@@ -36,12 +41,12 @@ function ProfileSection({ user }: { user: User }) {
   const onFile = (e: ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     e.target.value = ''; // so the same file can be picked again
-    if (file) void change(uploadAvatar(file), 'Profile picture saved.');
+    if (file) setPicked(file);
   };
 
   return (
     <section className="panel profile-row">
-      <Avatar name={user.username} url={user.avatar_url} size={72} />
+      <Avatar name={user.username} url={user.avatar_url} color={user.avatar_color} size={72} />
       <div className="min-w-0">
         <h2 className="mb-2 text-truncate">{user.username}</h2>
         <div className="photo-row">
@@ -62,6 +67,18 @@ function ProfileSection({ user }: { user: User }) {
         </div>
         <div className="form-text">Visible to your friends and to people you send a friend request.</div>
       </div>
+      <CropModal
+        file={picked}
+        busy={busy}
+        // After an error the dialog stays, to try again.
+        onSave={(picture) => void change(uploadAvatar(picture), 'Profile picture saved.').then((saved) => saved && setPicked(null))}
+        onHide={() => setPicked(null)}
+        onUnreadable={() => {
+          setPicked(null);
+          toast("This picture can't be opened. Try another one.", 'error');
+        }}
+        onExited={() => focusIfLost('.photo-row .btn')}
+      />
     </section>
   );
 }

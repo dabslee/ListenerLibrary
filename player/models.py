@@ -1,4 +1,5 @@
 import logging
+import random
 
 from django.db import models, transaction
 from django.contrib.auth.models import User
@@ -19,6 +20,28 @@ def default_storage_limit_gb():
     return settings.DEFAULT_USER_STORAGE_LIMIT_GB
 
 
+# Behind the first letter of a user's name while they have no picture. White
+# text can be read on all of them.
+AVATAR_COLORS = {
+    'red': '#c0392b',
+    'orange': '#b4530a',
+    'brown': '#7a5230',
+    'olive': '#65700f',
+    'green': '#2e7d32',
+    'teal': '#0b7a6e',
+    'blue': '#1a6fb0',
+    'indigo': '#4153b8',
+    'purple': '#7a3fb5',
+    'pink': '#b83280',
+    'plum': '#8e3a59',
+    'slate': '#51677a',
+}
+
+
+def random_avatar_color():
+    return random.choice(list(AVATAR_COLORS))
+
+
 class UserProfile(models.Model):
     user = models.OneToOneField(User, on_delete=models.CASCADE)
     storage_limit_gb = models.FloatField(default=default_storage_limit_gb, validators=[MinValueValidator(0.0)])
@@ -32,6 +55,10 @@ class UserProfile(models.Model):
     # before these can still create profiles.
     share_listening = models.BooleanField(default=True, db_default=True)
     share_progress = models.BooleanField(default=True, db_default=True)
+    avatar_color = models.CharField(
+        max_length=10, choices=[(name, name.capitalize()) for name in AVATAR_COLORS],
+        default=random_avatar_color, db_default='slate',
+    )
 
     def __str__(self):
         return self.user.username
@@ -69,6 +96,52 @@ class Friendship(models.Model):
 
     def __str__(self):
         return f"{self.from_user.username} {'and' if self.accepted_at else 'asked'} {self.to_user.username}"
+
+
+class SharedSession(models.Model):
+    """An open shared session, with what its host's player reported last
+    (player/shared_sessions.py)."""
+    # One at a time.
+    host = models.OneToOneField(User, on_delete=models.CASCADE, related_name='shared_session')
+    # The browser tab it runs in: a random id.
+    client = models.CharField(max_length=64)
+    started_at = models.DateTimeField(default=timezone.now)
+    # Moved on by every report.
+    expires_at = models.DateTimeField(db_index=True)
+    track = models.ForeignKey('Track', on_delete=models.SET_NULL, null=True, related_name='+')
+    # What follows by itself, so that everyone's player can go on by then.
+    next_track = models.ForeignKey('Track', on_delete=models.SET_NULL, null=True, related_name='+')
+    playlist = models.ForeignKey('Playlist', on_delete=models.SET_NULL, null=True, related_name='+')
+    # What the host's player lists as next: the tracks they queued by hand, and
+    # then the rest of the playlist in the order it plays.
+    up_next_ids = models.JSONField(default=list)
+    rest_ids = models.JSONField(default=list)
+    position = models.FloatField(default=0)
+    is_playing = models.BooleanField(default=False)
+    playback_rate = models.FloatField(default=1)
+    # When the player was at `position`.
+    recorded_at = models.DateTimeField(default=timezone.now)
+
+    def __str__(self):
+        return f"{self.host.username}'s shared session"
+
+
+class SharedSessionMember(models.Model):
+    """A friend the host invited. They can join, leave and join again."""
+    session = models.ForeignKey(SharedSession, on_delete=models.CASCADE, related_name='members')
+    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name='+')
+    invited_at = models.DateTimeField(default=timezone.now)
+    is_in = models.BooleanField(default=False)
+    # The last time they did; null when they never have.
+    joined_at = models.DateTimeField(null=True, blank=True)
+    # When their player last asked what plays.
+    seen_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=['session', 'user'], name='shared_session_member')]
+
+    def __str__(self):
+        return f"{self.user.username} in {self.session}"
 
 
 class TrackQuerySet(models.QuerySet):

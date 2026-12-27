@@ -6,6 +6,7 @@ import type { EbookContent, EbookCue, EbookSync } from '../api/types';
 import { scrollBehavior } from '../lib/focus';
 import { useFollow } from '../lib/useFollow';
 import { addFonts, drawPage, fitPages, type SentenceElements } from './bookPage';
+import { useGuest } from '../sessions/context';
 import { usePlayer } from './context';
 import { offerAudioJumpBack, PositionKeeper } from './jumpBack';
 import { pagesOf, sentenceAt, sentencePlaces } from './readalong';
@@ -39,6 +40,7 @@ export default function BookView({ trackId, content, sync }: { trackId: number; 
   const { currentTrack, playlist, queue, seek, play, playPlaylist } = usePlayer();
   const cues = useMemo(() => sync.tracks.find((t) => t.track_id === trackId)?.cues ?? [], [sync, trackId]);
   const inPlaylist = !!playlist;
+  const isGuest = useGuest() !== null;
   const places = useMemo(() => sentencePlaces(sync), [sync]);
   const contentRef = useRef<HTMLDivElement>(null);
   const pagesRef = useRef<HTMLDivElement>(null);
@@ -108,14 +110,18 @@ export default function BookView({ trackId, content, sync }: { trackId: number; 
     for (const [number, elements] of sentences) {
       const place = places.get(number);
       // One of another track needs the playlist to go on in.
-      const playable = !!place && (place.trackId === trackId || cues.some((cue) => cue[0] === number) || inPlaylist);
+      const playable = !isGuest && !!place && (place.trackId === trackId || cues.some((cue) => cue[0] === number) || inPlaylist);
       for (const el of elements) el.toggleAttribute('data-play', playable);
       if (playable) {
         elements[0].tabIndex = 0;
         elements[0].setAttribute('aria-description', 'Press Enter to play from here');
+      } else {
+        // The same page, now in a shared session.
+        elements[0]?.removeAttribute('tabindex');
+        elements[0]?.removeAttribute('aria-description');
       }
     }
-  }, [sentences, places, cues, trackId, inPlaylist]);
+  }, [sentences, places, cues, trackId, inPlaylist, isGuest]);
 
   const playFrom = useCallback(
     (el: EventTarget | undefined) => {

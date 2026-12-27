@@ -9,6 +9,8 @@ import { useAuth } from '../auth/AuthContext';
 import OfflineBanner from '../offline/OfflineBanner';
 import PlayerBar from '../player/PlayerBar';
 import { usePlayer } from '../player/context';
+import InvitationBanner from '../sessions/InvitationBanner';
+import { useGuest } from '../sessions/context';
 import { PageErrorBoundary } from './ErrorBoundary';
 import AppBackground from './AppBackground';
 import { Sidebar, TabBar, TopBar } from './shell/Sidebar';
@@ -17,10 +19,12 @@ export default function Layout({ covered = false }: { covered?: boolean }) {
   const { pathname } = useLocation();
   const { user } = useAuth();
   const hasTrack = usePlayer().currentTrack !== null;
+  // Also while the host doesn't play anything yet.
+  const isGuest = useGuest() !== null;
 
   const bare = /^\/(login|register)\/?$/.test(pathname);
   const nav = !!user && !bare;
-  const player = nav && hasTrack;
+  const player = nav && (hasTrack || isGuest);
 
   // Toasts live outside the layout; keep them clear of its bars.
   useEffect(() => {
@@ -39,6 +43,7 @@ export default function Layout({ covered = false }: { covered?: boolean }) {
       {nav && <Sidebar />}
       {nav && <TopBar />}
       <OfflineBanner />
+      {nav && <InvitationBanner />}
       <main className="app-main" tabIndex={-1}>
         <PageErrorBoundary resetKey={pathname}>
           <Outlet />

@@ -145,6 +145,7 @@ describe('routeRequest', () => {
     expect(route('/api/session/')).toBe('session');
     expect(route('/api/playback/')).toBeNull();
     expect(route('/api/friends/')).toBeNull();
+    expect(route('/api/shared-sessions/3/')).toBeNull();
     expect(route('/api/playlists/3/shares/')).toBeNull();
     expect(route('/api/playlists/3/friends/')).toBeNull();
     expect(route('/api/transcripts/search/?q=hi')).toBeNull();

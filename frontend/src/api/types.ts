@@ -47,6 +47,7 @@ export interface PlaylistSummary extends PlaylistRef {
   is_owner: boolean;
   owner_username: string;
   owner_avatar_url?: string | null;
+  owner_avatar_color?: string;
   track_count: number;
   total_duration: number;
   kind: PlaylistKind;
@@ -246,6 +247,8 @@ export interface User {
   username: string;
   /** Profile picture; missing from a user cached before there were any. */
   avatar_url?: string | null;
+  /** Behind their first letter while they have no picture; missing from a user cached before that. */
+  avatar_color?: string;
   /** How the app looks for them (lib/look.ts); null until it was first saved. */
   appearance?: Record<string, unknown> | null;
   background_url?: string | null;
@@ -260,6 +263,8 @@ export interface Person {
   id: number;
   username: string;
   avatar_url: string | null;
+  /** Behind their first letter while they have no picture. */
+  avatar_color: string;
 }
 
 export interface Friend extends Person {
@@ -297,6 +302,9 @@ export interface BookPlace extends Person {
   /** From 1; only when started. */
   chapter: number | null;
   chapter_count: number;
+  /** Where they go on; only when started. */
+  track_id: number | null;
+  position: number;
   /** Seconds into the whole book. */
   elapsed: number;
   duration: number;
@@ -396,6 +404,78 @@ export interface PlaybackUpdate {
    * state since. User-initiated reports leave it out and always take over.
    */
   seen_recorded_at_ms?: number;
+}
+
+// --- Shared sessions ---
+
+/** What a host's player reports. */
+export interface SharedState {
+  track_id: number | null;
+  /** What follows by itself. */
+  next_track_id: number | null;
+  playlist_id: number | null;
+  /** The next of the tracks queued by hand, and of the rest of the playlist. */
+  up_next_ids: number[];
+  rest_ids: number[];
+  position: number;
+  is_playing: boolean;
+  playback_rate: number;
+  /** When it was at `position` (epoch ms, server clock). */
+  recorded_at: number;
+}
+
+export interface SessionMember extends Person {
+  status: 'invited' | 'listening' | 'left';
+}
+
+/** The user's own open session. */
+export interface HostedSession {
+  id: number;
+  /** The browser tab it runs in. */
+  client: string;
+  members: SessionMember[];
+}
+
+/** A friend's session the user may join, or is in. */
+export interface SessionInvitation {
+  id: number;
+  host: Person;
+  is_in: boolean;
+  has_joined: boolean;
+  invited_at_ms: number;
+}
+
+/** What plays in the session the user is in. */
+export interface JoinedSession {
+  id: number;
+  host: Person;
+  /** The other guests. */
+  listeners: Person[];
+  /** `can_open`: they could play it on their own, too. */
+  track: (Track & { can_open: boolean }) | null;
+  next_track: (Track & { can_open: boolean }) | null;
+  /** null unless the user can open it. */
+  playlist: PlaylistRef | null;
+  /** The book a chapter is from. */
+  book: string | null;
+  /** Another one when what plays next has changed (SessionQueue). */
+  queue_key: string;
+  position: number;
+  is_playing: boolean;
+  playback_rate: number;
+  recorded_at_ms: number;
+  server_time_ms: number;
+}
+
+/** What the host's player lists, to look at. */
+export type QueuedTrack = Pick<Track, 'id' | 'name' | 'artist' | 'type' | 'duration' | 'icon_url'>;
+export interface SessionQueue {
+  /** What played then. */
+  track_id: number | null;
+  up_next: QueuedTrack[];
+  rest: QueuedTrack[];
+  /** All of the book that plays. */
+  chapters: QueuedTrack[] | null;
 }
 
 export interface PlaybackUpdateResponse extends PlaybackResponse {

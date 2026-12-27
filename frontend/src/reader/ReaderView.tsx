@@ -9,6 +9,7 @@ import { formatLong } from '../lib/format';
 import { useLook } from '../lib/look';
 import { useMediaQuery } from '../lib/useMediaQuery';
 import { usePlayer, usePlayerTime } from '../player/context';
+import { useGuest } from '../sessions/context';
 import { getJumpBack, offerAudioJumpBack, offerJumpBack, type JumpBackPoint } from '../player/jumpBack';
 import { bookClock, cueAt, secondsBetween, sentencePlaces } from '../player/readalong';
 import {
@@ -93,7 +94,12 @@ const pointIn = (page: Surface, sentence: number, share: number): EbookPoint => 
 const isPlaceSame = (a: PageView | null, b: PageView | null) =>
   !!a && !!b && a.place.document === b.place.document && a.place.sentence === b.place.sentence && a.offset === b.offset && a.page === b.page;
 
-export default function ReaderView({ content, sync, onClose, onLeave, onGone }: {
+/** Opened anew when a shared session begins or ends: from then on another player leads, and the pages of the one before say nothing. */
+export default function ReaderView(props: Parameters<typeof Reader>[0]) {
+  return <Reader key={useGuest()?.sessionId ?? 'own'} {...props} />;
+}
+
+function Reader({ content, sync, onClose, onLeave, onGone }: {
   content: EbookContent;
   sync: EbookSync;
   /** Close the full-screen player. */
@@ -200,11 +206,15 @@ export default function ReaderView({ content, sync, onClose, onLeave, onGone }: 
     if (!isHeld) follow();
   }, [cues, isHeld, following, prefs.flow, audioNow, follow]);
 
+  const guest = useGuest();
+  const isGuest = guest !== null;
   const canPlay = useCallback((sentence: number): boolean => {
+    // The host of a shared session moves the audio.
+    if (isGuest) return false;
     if (starts.has(sentence)) return true;
     const place = places.get(sentence);
     return !!place && !!playlist && place.trackId !== trackId && queue.some((t) => t.id === place.trackId);
-  }, [starts, places, playlist, queue, trackId]);
+  }, [isGuest, starts, places, playlist, queue, trackId]);
 
   /** The page doesn't move while something in it is selected. */
   const deselect = useCallback(() => {
@@ -295,12 +305,14 @@ export default function ReaderView({ content, sync, onClose, onLeave, onGone }: 
   const document_ = view?.place.document;
   const sentence_ = view?.place.sentence;
   useEffect(() => {
+    // Pages that a friend's shared session leads through aren't where the user is in the book.
+    if (isGuest) return;
     if (!placed || !isKnown || isDragging || document_ === undefined || sentence_ === undefined) return;
     // Only opening the book isn't reading on: the page can begin well before
     // the place, and each device would take it back a little further.
     if (!moved.current && !(following && isAudioHere)) return;
     setReading({ document: document_, sentence: sentence_, following });
-  }, [placed, isKnown, isDragging, document_, sentence_, following, isAudioHere, setReading]);
+  }, [isGuest, placed, isKnown, isDragging, document_, sentence_, following, isAudioHere, setReading]);
 
   // --- What the page says ---
 
@@ -311,7 +323,8 @@ export default function ReaderView({ content, sync, onClose, onLeave, onGone }: 
   const title = content.title || playlist?.name || currentTrack?.name || 'Book';
   const fraction = text && view ? (view.atEnd ? 1 : fractionOf(text, view.place.sentence)) : 0;
   const percent = text && view ? (view.atEnd ? 100 : Math.min(99, Math.floor(fraction * 100))) : null;
-  const clock = useMemo(() => bookClock(sync, playlist ? queue : currentTrack ? [currentTrack] : []), [sync, playlist, queue, currentTrack]);
+  const inBook = guest ? guest.hasChapters : !!playlist;
+  const clock = useMemo(() => bookClock(sync, inBook ? queue : currentTrack ? [currentTrack] : []), [sync, inBook, queue, currentTrack]);
 
   /** The page can begin well before the sentence being read, even in the chapter before. */
   const isReadHere = !!view && (following || isDragging) && now >= view.first && now <= view.last;

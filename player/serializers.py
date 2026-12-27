@@ -13,7 +13,7 @@ from django.db.models import Count, FloatField, Max, Min, Q, Sum, Value
 from django.db.models.functions import Coalesce
 from django.urls import reverse
 
-from .models import Ebook, Playlist, PlaylistItem, PodcastProgress, Track, UserTrackLastPlayed
+from .models import AVATAR_COLORS, Ebook, Playlist, PlaylistItem, PodcastProgress, Track, UserTrackLastPlayed
 
 GB = 1024 * 1024 * 1024
 
@@ -69,8 +69,17 @@ def avatar_url(user):
         return None
 
 
+def avatar_color(user):
+    colors = list(AVATAR_COLORS.values())
+    try:
+        return AVATAR_COLORS.get(user.userprofile.avatar_color, colors[-1])
+    except ObjectDoesNotExist:
+        return colors[user.id % len(colors)]
+
+
 def user_dto(user):
-    """The signed-in user, for themselves: other people only get avatar_url."""
+    """The signed-in user, for themselves: other people only get their picture
+    and color."""
     try:
         profile = user.userprofile
     except ObjectDoesNotExist:
@@ -79,6 +88,7 @@ def user_dto(user):
         'id': user.id,
         'username': user.username,
         'avatar_url': avatar_url(user),
+        'avatar_color': avatar_color(user),
         'appearance': profile.appearance if profile else None,
         'background_url': file_url(profile.background) if profile else None,
         'share_listening': profile.share_listening if profile else True,
@@ -86,9 +96,23 @@ def user_dto(user):
     }
 
 
+def named_books(playlist_ids, openable=()):
+    """Which of these playlists are audiobooks whose name may be told to
+    someone who can only open the `openable` ones: one author's chapters are a
+    book, rather than a person's own collection of them."""
+    stats = PlaylistItem.objects.filter(playlist__in=playlist_ids).values('playlist_id').annotate(
+        chapters=Count('id'), others=Count('id', filter=~Q(track__type='audiobook')),
+        artists=Count(Coalesce('track__artist', Value('')), distinct=True),
+    )
+    return {
+        row['playlist_id'] for row in stats
+        if not row['others'] and (row['playlist_id'] in openable or (row['chapters'] > 1 and row['artists'] == 1))
+    }
+
+
 def person_dto(user):
     """What other people see of a user."""
-    return {'id': user.id, 'username': user.username, 'avatar_url': avatar_url(user)}
+    return {'id': user.id, 'username': user.username, 'avatar_url': avatar_url(user), 'avatar_color': avatar_color(user)}
 
 
 def playlist_ref(playlist):
@@ -273,6 +297,7 @@ def playlist_summary_dto(playlist, user):
         'is_owner': playlist.owner_id == user.id,
         'owner_username': playlist.owner.username,
         'owner_avatar_url': avatar_url(playlist.owner),
+        'owner_avatar_color': avatar_color(playlist.owner),
         'track_count': stats['track_count'],
         'total_duration': finite(stats['total_duration']),
         # The type all its tracks share, 'mixed', or null when it is empty.

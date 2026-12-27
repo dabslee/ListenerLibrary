@@ -432,6 +432,41 @@ html[data-tint='off'] :is(.hero, .focus) {
   align-items: center;
   gap: 1.1rem;
 }
+/* Around the circle the rest of the picture shows through, darker. */
+.crop-frame {
+  position: relative;
+  width: min(100%, 20rem, 55dvh);
+  margin: 0 auto;
+  aspect-ratio: 1;
+  overflow: hidden;
+  border-radius: calc(10px * var(--ll-r));
+  background: #111;
+  cursor: move;
+  touch-action: none;
+  user-select: none;
+}
+.crop-frame img {
+  position: absolute;
+  max-width: none;
+  pointer-events: none;
+}
+.crop-circle {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  outline: 2px solid rgb(255 255 255 / 85%);
+  outline-offset: -2px;
+  box-shadow: 0 0 0 10rem rgb(0 0 0 / 55%);
+  pointer-events: none;
+}
+.crop-zoom {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  max-width: 20rem;
+  margin: 1rem auto 0;
+  color: var(--ll-muted);
+}
 .panel-link {
   display: flex;
   align-items: center;

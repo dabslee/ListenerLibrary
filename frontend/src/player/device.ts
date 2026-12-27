@@ -31,6 +31,9 @@ function randomId(): string {
   });
 }
 
+/** Tells the players of this tab from another tab's (they share the device id). */
+export const TAB_ID = randomId();
+
 export function getDeviceId(): string {
   let id = readStorage(DEVICE_ID_KEY);
   if (!id) {

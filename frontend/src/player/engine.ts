@@ -9,12 +9,12 @@
 
 import { ApiError } from '../api/client';
 import { getPlayback, getPlaylist, getTrackAccess, postPlayback } from '../api/endpoints';
-import type { PlaybackResponse, PlaybackState, PlaybackUpdate, PlaybackUpdateResponse, PlaylistRef } from '../api/types';
+import type { PlaybackResponse, PlaybackState, PlaybackUpdate, PlaybackUpdateResponse, PlaylistRef, SharedState } from '../api/types';
 import type { ToastKind } from '../components/Toasts';
 import { shuffleArray } from '../lib/format';
 import { isSpoken } from '../lib/media';
 import type { AudioErrorInfo, PlayableTrack, PlayerTime, PlayOptions, RemoteDevice } from './context';
-import { getDeviceId, getDeviceName, setDeviceName as saveDeviceName } from './device';
+import { TAB_ID, getDeviceId, getDeviceName, setDeviceName as saveDeviceName } from './device';
 import * as L from './logic';
 import {
   keepMediaHandlers, refreshMediaHandlers, renewMediaHandlers, setMediaHandlers, updateMediaMetadata,
@@ -82,6 +82,11 @@ const RESTART_SONG_AFTER_SECONDS = 3;
 
 const deviceLabel = (state: PlaybackState) => state.device_name || 'another device';
 
+/** A player that waits for data this long counts as paused in a shared session. */
+const STALLED_MS = 1000;
+/** How many of the tracks to come its guests see, of each kind (QUEUE_KEPT in shared_sessions.py). */
+const SHARED_QUEUE = 100;
+
 export class PlayerEngine {
   readonly deviceId = getDeviceId();
   private prefs = loadPrefs();
@@ -117,6 +122,10 @@ export class PlayerEngine {
   private q: L.Queue = L.EMPTY_QUEUE;
   /** See claimStart. */
   private startClaim = 0;
+  /** Set while another player has the sound (suspend). */
+  private onSleep: (() => void) | null = null;
+  /** Since when the element waits for data; 0: it doesn't. */
+  private waitingSince = 0;
   /** A playlist was loaded without playing it: another device's doesn't replace it (followDevices). */
   private staysHere = false;
   /** When to ask again for the playlist's tracks, after that failed; 0: no need. */
@@ -198,6 +207,7 @@ export class PlayerEngine {
     const listeners: Array<[EventTarget, string, EventListener]> = [
       [audio, 'play', this.handlePlay],
       [audio, 'playing', this.handlePlaying],
+      [audio, 'waiting', this.handleWaiting],
       [audio, 'pause', this.handlePause],
       [audio, 'ended', this.handleEnded],
       [audio, 'timeupdate', this.handleTimeUpdate],
@@ -218,12 +228,7 @@ export class PlayerEngine {
       this.tabs = new BroadcastChannel('ll-player');
       this.tabs.onmessage = this.handleOtherTab;
     }
-    setMediaHandlers({
-      seekBy: (delta) => this.skip(delta),
-      seekTo: (seconds, fast) => this.seek(seconds, fast),
-      previous: () => this.prev(),
-      next: () => this.next(),
-    });
+    this.takeMediaControls();
     const tick = setInterval(this.tick, L.LOCAL_SAVE_INTERVAL_MS);
     return () => {
       for (const [target, type, fn] of listeners) target.removeEventListener(type, fn);
@@ -233,6 +238,77 @@ export class PlayerEngine {
       clearInterval(tick);
       if (this.audio === audio) this.audio = null;
     };
+  }
+
+  private takeMediaControls(): void {
+    setMediaHandlers({
+      seekBy: (delta) => this.skip(delta),
+      seekTo: (seconds, fast) => this.seek(seconds, fast),
+      previous: () => this.prev(),
+      next: () => this.next(),
+    });
+  }
+
+  /**
+   * The user joined a friend's shared session (sessions/follower.ts): this
+   * player stops, keeps its place and leaves the keyboard, the lock screen and
+   * the page's title alone until resume(). `onSleep` is called instead when
+   * the sleep timer runs out.
+   */
+  suspend(onSleep: () => void): void {
+    this.onSleep = onSleep;
+    // What is still being looked up doesn't start anymore.
+    this.startClaim++;
+    if (this.audio && !this.audio.paused) this.audio.pause();
+    setPlayingTitle(null);
+    setMediaHandlers(null);
+  }
+
+  resume(): void {
+    if (!this.onSleep) return;
+    this.onSleep = null;
+    if (!this.audio) return;
+    this.takeMediaControls();
+    updateMediaMetadata(this.snap.track, this.snap.playlist);
+  }
+
+  /** The sleep timer ran out. Returns whether that paused this player. */
+  sleep(): boolean {
+    const { onSleep } = this;
+    const pauses = !onSleep && this.snap.isPlaying;
+    onSleep?.();
+    if (pauses) this.pause();
+    return pauses;
+  }
+
+  /** What plays here and what follows by itself, for the guests of a shared session. */
+  sharedState(): SharedState {
+    const { track, playlist, queue, index, upNext, stopAtEnd, repeat, playbackRate } = this.snap;
+    const { audio } = this;
+    const ids = (tracks: readonly PlayableTrack[]) => tracks.slice(0, SHARED_QUEUE).map((t) => t.id);
+    let next: PlayableTrack | undefined;
+    if (track && !stopAtEnd && !(repeat === 'one' && !isSpoken(track.type))) {
+      const index = L.nextIndex(this.snap);
+      next = upNext[0] ?? (index === null ? undefined : this.q.queue[index]);
+    }
+    return {
+      track_id: track?.id ?? null,
+      next_track_id: next?.id ?? null,
+      playlist_id: playlist?.id ?? null,
+      // As in the queue (Queue.tsx).
+      up_next_ids: ids(upNext),
+      rest_ids: ids(queue.slice(index + 1, index + 1 + SHARED_QUEUE)),
+      // What another device plays is only shown here.
+      position: (this.remoteBase ? null : this.currentPosition()) ?? this.time.position,
+      is_playing: !!track && !!audio && !audio.paused && !audio.ended && !this.isStuck(audio),
+      playback_rate: playbackRate,
+      recorded_at: this.serverNow(),
+    };
+  }
+
+  /** It should play, but has no sound to: the guests wait where it is. */
+  private isStuck(audio: HTMLAudioElement): boolean {
+    return !!audio.error || (audio.readyState < 3 && !!this.waitingSince && Date.now() - this.waitingSince > STALLED_MS);
   }
 
   /** The logged-in user changed (null = logged out: stop syncing, clear the player). */
@@ -316,7 +392,7 @@ export class PlayerEngine {
 
   play = (): void => {
     const audio = this.audio;
-    if (!audio || !this.snap.track || !audio.getAttribute('src')) return;
+    if (!audio || !this.snap.track || !audio.getAttribute('src') || this.onSleep) return;
     this.markAction();
     // Playing here takes over from another device, from where it had got to.
     this.takeOver(true);
@@ -650,10 +726,10 @@ export class PlayerEngine {
       next.positionsVersion = prev.positionsVersion + 1;
     }
     this.snap = next;
-    if (next.track !== prev.track || next.playlist !== prev.playlist) {
-      updateMediaMetadata(next.track, next.playlist);
+    if (!this.onSleep) {
+      if (next.track !== prev.track || next.playlist !== prev.playlist) updateMediaMetadata(next.track, next.playlist);
+      setPlayingTitle(next.isPlaying ? L.documentTitleFor(next.track) : null);
     }
-    setPlayingTitle(next.isPlaying ? L.documentTitleFor(next.track) : null);
     this.onSnapshot?.(next);
   }
 
@@ -776,6 +852,7 @@ export class PlayerEngine {
     if (!audio) return;
     this.loadToken++;
     this.wanted = false;
+    this.waitingSince = 0;
     this.pending = { position: startPosition, mode: autoplay ? 'afterPlay' : 'onReady' };
     this.update({ track, ended: false });
     this.applyRateFor(track);
@@ -794,6 +871,11 @@ export class PlayerEngine {
   private startPlayback(): void {
     const audio = this.audio;
     if (!audio) return;
+    if (this.onSleep) {
+      if (this.pending) this.pending.mode = 'onReady';
+      if (audio.readyState > 0) this.applyPending();
+      return;
+    }
     this.wanted = true;
     this.update({ ended: false });
     const token = this.loadToken;
@@ -880,12 +962,12 @@ export class PlayerEngine {
     this.markAction();
     this.takeOver(true);
     this.schedulePost();
-    this.tabs?.postMessage({ playing: this.userId });
+    this.tabs?.postMessage({ playing: this.userId, tab: TAB_ID });
   };
 
   /** Another tab of this browser (the same device to the server) started playing. */
-  private handleOtherTab = (event: MessageEvent<{ playing?: string }>): void => {
-    if (!this.snap.isPlaying || event.data?.playing !== this.userId) return;
+  private handleOtherTab = (event: MessageEvent<{ playing?: string; tab?: string }>): void => {
+    if (!this.snap.isPlaying || event.data?.playing !== this.userId || event.data.tab === TAB_ID) return;
     void this.persist('podcast', { isPlaying: false });
     this.cancelScheduledPost();
     this.pauseQuietly();
@@ -895,7 +977,12 @@ export class PlayerEngine {
   };
 
   // Lock-screen controls only take once the audio is iOS's Now Playing item.
+  private handleWaiting = (): void => {
+    this.waitingSince ||= Date.now();
+  };
+
   private handlePlaying = (): void => {
+    this.waitingSince = 0;
     renewMediaHandlers();
   };
 
@@ -999,7 +1086,7 @@ export class PlayerEngine {
   };
 
   private handleKeyDown = (event: KeyboardEvent): void => {
-    if (!this.snap.track) return;
+    if (!this.snap.track || this.onSleep) return;
     const active = document.activeElement as HTMLElement | null;
     // A focused row/handle/badge that handles keys itself (it may also have
     // called preventDefault): Space there must not also toggle playback.

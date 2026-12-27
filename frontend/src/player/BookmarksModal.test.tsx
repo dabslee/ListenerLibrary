@@ -14,7 +14,7 @@ const mocks = vi.hoisted(() => ({
   },
 }));
 vi.mock('../api/endpoints', () => mocks.api);
-vi.mock('./context', () => ({ usePlayer: () => mocks.player, usePlayerTime: () => ({ position: 65, duration: 100 }) }));
+vi.mock('./context', () => ({ usePlayer: () => mocks.player, useOwnPlayer: () => mocks.player, usePlayerTime: () => ({ position: 65, duration: 100 }) }));
 
 const rain = { id: 7, name: 'Rain' };
 const chapters = [1, 2].map((id) => ({ id, name: `Chapter ${id}`, type: 'audiobook', duration: 1000, position: id === 2 ? 300 : 200, position_recorded_at_ms: 1, last_played: id === 2 ? '2026-12-01T00:00:00Z' : null }));

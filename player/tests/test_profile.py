@@ -10,7 +10,8 @@ from django.core.management import call_command
 from PIL import Image
 
 from player.forms import MAX_PICTURE_BYTES
-from player.models import Playlist, UserProfile
+from player.models import AVATAR_COLORS, Playlist, UserProfile
+from player.serializers import avatar_color
 
 from .utils import ApiTestCase, png_bytes
 
@@ -74,6 +75,20 @@ class AvatarTests(ApiTestCase):
         self.assertEqual(self.client.post(URL).status_code, 400)
         self.assertEqual(self.stored(), kept)
 
+    def test_everyone_gets_a_color(self):
+        users = [self.make_user(f'user{i}') for i in range(30)]
+        picked = {user.userprofile.avatar_color for user in users}
+        self.assertLessEqual(picked, set(AVATAR_COLORS))
+        self.assertGreater(len(picked), 1)
+        # It stays theirs.
+        color = self.client.get('/api/session/').json()['user']['avatar_color']
+        self.assertEqual(color, AVATAR_COLORS[UserProfile.objects.get(user=self.user).avatar_color])
+        self.upload()
+        self.assertEqual(self.client.get('/api/session/').json()['user']['avatar_color'], color)
+        # Also of someone whose profile the admin deleted.
+        UserProfile.objects.filter(user=self.user).delete()
+        self.assertIn(avatar_color(User.objects.get(pk=self.user.pk)), AVATAR_COLORS.values())
+
     def test_needs_a_login(self):
         self.client.logout()
         self.assertEqual(self.upload().status_code, 401)
@@ -87,6 +102,7 @@ class AvatarTests(ApiTestCase):
         playlist.accessors.add(self.user)
         summary = self.client.get('/api/playlists/').json()[0]
         self.assertEqual(summary['owner_avatar_url'], owner.userprofile.avatar.url)
+        self.assertEqual(summary['owner_avatar_color'], avatar_color(owner))
         self.assertNotIn('appearance', summary)
 
     def test_metadata_is_not_kept(self):

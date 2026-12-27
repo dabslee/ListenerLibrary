@@ -9,6 +9,7 @@ import CoverArt from '../components/CoverArt';
 import { NowPlayingBars } from '../components/tracks/NowPlaying';
 import { focusIfLost } from '../lib/focus';
 import { formatTime } from '../lib/format';
+import { useGuest } from '../sessions/context';
 import { usePlayer, type PlayableTrack } from './context';
 import { offerAudioJumpBack, PositionKeeper } from './jumpBack';
 import { cleanIconUrl } from './logic';
@@ -29,23 +30,33 @@ function QueueRow({
   index?: number;
   current?: boolean;
   isPlaying?: boolean;
-  onClick: () => void;
+  /** Without it the row is only there to look at. */
+  onClick?: () => void;
   onRemove?: () => void;
 }) {
+  const content = (
+    <>
+      {index !== undefined ? (
+        <span className="track-number text-center flex-shrink-0">{current ? <NowPlayingBars playing={isPlaying} /> : index + 1}</span>
+      ) : (
+        <CoverArt src={cleanIconUrl(track.icon_url)} kind={track.type} size={40} />
+      )}
+      <span className="flex-grow-1 min-w-0">
+        <span className="track-name d-block">{track.name}</span>
+        {track.artist && index === undefined && <span className="track-sub d-block text-truncate">{track.artist}</span>}
+      </span>
+      <span className="track-time tabular">{formatTime(track.duration)}</span>
+    </>
+  );
   return (
-    <li className={`queue-row${current ? ' current' : ''}`} aria-current={current ? 'true' : undefined}>
-      <button type="button" onClick={onClick}>
-        {index !== undefined ? (
-          <span className="track-number text-center flex-shrink-0">{current ? <NowPlayingBars playing={isPlaying} /> : index + 1}</span>
-        ) : (
-          <CoverArt src={cleanIconUrl(track.icon_url)} kind={track.type} size={40} />
-        )}
-        <span className="flex-grow-1 min-w-0">
-          <span className="track-name d-block">{track.name}</span>
-          {track.artist && index === undefined && <span className="track-sub d-block text-truncate">{track.artist}</span>}
-        </span>
-        <span className="track-time tabular">{formatTime(track.duration)}</span>
-      </button>
+    <li className={`queue-row${current ? ' current' : ''}${onClick ? '' : ' view-only'}`} aria-current={current ? 'true' : undefined}>
+      {onClick ? (
+        <button type="button" onClick={onClick}>
+          {content}
+        </button>
+      ) : (
+        <div>{content}</div>
+      )}
       {onRemove && (
         <button type="button" className="icon-btn icon-btn-sm" title="Remove from queue" aria-label={`Remove ${track.name} from the queue`} onClick={onRemove}>
           <i className="fas fa-xmark" aria-hidden="true"></i>
@@ -55,10 +66,16 @@ function QueueRow({
   );
 }
 
-/** `chapters`: list the whole book, with the current chapter marked, rather than only what is left. */
+/**
+ * `chapters`: list the whole book, with the current chapter marked, rather
+ * than only what is left. In a friend's shared session it is their queue, and
+ * theirs to change.
+ */
 export function QueueList({ chapters = false }: { chapters?: boolean }) {
   const { currentTrack, playlist, queue, queueIndex, upNext, isPlaying, jumpTo, togglePlay, removeFromUpNext, clearUpNext } =
     usePlayer();
+  const guest = useGuest();
+  const isGuest = guest !== null;
   const [limit, setLimit] = useState(PAGE);
   const position = useRef(0);
   const remove = (i: number) => {
@@ -87,7 +104,7 @@ export function QueueList({ chapters = false }: { chapters?: boolean }) {
         <>
           <h3 className="queue-heading">Now playing</h3>
           <ul className="queue-list">
-            <QueueRow track={currentTrack} current isPlaying={isPlaying} onClick={togglePlay} />
+            <QueueRow track={currentTrack} current isPlaying={isPlaying} onClick={isGuest ? undefined : togglePlay} />
           </ul>
         </>
       )}
@@ -95,13 +112,20 @@ export function QueueList({ chapters = false }: { chapters?: boolean }) {
         <>
           <div className="queue-heading">
             <h3 className="queue-heading p-0 m-0">Next in queue</h3>
-            <button type="button" className="btn btn-sm btn-outline-secondary" onClick={clearUpNext}>
-              Clear
-            </button>
+            {!isGuest && (
+              <button type="button" className="btn btn-sm btn-outline-secondary" onClick={clearUpNext}>
+                Clear
+              </button>
+            )}
           </div>
           <ul className="queue-list">
             {upNext.map((track, i) => (
-              <QueueRow key={`${track.id}-${i}`} track={track} onClick={() => goTo(i, 'upNext')} onRemove={() => remove(i)} />
+              <QueueRow
+                key={`${track.id}-${i}`}
+                track={track}
+                onClick={isGuest ? undefined : () => goTo(i, 'upNext')}
+                onRemove={isGuest ? undefined : () => remove(i)}
+              />
             ))}
           </ul>
         </>
@@ -130,10 +154,11 @@ export function QueueList({ chapters = false }: { chapters?: boolean }) {
                 <QueueRow
                   key={`${track.id}-${index}`}
                   track={track}
-                  index={track.type === 'audiobook' ? index : undefined}
+                  // A guest doesn't learn its place in every playlist.
+                  index={track.type === 'audiobook' && (!guest || guest.hasChapters) ? index : undefined}
                   current={current}
                   isPlaying={isPlaying}
-                  onClick={() => (current ? togglePlay() : goTo(index, 'queue'))}
+                  onClick={isGuest ? undefined : () => (current ? togglePlay() : goTo(index, 'queue'))}
                 />
               );
             })}

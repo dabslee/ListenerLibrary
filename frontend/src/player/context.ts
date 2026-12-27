@@ -6,6 +6,7 @@
 
 import { createContext, useContext } from 'react';
 import type { PlaybackState, PlaylistRef, Track } from '../api/types';
+import type { PlayerEngine } from './engine';
 import type { RepeatMode } from './logic';
 
 /**
@@ -206,6 +207,8 @@ export interface PlayerTime {
   duration: number;
 }
 
+/** The engine itself, only for shared sessions (sessions/). */
+export const PlayerEngineContext = createContext<PlayerEngine | null>(null);
 export const PlayerContext = createContext<PlayerApi | null>(null);
 export const PlayerTimeContext = createContext<PlayerTime>({ position: 0, duration: 0 });
 /**
@@ -215,6 +218,9 @@ export const PlayerTimeContext = createContext<PlayerTime>({ position: 0, durati
 export const PlayerActionsContext = createContext<PlayerActions | null>(null);
 /** The sleep timer, split out because its countdown ticks every second. */
 export const SleepTimerContext = createContext<SleepTimerApi | null>(null);
+
+/** The user's own player, while a friend's shared session has taken its place (sessions/). */
+export const OwnPlayerContext = createContext<{ player: PlayerApi; time: PlayerTime } | null>(null);
 
 export function usePlayer(): PlayerApi {
   const ctx = useContext(PlayerContext);
@@ -231,6 +237,17 @@ export function usePlayerActions(): PlayerActions {
 
 export function usePlayerTime(): PlayerTime {
   return useContext(PlayerTimeContext);
+}
+
+/** For how far the user is in something: not what a friend plays to them. */
+export function useOwnPlayer(): PlayerApi {
+  const player = usePlayer();
+  return useContext(OwnPlayerContext)?.player ?? player;
+}
+
+export function useOwnPlayerTime(): PlayerTime {
+  const time = usePlayerTime();
+  return useContext(OwnPlayerContext)?.time ?? time;
 }
 
 /** The sleep timer and its countdown. Only the few components that show it should subscribe. */

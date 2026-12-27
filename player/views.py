@@ -15,6 +15,7 @@ from django.utils.http import content_disposition_header
 
 from .media_types import audio_content_type
 from .models import Ebook, Track, Transcript
+from .shared_sessions import hearable_tracks
 
 # Headers for audio responses. Opened directly (not through <audio>), the
 # file must never be rendered as a page of this origin: nosniff stops content
@@ -124,8 +125,9 @@ class RangeFileWrapper:
 @login_required_or_401
 def stream_track(request, track_id):
     # The owner can stream any of their tracks; accessors can stream tracks
-    # that belong to a playlist they have been granted access to.
-    track = get_object_or_404(Track.objects.accessible_by(request.user), pk=track_id)
+    # that belong to a playlist they have been granted access to, and whoever
+    # is in a shared session what plays there.
+    track = get_object_or_404(hearable_tracks(request.user), pk=track_id)
     path = track.file.path
     # Only ever an audio type or application/octet-stream: an uploaded .html
     # or .svg must not be served as a renderable page of this origin.
