@@ -474,19 +474,25 @@ a.plain-link:hover {
 .focus-friends {
   position: relative;
   height: 30px;
-  margin: 0 9px -3px;
+  margin: 0 9px -5px;
 }
-/* Points at the bar. */
-.focus-friends .friend-marker::after {
+/* A pin on the bar: the picture lies over the top of the arrow, in a ring of
+   the arrow's color. */
+.focus-friends .friend-marker::before {
   content: '';
   position: absolute;
-  top: calc(50% + 16px);
+  z-index: -1;
+  top: calc(50% + 11px);
   left: 50%;
   border: solid transparent;
-  border-width: 6px 5px 0;
+  border-width: 10px 8px 0;
   border-top-color: var(--ll-muted);
   transform: translateX(-50%);
   pointer-events: none;
+}
+.focus-friends .friend-marker > button .avatar,
+.focus-friends .friend-marker-more {
+  box-shadow: 0 0 0 2px var(--ll-muted);
 }
 .friend-places {
   --bs-popover-max-width: min(22rem, calc(100vw - 1rem));
