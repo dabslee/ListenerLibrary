@@ -327,7 +327,10 @@ class SharedSessionAccessTest(SharedSessionTestCase):
         key = self.key(session)
         book.accessors.add(self.bob)
         self.assertNotEqual(self.key(session), key)
-        self.assertEqual(len(self.queue(self.bob, session).json()['chapters']), 4)
+        # Songs among them can be shuffled, so what comes next is only in the rest.
+        self.assertIsNone(self.queue(self.bob, session).json()['chapters'])
+        PlaylistItem.objects.filter(track=self.other).delete()
+        self.assertEqual(len(self.queue(self.bob, session).json()['chapters']), 3)
 
     def test_asking_what_plays_is_cheap(self):
         for track in (self.track, self.next):

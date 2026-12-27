@@ -285,8 +285,9 @@ def queue_dto(member):
     if _is_book_told(member, _can_open_playlist(member)):
         items = session.playlist.playlistitem_set.select_related('track').order_by('order', 'id')
         chapters = [item.track for item in items]
-        # One from elsewhere, queued by hand.
-        if session.track_id not in {track.id for track in chapters}:
+        # Songs among them make it no book: its order may be shuffled. Nor is
+        # it the book of a chapter from elsewhere, queued by hand.
+        if session.track_id not in {t.id for t in chapters} or any(t.type != 'audiobook' for t in chapters):
             chapters = None
 
     def listed(track):
