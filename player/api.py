@@ -33,7 +33,7 @@ from django.views.csrf import csrf_failure as django_csrf_failure
 from django.views.decorators.csrf import csrf_exempt, ensure_csrf_cookie
 from mutagen import File as MutagenFile
 
-from . import bookmarks as all_bookmarks, booknotes, epub, friends as friendships, m4b, readalong, shared_sessions
+from . import bookmarks as all_bookmarks, booknotes, booksearch, epub, friends as friendships, m4b, readalong, shared_sessions
 from .epub_css import storable
 from .forms import (
     PictureForm, BookmarkForm, PlaylistForm, PlaylistUploadForm, TrackForm, TrackUploadForm, TranscriptUploadForm,
@@ -878,7 +878,7 @@ def transcripts(request):
 def _is_spoken(needle, srt):
     """Whether the text has it, rather than a subtitle's number or time
     (a search for "1984" matches the 1984th subtitle of a long book)."""
-    lines = srt.lower().splitlines()
+    lines = booksearch.straight(srt.lower()).splitlines()
     return any(
         needle in line for line, after in zip(lines, [*lines[1:], ''])
         if '-->' not in line and '-->' not in after
@@ -887,33 +887,41 @@ def _is_spoken(needle, srt):
 
 @api_view('GET')
 def search_transcripts(request):
-    query = request.GET.get('q') or ''
+    """What is said in the tracks the user can reach: their own, or tracks in
+    a playlist they have been granted access to. In the words of the playlist's
+    EPUB where a track is lined up with one, else in those of its transcript,
+    as for the parts of a track that aren't from the book."""
+    query = booksearch.plain(request.GET.get('q') or '')
     if len(query) < 2:
         return JsonResponse([], safe=False)
 
-    # Transcripts the user can reach: their own tracks, or tracks in a
-    # playlist they have been granted access to.
-    queryset = Transcript.objects.filter(
-        track__in=Track.objects.accessible_by(request.user),
-        content__icontains=query,
-    )
+    tracks = Track.objects.accessible_by(request.user)
     playlist_id = _optional_id(request.GET, 'playlist_id')
     if playlist_id is not None:
-        queryset = queryset.filter(track__playlistitem__playlist_id=playlist_id)
+        tracks = tracks.filter(playlistitem__playlist_id=playlist_id)
     # The playlists page: only tracks in a playlist the user can open, and
     # each hit names the playlist it would play (one hit per playlist).
     in_playlists = _bool(request.GET.get('in_playlists'))
     if in_playlists:
         playlists = Playlist.objects.accessible_by(request.user)
-        queryset = queryset.filter(
-            track_id__in=PlaylistItem.objects.filter(playlist__in=playlists).values('track_id')
-        )
+        tracks = tracks.filter(pk__in=PlaylistItem.objects.filter(playlist__in=playlists).values('track_id'))
 
-    hits = []
+    with_book = set(tracks.filter(ebooksync__isnull=False).values_list('pk', flat=True))
+    in_books, searched = booksearch.search(request.user, with_book, query, SEARCH_MAX_RESULTS, playlist_id) if with_book else ([], {})
+    books_tracks = Track.objects.select_related('transcript').in_bulk({track_id for track_id, _, _ in in_books})
+    hits = [(books_tracks[track_id], start, text) for track_id, start, text in in_books if track_id in books_tracks]
+
+    pattern = booksearch.either_quotes(query)
+    has_it = {'content__iregex': pattern} if pattern else {'content__icontains': query}
+    queryset = Transcript.objects.filter(track__in=tracks, **has_it)
     needle = query.lower()
     parsed = 0
-    candidates = queryset.select_related('track', 'track__transcript').order_by('id')[:SEARCH_MAX_CANDIDATES]
+    candidates = queryset.select_related('track', 'track__transcript').order_by(
+        models.Case(models.When(track__in=searched, then=1), default=0), 'id',
+    )[:SEARCH_MAX_CANDIDATES]
     for transcript in candidates.iterator(chunk_size=SEARCH_MAX_TRANSCRIPTS):
+        if len(hits) >= SEARCH_MAX_RESULTS:
+            break
         if not _is_spoken(needle, transcript.content):
             continue
         parsed += 1
@@ -925,27 +933,26 @@ def search_transcripts(request):
             logging.error(f"Error parsing transcript {transcript.id}: {e}")
             continue
         for sub in subs:
-            if needle in sub.text.lower():
-                hits.append((transcript.track, sub))
+            start = sub.start.ordinal / 1000.0
+            if needle in booksearch.straight(sub.text.lower()) and not booksearch.is_read(searched.get(transcript.track_id, []), start):
+                hits.append((transcript.track, start, sub.text.replace('\n', ' ')))
                 if len(hits) >= SEARCH_MAX_RESULTS:
                     break
-        if len(hits) >= SEARCH_MAX_RESULTS:
-            break
 
-    unique_tracks = list({track.id: track for track, _ in hits}.values())
+    unique_tracks = list({track.id: track for track, _, _ in hits}.values())
     dto_by_id = {dto['id']: dto for dto in serialize_tracks(unique_tracks, request.user)}
 
-    def hit_dto(track, sub, **extra):
+    def hit_dto(track, start, text, **extra):
         return {
             'track': dto_by_id[track.id],
-            'start_time': sub.start.ordinal / 1000.0,
-            'start_time_formatted': str(sub.start).split(',')[0],  # HH:MM:SS
-            'text': sub.text.replace('\n', ' '),
+            'start_time': start,
+            'start_time_formatted': str(timedelta(seconds=int(start))).zfill(8),  # HH:MM:SS
+            'text': text,
             **extra,
         }
 
     if not in_playlists:
-        return JsonResponse([hit_dto(track, sub) for track, sub in hits], safe=False)
+        return JsonResponse([hit_dto(*hit) for hit in hits], safe=False)
 
     playlists_by_track = {}
     items = (
@@ -955,9 +962,9 @@ def search_transcripts(request):
     for item in items:
         playlists_by_track.setdefault(item.track_id, []).append(playlist_ref(item.playlist))
     results = [
-        hit_dto(track, sub, playlist=ref)
-        for track, sub in hits
-        for ref in playlists_by_track.get(track.id, [])
+        hit_dto(*hit, playlist=ref)
+        for hit in hits
+        for ref in playlists_by_track.get(hit[0].id, [])
     ]
     return JsonResponse(results[:SEARCH_MAX_RESULTS], safe=False)
 
@@ -1440,12 +1447,21 @@ def playlist_shares(request, playlist_id):
     ]})
 
 
-@api_view('GET')
+@api_view('GET', 'PUT')
 def playlist_friends(request, playlist_id):
-    """Where the user's friends who can open this audiobook are in it. Empty
-    for other playlists."""
-    playlist = get_object_or_404(Playlist.objects.accessible_by(request.user), pk=playlist_id)
-    return JsonResponse({'people': friendships.places_in_book(request.user, playlist)})
+    """Where the user's friends who can open this audiobook are in it, and
+    whether the user wants to see that. Empty when not, and for other
+    playlists."""
+    user = request.user
+    playlist = get_object_or_404(Playlist.objects.accessible_by(user), pk=playlist_id)
+    if request.method == 'PUT':
+        shown = request.data.get('shown')
+        if not isinstance(shown, bool):
+            raise ApiError(400, 'Invalid setting.')
+        (playlist.friends_hidden_by.remove if shown else playlist.friends_hidden_by.add)(user)
+    else:
+        shown = not playlist.friends_hidden_by.filter(pk=user.pk).exists()
+    return JsonResponse({'shown': shown, 'people': friendships.places_in_book(user, playlist) if shown else []})
 
 
 @api_view('PUT', 'DELETE')

@@ -45,7 +45,7 @@ class FriendRequestTest(FriendsTestCase):
         for method, url in (
             ('get', '/api/friends/'), ('post', '/api/friends/requests/'), ('post', '/api/friends/requests/1/'),
             ('delete', '/api/friends/1/'), ('get', '/api/playlists/1/shares/'), ('put', '/api/playlists/1/shares/1/'),
-            ('get', '/api/playlists/1/friends/'),
+            ('get', '/api/playlists/1/friends/'), ('put', '/api/playlists/1/friends/'),
             ('put', '/api/profile/privacy/'),
         ):
             self.assertEqual(getattr(self.client, method)(url).status_code, 401, url)
@@ -410,6 +410,25 @@ class BookPlacesTest(FriendsTestCase):
         self.assertEqual(self.places(self.cat), [])
         self.befriend(self.cat, self.bob)
         self.assertEqual([p['username'] for p in self.places(self.bob)], ['ann', 'cat'])
+
+    def test_can_be_hidden_by_each_who_sees_them(self):
+        self.report(self.ann, 2, 50)
+        self.report(self.bob, 1, 30)
+
+        def put(user, shown):
+            return self.as_user(user).put(self.url, {'shown': shown}, content_type='application/json')
+        self.assertIs(self.as_user(self.ann).get(self.url).json()['shown'], True)
+        for _ in range(2):
+            self.assertEqual(put(self.ann, False).json(), {'shown': False, 'people': []})
+        self.assertEqual(self.as_user(self.ann).get(self.url).json(), {'shown': False, 'people': []})
+        # Only for them, and only in this one.
+        self.assertEqual([p['username'] for p in self.places(self.bob)], ['ann'])
+        other = Playlist.objects.create(name='Other', owner=self.ann)
+        self.assertIs(self.as_user(self.ann).get(f'/api/playlists/{other.id}/friends/').json()['shown'], True)
+        self.assertEqual([p['username'] for p in put(self.ann, True).json()['people']], ['bob'])
+        self.assertEqual([p['username'] for p in self.places(self.ann)], ['bob'])
+        self.assertEqual(put(self.ann, 'no').status_code, 400)
+        self.assertEqual(put(self.make_user('stranger'), False).status_code, 404)
 
     def test_not_of_friends_who_cannot_open_it(self):
         self.report(self.bob, 1, 30)

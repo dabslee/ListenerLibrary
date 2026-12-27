@@ -223,7 +223,7 @@ function PlaylistDetailView({ id }: { id: number }) {
 
   const jumpToFriend = (place: BookPlace) => {
     const track = items.find((t) => t.id === place.track_id);
-    if (!track) return toast('That chapter is no longer in this audiobook.', 'warning');
+    if (!track) return toast('That segment is no longer in this audiobook.', 'warning');
     const from =
       current && player.currentTrack
         ? { trackId: player.currentTrack.id, position: livePosition.current }
@@ -427,6 +427,11 @@ function PlaylistDetailView({ id }: { id: number }) {
               <i className="fas fa-ellipsis" aria-hidden="true"></i>
             </Dropdown.Toggle>
             <Dropdown.Menu className="playlist-menu" popperConfig={MENU_POPPER}>
+              {isBook && (
+                <Dropdown.Item as="button" type="button" onClick={() => setSharing(ref)}>
+                  <i className="fas fa-user-group" aria-hidden="true"></i>Sharing
+                </Dropdown.Item>
+              )}
               <Dropdown.Item as="button" type="button" className="text-danger" onClick={() => setLeaving(true)}>
                 <i className="fas fa-circle-minus" aria-hidden="true"></i>Remove from my playlists
               </Dropdown.Item>
@@ -516,6 +521,8 @@ function PlaylistDetailView({ id }: { id: number }) {
 
       <ShareModal
         playlist={sharing}
+        isBook={isBook}
+        owner={isOwner ? undefined : playlist}
         onHide={() => setSharing(null)}
         onExited={() => {
           setShares((n) => n + 1);

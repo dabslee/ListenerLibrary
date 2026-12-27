@@ -19,7 +19,7 @@ export default function SleepTimerModal({ show, onHide }: { show: boolean; onHid
   const toast = useToast();
   const [minutes, setMinutes] = useState('');
   const active = state.endsAt !== null || state.paused;
-  const endLabel = currentTrack?.type === 'audiobook' ? 'End of chapter' : currentTrack?.type === 'podcast' ? 'End of episode' : 'End of track';
+  const endLabel = currentTrack?.type === 'audiobook' ? 'End of segment' : currentTrack?.type === 'podcast' ? 'End of episode' : 'End of track';
 
   const begin = (value: number) => {
     if (!Number.isInteger(value) || value < 1 || value > MAX_MINUTES) {

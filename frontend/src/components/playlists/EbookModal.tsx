@@ -17,7 +17,7 @@ const POLL_MS = 15_000;
 /** While there are tracks to line up, which asking makes the server go on with. */
 const ALIGN_POLL_MS = 2000;
 
-const chapters = (n: number) => `${n} ${n === 1 ? 'chapter' : 'chapters'}`;
+const segments = (n: number) => `${n} ${n === 1 ? 'segment' : 'segments'}`;
 
 function EbookStatus({ ebook, onTranscribe }: { ebook: Ebook; onTranscribe: () => Promise<void> }) {
   const { ready, aligning, waiting, missing, unmatched } = countStatuses(ebook);
@@ -27,25 +27,25 @@ function EbookStatus({ ebook, onTranscribe }: { ebook: Ebook; onTranscribe: () =
     <ul className="ebook-status">
       <li>
         <i className="fas fa-check" aria-hidden="true"></i>
-        {ready} of {chapters(ebook.tracks.length)} synced
+        {ready} of {segments(ebook.tracks.length)} synced
       </li>
       {aligning > 0 && (
         <li>
           <i className="fas fa-spinner fa-spin" aria-hidden="true"></i>
-          {chapters(aligning)} syncing
+          {segments(aligning)} syncing
         </li>
       )}
       {waiting > 0 && (
         <li>
           <i className="fas fa-hourglass-half" aria-hidden="true"></i>
-          {chapters(waiting)} waiting for a transcript
+          {segments(waiting)} waiting for a transcript
         </li>
       )}
       {missing > 0 && (
         <li>
           <i className="fas fa-circle-exclamation" aria-hidden="true"></i>
           <span>
-            {chapters(missing)} without a transcript{' '}
+            {segments(missing)} without a transcript{' '}
             <button
               type="button"
               className="btn btn-link p-0 align-baseline"
@@ -63,7 +63,7 @@ function EbookStatus({ ebook, onTranscribe }: { ebook: Ebook; onTranscribe: () =
       {unmatched > 0 && (
         <li>
           <i className="fas fa-circle-question" aria-hidden="true"></i>
-          {isWrong ? "The audio doesn't match this EPUB" : `${chapters(unmatched)} not in the EPUB`}
+          {isWrong ? "The audio doesn't match this EPUB" : `${segments(unmatched)} not in the EPUB`}
         </li>
       )}
     </ul>

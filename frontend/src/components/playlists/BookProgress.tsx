@@ -17,7 +17,7 @@ interface Props {
   items: Track[];
   resumeAt: number | null;
   positionOf: (track: Track) => number;
-  /** Changes when the book may be shared with others than before. */
+  /** Changes when the book may be shared with others than before, or the friends in it shown or hidden. */
   version: number;
   onJump: (place: BookPlace) => void;
 }
@@ -62,14 +62,14 @@ function View({ items, name, friends, onJump, place }: ViewProps & { place: Plac
         </div>
       ) : (
         <div className="d-flex justify-content-between gap-3">
-          <span>{done && place ? `Chapter ${place.index + 1} of ${items.length}` : 'Not started'}</span>
+          <span>{done && place ? `Segment ${place.index + 1} of ${items.length}` : 'Not started'}</span>
           <span>{done ? `${formatLong(total - done)} left` : formatLong(total)}</span>
         </div>
       )}
       {(!finished || friends.length > 0) && (
         <div className={friends.length ? 'marked-meter' : 'mt-1'}>
           <Meter fraction={done / total} label={`Progress in ${name}`} />
-          {friends.length > 0 && <FriendMarkers places={friends} onJump={onJump} />}
+          {friends.length > 0 && <FriendMarkers places={friends} aheadOf={(p) => p.elapsed - done} onJump={onJump} />}
         </div>
       )}
     </div>

@@ -193,7 +193,7 @@ export default function BookmarksModal({ show, onHide }: { show: boolean; onHide
     const { items } = await getPlaylist(playlist.id);
     if (!isLatest()) return;
     const index = items.findIndex((t) => t.id === track!.id);
-    if (index < 0) throw new Error('The chapter is not in the playlist any more');
+    if (index < 0) throw new Error('The segment is not in the playlist any more');
     player.playPlaylist(playlist, items, index, { position: position!, exactPosition: true });
   };
 

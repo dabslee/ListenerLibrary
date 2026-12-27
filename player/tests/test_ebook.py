@@ -12,7 +12,7 @@ from unittest import TestCase as PlainTestCase, mock
 
 from django.core.files.uploadedfile import SimpleUploadedFile
 
-from player import epub
+from player import booksearch, epub
 from player.align import BookIndex, align
 from player.epub_css import font_alias
 from player.models import Ebook, EbookSync, Playlist, PlaylistItem, Transcript
@@ -613,6 +613,29 @@ class AlignTests(PlainTestCase):
         self.assertEqual(align(self.book, []), [])
 
 
+class SearchTests(PlainTestCase):
+    def test_quotes_and_capitals_and_what_is_not_seen(self):
+        sentences = ['\u201cI don\u2019t know,\u201d she  said.', 'An \u0130stanbul mo\u00adrning.']
+        for query in ('"i don\'t KNOW,"', '\u201cI don\u2019t'):
+            wanted = booksearch._folded(booksearch.plain(query))
+            self.assertEqual(list(booksearch._matches(sentences, wanted)), [(0, '\u201cI don\u2019t know,\u201d she said.')])
+        self.assertEqual(list(booksearch._matches(sentences, 'morning')), [(1, 'An \u0130stanbul morning.')])
+
+    def test_a_long_book_takes_no_time(self):
+        sentences = ['\u201cShe wouldn\u2019t say what it was, and nobody in the whole of the village asked her about it.\u201d'] * 26000
+        started = time.monotonic()
+        self.assertEqual(list(booksearch._matches(sentences, 'needle')), [])
+        self.assertLess(time.monotonic() - started, 1)
+
+    def test_a_long_sentence_is_cut_around_the_match(self):
+        sentence = 'before ' * 50 + 'needle' + ' after' * 50 + '.'
+        [(_, text)] = booksearch._matches([sentence], 'needle')
+        self.assertRegex(text, r'^\u2026(before )+needle( after)+\u2026$')
+        self.assertLessEqual(len(text), booksearch.MAX_TEXT)
+        [(_, text)] = booksearch._matches(['x' * 500 + 'needle'], 'needle')
+        self.assertEqual(text, '\u2026' + 'x' * 80 + 'needle')
+
+
 class EbookApiTests(ApiTestCase):
     def setUp(self):
         self.user = self.make_user()
@@ -650,6 +673,69 @@ class EbookApiTests(ApiTestCase):
         tracks = self.client.get(f'{self.url}sync/').json()['tracks']
         self.assertEqual([t['track_id'] for t in tracks], [self.one.id, self.two.id])
         self.assertEqual(tracks[1]['cues'][-1][0], 9)
+
+    def found(self, query, client=None, **params):
+        hits = (client or self.client).get('/api/transcripts/search/', {'q': query, **params}).json()
+        return [(hit['track']['id'], round(hit['start_time']), hit['text']) for hit in hits]
+
+    def test_search_is_in_the_words_of_the_book(self):
+        heard = [s.replace('lighthouse keeper', 'light house keeper') for s in CHAPTER_ONE]
+        self.transcribe(self.one, heard)
+        self.assertEqual(self.found('light house keeper'), [(self.one.id, 0.0, heard[0])])
+        self.upload()
+        self.assertEqual(self.found('light house keeper'), [])
+        hit = (self.one.id, 0.0, CHAPTER_ONE[0])
+        self.assertEqual(self.found('Lighthouse  KEEPER'), [hit])
+        self.assertEqual(self.found('lighthouse keeper', playlist_id=self.playlist.id), [hit])
+        [with_playlist] = self.client.get('/api/transcripts/search/', {'q': 'lighthouse keeper', 'in_playlists': 1}).json()
+        self.assertEqual((with_playlist['playlist']['id'], with_playlist['start_time_formatted']), (self.playlist.id, '00:00:00'))
+        # One hit for a sentence; the next one starts four seconds later.
+        self.assertEqual([start for _, start, _ in self.found('he')], [0.0, 4.0, 8.0, 12.0])
+        self.assertEqual(self.found('been wrong. On the day'), [(self.one.id, 4.0, f'{CHAPTER_ONE[1]} {CHAPTER_ONE[2]}')])
+        # Not read in this audio: the second chapter isn't lined up.
+        self.assertEqual(self.found('schoolteacher'), [])
+        self.transcribe(self.two, ['Something else entirely was said by the schoolteacher in this one.'] * 4)
+        self.client.get(self.url)
+        # Not from the book, so by its transcript.
+        self.assertEqual(len(self.found('schoolteacher')), 4)
+        elsewhere = Playlist.objects.create(name='Elsewhere', owner=self.user)
+        self.assertEqual(self.found('lighthouse keeper', playlist_id=elsewhere.id), [])
+
+    def test_search_of_a_book_that_is_shared(self):
+        self.transcribe(self.one, CHAPTER_ONE)
+        self.upload()
+        friend = self.make_user('friend')
+        client = self.client_class()
+        client.force_login(friend)
+        self.assertEqual(self.found('lighthouse', client), [])
+        self.playlist.accessors.add(friend)
+        self.assertEqual(self.found('lighthouse', client), [(self.one.id, 0.0, CHAPTER_ONE[0])])
+
+    def test_search_of_what_is_not_from_the_book(self):
+        # Another story follows in the same file.
+        after = ['Then the lighthouse was sold to a man who grew orchids in it.', 'He kept them warm with the old lamp.']
+        self.transcribe(self.one, CHAPTER_ONE)
+        Transcript.objects.filter(track=self.one).update(content=srt([*spoken(CHAPTER_ONE), *spoken(after, start=100.0)]))
+        self.upload()
+        self.assertEqual(self.found('lighthouse'), [(self.one.id, 0, CHAPTER_ONE[0]), (self.one.id, 100, after[0])])
+
+    def test_search_in_a_playlist_goes_by_its_own_book(self):
+        self.transcribe(self.one, CHAPTER_ONE)
+        self.upload()
+        other = Playlist.objects.create(name='Another edition', owner=self.user)
+        PlaylistItem.objects.create(playlist=other, track=self.one, order=0)
+        text = [s.replace('lighthouse', 'light-tower') for s in CHAPTER_ONE]
+        edition = make_epub({'one.xhtml': ''.join(f'<p>{s}</p>' for s in text)})
+        self.client.post(f'/api/playlists/{other.id}/ebook/', {'file': SimpleUploadedFile('b.epub', edition)})
+        self.assertEqual(self.found('light-tower', playlist_id=other.id), [(self.one.id, 0, text[0])])
+        self.assertEqual(self.found('light-tower', playlist_id=self.playlist.id), [])
+
+    def test_search_goes_by_transcript_when_it_takes_long(self):
+        heard = [s.replace('lighthouse', 'light house') for s in CHAPTER_ONE]
+        self.transcribe(self.one, heard)
+        self.upload()
+        with mock.patch('player.booksearch.MAX_SECONDS', 0):
+            self.assertEqual(self.found('light house'), [(self.one.id, 0.0, heard[0])])
 
     def test_lines_up_again_only_when_a_transcript_changes(self):
         self.transcribe(self.one, CHAPTER_ONE)

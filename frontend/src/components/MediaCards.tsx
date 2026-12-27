@@ -81,7 +81,7 @@ function ContinueProgress({ item, position }: { item: ContinueItem; position: nu
   return (
     <>
       <div className="continue-sub text-wrap mb-2">
-        {book && `Chapter ${book.chapter} · `}
+        {book && `Segment ${book.chapter} · `}
         {formatLong(total - done)} left
       </div>
       <Meter fraction={total > 0 ? done / total : 0} label={`Progress in ${item.playlist && book ? item.playlist.name : track.name}`} />

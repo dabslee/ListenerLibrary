@@ -40,8 +40,8 @@ export function kindIcon(kind: PlaylistKind | undefined): string {
   return kind && kind !== 'mixed' ? typeIcon(kind) : 'fa-music';
 }
 
-/** "12 chapters", "1 episode", "8 tracks". */
+/** "12 segments", "1 episode", "8 tracks". The files of an audiobook need not be its chapters, which their names tell. */
 export function countLabel(count: number, kind?: PlaylistKind): string {
-  const noun = kind === 'audiobook' ? 'chapter' : kind === 'podcast' ? 'episode' : 'track';
+  const noun = kind === 'audiobook' ? 'segment' : kind === 'podcast' ? 'episode' : 'track';
   return `${count} ${noun}${count === 1 ? '' : 's'}`;
 }

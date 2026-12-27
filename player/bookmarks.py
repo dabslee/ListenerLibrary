@@ -12,7 +12,7 @@ from .serializers import accessible_playlist_ids, accessible_track_ids, bookmark
 NEARBY = 10
 
 
-class _Book:
+class BookPlaces:
     """The places in one book."""
 
     def __init__(self, ebook, tracks, chapters):
@@ -100,7 +100,7 @@ def grouped(user):
     for ebook in ebooks.values():
         if ebook.id not in marks and ebook.id not in in_book:
             continue
-        book = _Book(ebook, tracks[ebook.playlist_id], chapters.get(ebook.id) or [])
+        book = BookPlaces(ebook, tracks[ebook.playlist_id], chapters.get(ebook.id) or [])
         items = [
             (book.place_of(b.track_id, finite(b.position)), {'kind': 'audio', **dto(b)}) for b in in_book.get(ebook.id, [])
         ]

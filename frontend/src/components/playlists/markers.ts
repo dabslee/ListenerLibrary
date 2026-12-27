@@ -1,4 +1,4 @@
-// Which friends share a marker on a book's progress bar (FriendMarkers.tsx).
+// Which friends share a marker on a progress bar (FriendMarkers.tsx).
 
 import type { BookPlace } from '../../api/types';
 
@@ -16,20 +16,21 @@ interface Cluster {
 }
 
 const widthOf = (count: number) => MARKER_SIZE + STACK_STEP * (Math.min(count, STACKED) - 1);
-const middle = (people: BookPlace[]) => people.reduce((sum, p) => sum + p.elapsed / p.duration, 0) / people.length;
+const ofBook = (place: BookPlace) => place.elapsed / place.duration;
 
 /** Friends whose pictures would lie on top of each other on a bar this wide are put together. */
-export function clusterMarkers(places: readonly BookPlace[], width: number): Cluster[] {
+export function clusterMarkers(places: readonly BookPlace[], width: number, fractionOf: (place: BookPlace) => number = ofBook): Cluster[] {
   const clusters: Cluster[] = [];
-  const sorted = [...places].sort((a, b) => a.elapsed / a.duration - b.elapsed / b.duration);
+  const at = (place: BookPlace) => Math.min(1, fractionOf(place));
+  const sorted = [...places].sort((a, b) => at(a) - at(b));
   for (const place of sorted) {
-    clusters.push({ people: [place], at: Math.min(1, place.elapsed / place.duration) });
+    clusters.push({ people: [place], at: at(place) });
     // Two that become one are wider, and may reach the one before.
     while (clusters.length > 1) {
       const [a, b] = clusters.slice(-2);
       if ((b.at - a.at) * width >= (widthOf(a.people.length) + widthOf(b.people.length)) / 2) break;
       const people = [...a.people, ...b.people];
-      clusters.splice(-2, 2, { people, at: Math.min(1, middle(people)) });
+      clusters.splice(-2, 2, { people, at: people.reduce((sum, p) => sum + at(p), 0) / people.length });
     }
   }
   return clusters;

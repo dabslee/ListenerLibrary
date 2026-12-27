@@ -310,6 +310,12 @@ export interface BookPlace extends Person {
   duration: number;
 }
 
+export interface BookPlaces {
+  /** Whether the user wants to see them; `people` is empty when not. */
+  shown: boolean;
+  people: BookPlace[];
+}
+
 /** A friend, or someone else the admin gave access, in a playlist's sharing. */
 export interface SharePerson extends Person {
   is_friend: boolean;

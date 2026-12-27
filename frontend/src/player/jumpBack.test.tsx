@@ -3,6 +3,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MemoryRouter } from 'react-router';
+import type { BookPlace } from '../api/types';
 import { AuthProvider } from '../auth/AuthContext';
 import { PageCoverContext } from '../lib/pageCover';
 import FocusPlayerPage from '../pages/FocusPlayerPage';
@@ -16,6 +17,7 @@ import { getScrub } from './scrub';
 /** Others in every test: this device remembers where it was in each. */
 let chapters: PlayableTrack[];
 let firstId = 0;
+let friends: BookPlace[];
 const segments = [0, 1, 2, 3].map((i) => ({ start: i * 50, end: i * 50 + 50, text: `line ${i}` }));
 const json = (data: unknown) => new Response(JSON.stringify(data), { headers: { 'Content-Type': 'application/json' } });
 
@@ -30,6 +32,7 @@ function Probe() {
 
 beforeEach(() => {
   time = 0;
+  friends = [];
   firstId += 10;
   chapters = ['One', 'Two', 'Three'].map((name, i) => ({
     id: firstId + i, name, artist: null, type: 'audiobook', duration: 200, icon_url: null, stream_url: `/track/${firstId + i}/stream/`,
@@ -40,6 +43,7 @@ beforeEach(() => {
       if (url.startsWith('/api/session/')) return json({ authenticated: true, user: { id: 1, username: 'me' } });
       if (url.startsWith('/api/playback/')) return json({ status: 'success', state: null, server_time_ms: Date.now() });
       if (url.includes('/transcript/segments/')) return json({ status: 'success', transcript: segments });
+      if (url.endsWith('/friends/')) return json({ shown: true, people: friends });
       if (url.endsWith('/ebook/sync/')) return json({ id: null, tracks: [], waiting: [] });
       return json({ items: chapters });
     }),
@@ -109,6 +113,32 @@ async function open(page: 'focus' | 'bar' = 'focus') {
   playTo(60);
   return { view, cover: (covered: boolean) => view.rerender(app(covered)) };
 }
+
+describe('friends by the seek bar', () => {
+  it('are those in the same track, with how far apart they are and a way there and back', async () => {
+    const friend = (id: number, username: string, chapter: number, position: number): BookPlace => ({
+      id, username, avatar_url: null, avatar_color: '#1a6fb0', status: 'started', chapter, chapter_count: 3,
+      track_id: firstId + chapter - 1, position, elapsed: (chapter - 1) * 200 + position, duration: 600,
+    });
+    friends = [friend(2, 'ann', 1, 150), friend(3, 'ben', 2, 10)];
+    await open();
+    const marker = await screen.findByRole('button', { name: 'ann: Segment 1 of 3 · 8 min left, 2 min ahead of you' });
+    expect(screen.queryByRole('button', { name: /^ben/ })).toBeNull();
+    expect(marker.parentElement!.style.left).toBe('75%');
+    playTo(149);
+    expect(marker.getAttribute('aria-label')).toContain('Same place as you');
+    playTo(180);
+    expect(marker.getAttribute('aria-label')).toContain('30 sec behind you');
+    fireEvent.click(marker);
+    fireEvent.click(await screen.findByRole('button', { name: 'Jump to where ann is' }));
+    expect(time).toBe(150);
+    expect(back()!.textContent).toBe('Back to 3:00');
+    // The next one starts: ben is there.
+    act(() => player.jumpTo(1));
+    expect(await screen.findByRole('button', { name: /^ben: / })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /^ann/ })).toBeNull();
+  });
+});
 
 describe('the seek bar', () => {
   it('takes the transcript along, which stays there when it is let go', async () => {
@@ -206,7 +236,7 @@ describe('the way back', () => {
     fireEvent.keyDown(seekBar(), { key: 'ArrowRight' });
     fireEvent.keyUp(seekBar(), { key: 'ArrowRight' });
     expect([time, back()]).toEqual([65, null]);
-    fireEvent.click(screen.getByRole('tab', { name: 'Chapters' }));
+    fireEvent.click(screen.getByRole('tab', { name: 'Segments' }));
     fireEvent.click(screen.getByRole('button', { name: /Two/ }));
     expect(player.currentTrack?.name).toBe('Two');
     expect(back()!.textContent).toBe('Back to One· 1:05');

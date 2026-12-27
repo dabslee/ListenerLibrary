@@ -1,7 +1,7 @@
 // Full-screen player: large artwork and controls, the current track's
 // transcript when it has one (the current line highlighted and followed,
 // click-to-seek and search) or the pages of the playlist's EPUB instead, and
-// what plays next or a book's chapters. With an EPUB it can also be an e-reader
+// what plays next or a book's segments (its tracks). With an EPUB it can also be an e-reader
 // (reader/ReaderView.tsx).
 // It is a sheet over the page it was opened from (lib/pageCover.ts).
 
@@ -14,6 +14,7 @@ import CoverArt from '../components/CoverArt';
 import { ErrorBoundary, PageErrorBoundary } from '../components/ErrorBoundary';
 import { EmptyState } from '../components/PageParts';
 import { useToast } from '../components/Toasts';
+import FriendMarkers, { useFriendPlaces } from '../components/playlists/FriendMarkers';
 import { useCoverTint } from '../lib/coverColor';
 import { formatLong } from '../lib/format';
 import { isSpoken } from '../lib/media';
@@ -39,7 +40,7 @@ import { useBook } from '../player/useBook';
 // in index.html for offline, which is when a saved book has to open.
 import ReaderView from '../reader/ReaderView';
 import { setReaderPrefs, useReaderPrefs } from '../reader/prefs';
-import { useGuest, useInSession } from '../sessions/context';
+import { SESSION_LINK, useGuest, useInSession } from '../sessions/context';
 
 /** Center line `index` in the scrollable transcript, or the last one before it that the search shows. */
 function scrollToLine(container: HTMLElement | null, index: number, behavior: ScrollBehavior = scrollBehavior()) {
@@ -241,7 +242,7 @@ function PanelTab({ tab, selected, onSelect, children }: { tab: Tab; selected: b
   );
 }
 
-/** "Chapter 5 of 61 · 3 hr 2 min left in book", or an episode's time left at the chosen speed. */
+/** "Segment 5 of 61 · 3 hr 2 min left in book", or an episode's time left at the chosen speed. */
 function TimeLeft() {
   const { currentTrack, playlist, queue, queueIndex, playbackRate } = usePlayer();
   const { position, duration } = usePlayerTime();
@@ -252,7 +253,7 @@ function TimeLeft() {
   let suffix = ' left';
   if (currentTrack.type === 'audiobook' && (guest ? guest.hasChapters : playlist) && queue[queueIndex]?.id === currentTrack.id && queue.length > 1) {
     left += queue.slice(queueIndex + 1).reduce((total, t) => total + (t.duration || 0), 0);
-    prefix = `Chapter ${queueIndex + 1} of ${queue.length} · `;
+    prefix = `Segment ${queueIndex + 1} of ${queue.length} · `;
     suffix = ' left in book';
   }
   return (
@@ -261,6 +262,30 @@ function TimeLeft() {
       {formatLong(left / playbackRate)}
       {suffix}
       {playbackRate !== 1 && ` at ${playbackRate}x`}
+    </div>
+  );
+}
+
+/** Above the seek bar: friends who are in the same part of the audiobook. */
+function FriendsInTrack({ playlistId }: { playlistId: number }) {
+  const { currentTrack, seek } = usePlayer();
+  const { position, duration } = usePlayerTime();
+  const friends = useFriendPlaces(playlistId);
+  if (!currentTrack || duration <= 0) return null;
+  const trackId = currentTrack.id;
+  const here = friends.filter((p) => p.track_id === trackId);
+  if (!here.length) return null;
+  return (
+    <div className="focus-friends">
+      <FriendMarkers
+        places={here}
+        fractionOf={(p) => p.position / duration}
+        aheadOf={(p) => p.position - position}
+        onJump={(p) => {
+          offerAudioJumpBack({ trackId, position }, { trackId, position: p.position });
+          seek(p.position);
+        }}
+      />
     </div>
   );
 }
@@ -278,13 +303,12 @@ function SleepTool() {
 }
 
 function SessionTool() {
-  const { openSession } = useAppModals();
   const on = useInSession();
   return (
-    <button type="button" className={`focus-tool${on ? ' on' : ''}`} onClick={openSession}>
+    <Link className={`focus-tool${on ? ' on' : ''}`} to={SESSION_LINK}>
       <i className="fas fa-headphones" aria-hidden="true"></i>
       Together<span className="visually-hidden">: shared session</span>
-    </button>
+    </Link>
   );
 }
 
@@ -322,7 +346,7 @@ function Player({ close }: { close: () => void }) {
   const hasPanel = !!track && (hasText || hasQueue);
   const isTextOnly = !!guest && !hasQueue;
   const tab: Tab = isTextOnly || ((picked === 'transcript' ? hasText : hasTranscript || isLoading) && picked !== 'queue') ? 'transcript' : 'queue';
-  const queueLabel = isBook ? 'Chapters' : 'Up next';
+  const queueLabel = isBook ? 'Segments' : 'Up next';
 
   const content = book?.content;
   const reading = useReaderPrefs().view === 'reader' && !!track && !!content;
@@ -394,7 +418,10 @@ function Player({ close }: { close: () => void }) {
               <TimeLeft />
               <RemoteDeviceNote />
             </div>
-            <SeekBar />
+            <div>
+              {isBook && playlist && !guest && <FriendsInTrack playlistId={playlist.id} />}
+              <SeekBar />
+            </div>
             <Transport />
             <div className="focus-tools">
               {!guest && (

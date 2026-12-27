@@ -29,6 +29,8 @@ describe('highlightText', () => {
   });
 
   it('treats regex characters in the query literally', () => {
+    const curly = render(<p>{highlightText('He said \u201cdon\u2019t\u201d twice', '"don\'t"')}</p>);
+    expect(curly.container.querySelector('mark')?.textContent).toBe('\u201cdon\u2019t\u201d');
     const { container } = render(<p>{highlightText('costs $5 (approx.)', '(approx.)')}</p>);
     expect(container.querySelector('mark')?.textContent).toBe('(approx.)');
   });

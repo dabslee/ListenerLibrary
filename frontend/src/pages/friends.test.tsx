@@ -12,6 +12,7 @@ import {
   listPlaylistsPage,
   putPrivacy,
   sharePlaylist,
+  showPlaylistFriends,
   unsharePlaylist,
 } from '../api/endpoints';
 import type { BookPlace, Friend, FriendsInfo, Track } from '../api/types';
@@ -45,6 +46,7 @@ vi.mock('../api/endpoints', async (importOriginal) => ({
   getPlaylistShares: vi.fn(),
   sharePlaylist: vi.fn(async () => ({ status: 'success' })),
   unsharePlaylist: vi.fn(async () => ({ status: 'success' })),
+  showPlaylistFriends: vi.fn(),
   putPrivacy: vi.fn(),
 }));
 
@@ -180,7 +182,7 @@ describe('ShareModal', () => {
     { ...person(5, 'dan'), is_friend: true, has_access: false },
   ];
   const onHide = vi.fn();
-  const open = () => renderPage(<ShareModal playlist={{ id: 5, name: 'Mix' }} onHide={onHide} />);
+  const open = () => renderPage(<ShareModal playlist={{ id: 5, name: 'Mix' }} isBook={false} onHide={onHide} />);
   const options = () => screen.queryAllByRole('option').map((o) => o.lastElementChild!.textContent);
   const withAccess = () => within(screen.getByRole('list', { name: 'People with access' })).getAllByRole('listitem').map((li) => li.querySelector('.text-break')!.textContent);
 
@@ -287,6 +289,45 @@ describe('ShareModal', () => {
   });
 });
 
+describe("whether friends' positions are shown", () => {
+  const book = { id: 5, name: 'A Book' };
+
+  it('is a setting for each audiobook, saved or put back', async () => {
+    vi.mocked(getPlaylistShares).mockResolvedValue({ people: [] });
+    vi.mocked(getPlaylistFriends).mockResolvedValue({ shown: true, people: [] });
+    renderPage(<ShareModal playlist={book} isBook onHide={() => {}} />);
+    const setting = (await screen.findByRole('switch', { name: "Show friends' positions" })) as HTMLInputElement;
+    await waitFor(() => expect(setting.checked).toBe(true));
+    vi.mocked(showPlaylistFriends).mockResolvedValueOnce({ shown: false, people: [] });
+    fireEvent.click(setting);
+    await waitFor(() => expect(showPlaylistFriends).toHaveBeenCalledWith(5, false));
+    expect(setting.checked).toBe(false);
+    await act(async () => {});
+
+    vi.mocked(showPlaylistFriends).mockRejectedValueOnce(new Error('offline'));
+    fireEvent.click(setting);
+    await waitFor(() => expect(showPlaylistFriends).toHaveBeenLastCalledWith(5, true));
+    await waitFor(() => expect(setting.checked).toBe(false));
+  });
+
+  it('is there for whom it is shared with, without who else has it', async () => {
+    vi.mocked(getPlaylistFriends).mockResolvedValue({ shown: false, people: [] });
+    renderPage(<ShareModal playlist={book} isBook owner={{ owner_username: 'ann' }} onHide={() => {}} />);
+    const setting = (await screen.findByRole('switch')) as HTMLInputElement;
+    await waitFor(() => expect(setting.disabled).toBe(false));
+    expect(setting.checked).toBe(false);
+    expect(screen.getByRole('dialog', { name: 'Sharing' }).textContent).toContain('annOwner');
+    expect(getPlaylistShares).not.toHaveBeenCalled();
+  });
+
+  it('is not there for music', async () => {
+    vi.mocked(getPlaylistShares).mockResolvedValue({ people: [] });
+    renderPage(<ShareModal playlist={book} isBook={false} onHide={() => {}} />);
+    await screen.findByText('People with access');
+    expect(screen.queryByRole('switch')).toBeNull();
+  });
+});
+
 describe('friends on the progress bar of an audiobook', () => {
   const place = (id: number, username: string, more: Partial<BookPlace> = {}): BookPlace => ({
     ...person(id, username),
@@ -309,6 +350,7 @@ describe('friends on the progress bar of an audiobook', () => {
 
   it('shows who has a place in it, and where, before the user has started', async () => {
     vi.mocked(getPlaylistFriends).mockResolvedValue({
+      shown: true,
       people: [
         place(2, 'ann', finished),
         place(3, 'ben'),
@@ -320,7 +362,7 @@ describe('friends on the progress bar of an audiobook', () => {
     vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(400);
     renderBook();
     await screen.findByRole('group', { name: 'Friends in this book' });
-    expect(markers().map((m) => m.getAttribute('aria-label'))).toEqual(['ben: Chapter 2 of 4 · 1 hr 30 min left', 'ann: Finished']);
+    expect(markers().map((m) => m.getAttribute('aria-label'))).toEqual(['ben: Segment 2 of 4 · 1 hr 30 min left, 30 min ahead of you', 'ann: Finished, 2 hr ahead of you']);
     expect(markers().map((m) => m.parentElement!.style.left)).toEqual(['25%', '100%']);
     expect(screen.getByText('Not started')).toBeTruthy();
     expect(screen.getByRole('progressbar').getAttribute('aria-valuenow')).toBe('0');
@@ -330,7 +372,7 @@ describe('friends on the progress bar of an audiobook', () => {
   it('opens by pointing at it, and leads to where they are', async () => {
     const onJump = vi.fn();
     const ben = place(3, 'ben');
-    vi.mocked(getPlaylistFriends).mockResolvedValue({ people: [ben, place(2, 'ann', finished)] });
+    vi.mocked(getPlaylistFriends).mockResolvedValue({ shown: true, people: [ben, place(2, 'ann', finished)] });
     renderBook({ onJump });
     // One marker for both (no width).
     const marker = await screen.findByRole('button', { name: /ben: .*; ann: Finished/ });
@@ -349,8 +391,19 @@ describe('friends on the progress bar of an audiobook', () => {
     await waitFor(() => expect(screen.queryByRole('button', { name: /^Jump to/ })).toBeNull());
   });
 
+  it('says who is ahead of the user and who is behind', async () => {
+    vi.mocked(getPlaylistFriends).mockResolvedValue({
+      shown: true,
+      people: [place(2, 'ann', { elapsed: 5000 }), place(3, 'ben', { elapsed: 3690 }), place(4, 'cat', { elapsed: 1800 })],
+    });
+    // An hour, a minute and a half into the book.
+    renderBook({ resumeAt: 2, positionOf: () => 90 });
+    const label = (await screen.findByRole('button', { name: /ann: / })).getAttribute('aria-label')!;
+    expect(label.split('; ').map((s) => s.split(', ')[1])).toEqual(['32 min behind you', 'Same place as you', '22 min ahead of you']);
+  });
+
   it('is only there for books someone has started', async () => {
-    vi.mocked(getPlaylistFriends).mockResolvedValue({ people: [] });
+    vi.mocked(getPlaylistFriends).mockResolvedValue({ shown: true, people: [] });
     const { container } = renderBook();
     await waitFor(() => expect(getPlaylistFriends).toHaveBeenCalled());
     expect(container.querySelector('.book-progress')).toBeNull();
@@ -365,6 +418,10 @@ describe('friends on the progress bar of an audiobook', () => {
     // Two that become one are wider, and reach the one before.
     expect(ids(720, at(1, 0), at(2, 270), at(3, 380))).toEqual([[1, 2, 3]]);
     expect(clusterMarkers([at(1, 7200)], 720)[0].at).toBe(1);
+    // On the bar of one track.
+    const inTrack = (p: BookPlace) => p.position / 1800;
+    const [one] = clusterMarkers([place(1, 'f1', { position: 900 })], 720, inTrack);
+    expect(one.at).toBe(0.5);
   });
 });
 

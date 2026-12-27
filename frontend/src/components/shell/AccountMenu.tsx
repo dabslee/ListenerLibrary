@@ -12,7 +12,7 @@ import { FRIENDS, TRANSCRIPTS } from './nav';
 
 export default function AccountMenu({ compact = false }: { compact?: boolean }) {
   const { user, logout } = useAuth();
-  const { openSleepTimer, openBookmarks, openSession } = useAppModals();
+  const { openSleepTimer, openBookmarks } = useAppModals();
   const { quit } = useSharedSessions();
   const toast = useToast();
   const navigate = useNavigate();
@@ -52,9 +52,6 @@ export default function AccountMenu({ compact = false }: { compact?: boolean }) 
             <RequestCount className="ms-auto" />
           </Dropdown.Item>
         )}
-        <Dropdown.Item as="button" type="button" onClick={openSession}>
-          <i className="fas fa-headphones" aria-hidden="true"></i>Shared session
-        </Dropdown.Item>
         <Dropdown.Item as="button" type="button" onClick={openSleepTimer}>
           <i className="fas fa-moon" aria-hidden="true"></i>Sleep timer
         </Dropdown.Item>

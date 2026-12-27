@@ -17,6 +17,7 @@ import { usePlayer, type PlayableTrack } from '../player/context';
 import PlayerBar from '../player/PlayerBar';
 import { PlayerProvider } from '../player/PlayerProvider';
 import InvitationBanner from './InvitationBanner';
+import SessionSection from './SessionSection';
 import { SharedSessionsProvider } from './SharedSessionsProvider';
 
 const ann: Person = { id: 2, username: 'ann', avatar_url: null, avatar_color: '#1a6fb0' };
@@ -104,9 +105,9 @@ function PlayOwn() {
 const ownAudio = () => document.querySelector<HTMLAudioElement>('#audio-player')!;
 const sent = (method: string, url: string) => requests.filter((r) => r.method === method && r.url === url);
 
-async function renderApp(more?: ReactNode) {
+async function renderApp(more?: ReactNode, at = '/') {
   render(
-    <MemoryRouter>
+    <MemoryRouter initialEntries={[at]}>
       <ToastProvider>
         <AuthProvider>
           <PlayerProvider>
@@ -178,7 +179,7 @@ describe('a friend’s shared session', () => {
     await renderApp(<ContinueCard item={item} />);
     const card = () => document.querySelector('.continue-card')!.textContent;
     const before = card();
-    expect(before).toContain('Chapter 3 · 59 min left');
+    expect(before).toContain('Segment 3 · 59 min left');
     fireEvent.click(await screen.findByRole('button', { name: "Join ann's session" }));
     await screen.findByText('Listening along with ann');
     expect(card()).toBe(before);
@@ -215,24 +216,49 @@ describe('a friend’s shared session', () => {
     queue = { track_id: 21, up_next: [], rest: [chapters[2]], chapters };
     await renderApp(<FocusPlayerPage />);
     await joinIt();
-    const panel = await screen.findByRole('region', { name: 'Chapters' });
+    const panel = await screen.findByRole('region', { name: 'Segments' });
     expect(rows(panel)).toEqual(['Chapter 1', 'Chapter 2 *', 'Chapter 3']);
     expect(within(panel).queryAllByRole('button')).toEqual([]);
-    expect(within(panel).getAllByRole('tab').map((t) => t.textContent)).toEqual(['Chapters']);
+    expect(within(panel).getAllByRole('tab').map((t) => t.textContent)).toEqual(['Segments']);
     expect(document.querySelector('.focus-from')!.textContent).toBe('A Book');
-    expect(document.querySelector('.focus-player')!.textContent).toMatch(/Chapter 2 of 3 · .* left in book/);
+    expect(document.querySelector('.focus-player')!.textContent).toMatch(/Segment 2 of 3 · .* left in book/);
   });
 
-  it('can be dismissed, and joined later from the dialog', async () => {
+  it('can be dismissed, and joined later from the friends page', async () => {
     invite();
-    await renderApp();
+    await renderApp(<SessionSection />);
     await screen.findByText('ann invites you to listen along.');
     fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }));
     expect(screen.queryByText(/invites you/)).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: 'Shared session' }));
-    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: "Join ann's session" }));
+    fireEvent.click(within(screen.getByRole('region', { name: 'Listen together' })).getByRole('button', { name: "Join ann's session" }));
     await screen.findByText('Their Song');
-    expect(within(screen.getByRole('dialog')).getByText('Leave session')).toBeTruthy();
+    const section = screen.getByRole('region', { name: "ann's session" });
+    // The button that was pressed is gone.
+    await waitFor(() => expect(document.activeElement).toBe(within(section).getByRole('heading')));
+    fireEvent.click(within(section).getByText('Leave session'));
+    expect(await screen.findByRole('region', { name: 'Listen together' })).toBeTruthy();
+  });
+
+  it('leaves the focus alone when a session starts or ends elsewhere', async () => {
+    await renderApp(<SessionSection />);
+    const heading = await screen.findByRole('heading', { name: 'Listen together' });
+    hosting = { id: 5, client: 'another', members: [] };
+    await act(async () => void document.dispatchEvent(new Event('visibilitychange')));
+    await screen.findByText('Your session is open in another tab or on another device.');
+    await act(() => new Promise((r) => setTimeout(r, 50)));
+    expect(document.activeElement).not.toBe(heading);
+  });
+
+  it('is where the players lead', async () => {
+    await renderApp(<SessionSection />, '/friends/#listen-together');
+    const heading = await screen.findByRole('heading', { name: 'Listen together' });
+    expect(document.activeElement).toBe(heading);
+    fireEvent.click(screen.getByText('Play mine'));
+    const link = await screen.findByRole('link', { name: 'Shared session' });
+    expect(link.getAttribute('href')).toBe('/friends/#listen-together');
+    link.focus();
+    fireEvent.click(link);
+    expect(document.activeElement).toBe(heading);
   });
 
   it('says so when it ended', async () => {
@@ -249,9 +275,8 @@ describe('a friend’s shared session', () => {
 
 describe('the user’s own shared session', () => {
   it('is started, tells what plays, and is ended', async () => {
-    await renderApp();
+    await renderApp(<SessionSection />);
     fireEvent.click(screen.getByText('Play mine'));
-    fireEvent.click(screen.getByRole('button', { name: 'Shared session' }));
     fireEvent.click(await screen.findByRole('button', { name: 'Start a session' }));
 
     const search = await screen.findByRole('combobox', { name: 'Add friends' });
@@ -280,8 +305,7 @@ describe('the user’s own shared session', () => {
 
   it('is only ended from another tab', async () => {
     hosting = { id: 5, client: 'another', members: [] };
-    await renderApp();
-    fireEvent.click(screen.getByRole('button', { name: 'Shared session' }));
+    await renderApp(<SessionSection />);
     expect(await screen.findByText('Your session is open in another tab or on another device.')).toBeTruthy();
     expect(sent('POST', '/api/shared-sessions/5/')).toHaveLength(0);
     fireEvent.click(screen.getByRole('button', { name: 'End session' }));
@@ -289,8 +313,7 @@ describe('the user’s own shared session', () => {
   });
 
   it('ends when the user logs out', async () => {
-    await renderApp();
-    fireEvent.click(screen.getByRole('button', { name: 'Shared session' }));
+    await renderApp(<SessionSection />);
     fireEvent.click(await screen.findByRole('button', { name: 'Start a session' }));
     await screen.findByRole('combobox', { name: 'Add friends' });
     fireEvent.click(screen.getByRole('button', { name: /^Account/, hidden: true }));

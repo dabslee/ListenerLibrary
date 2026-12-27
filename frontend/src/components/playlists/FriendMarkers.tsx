@@ -1,6 +1,7 @@
 // Where the user's friends are in an audiobook they share, playing or not: their
-// pictures on the user's own progress bar (BookProgress.tsx). Pointing at one
-// says where they are, with a way to go there.
+// pictures on the user's own progress bar (BookProgress.tsx), and by the
+// full-screen player's while they are in the same track. Pointing at one says
+// where they are, with a way to go there.
 
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Overlay, Popover } from 'react-bootstrap';
@@ -16,10 +17,13 @@ const RELOAD_MS = 60_000;
 /** Time to get from the picture to what it opened. */
 const CLOSE_MS = 200;
 
-/** The friends who have a place in the book. `version`: changes when it may be shared with others than before. */
-export function useFriendPlaces(playlistId: number, version: number): BookPlace[] {
-  const [people, setPeople] = useState<BookPlace[]>([]);
+const NOBODY: BookPlace[] = [];
+
+/** The friends who have a place in the book, unless the user hides them. `version`: changes when that or whom it is shared with may have. */
+export function useFriendPlaces(playlistId: number | null, version = 0): BookPlace[] {
+  const [found, setFound] = useState<{ playlistId: number; people: BookPlace[] } | null>(null);
   useEffect(() => {
+    if (playlistId === null) return;
     let controller = new AbortController();
     const load = () => {
       if (document.visibilityState !== 'visible') return;
@@ -27,7 +31,7 @@ export function useFriendPlaces(playlistId: number, version: number): BookPlace[
       controller = new AbortController();
       getPlaylistFriends(playlistId, { signal: controller.signal })
         // Whoever hasn't started, or keeps it private, isn't anywhere.
-        .then((res) => setPeople(res.people.filter((p) => (p.status === 'started' || p.status === 'finished') && p.duration > 0)))
+        .then((res) => setFound({ playlistId, people: res.people.filter((p) => (p.status === 'started' || p.status === 'finished') && p.duration > 0) }))
         // Offline: what was there is still the last that is known.
         .catch(() => {});
     };
@@ -40,15 +44,23 @@ export function useFriendPlaces(playlistId: number, version: number): BookPlace[
       document.removeEventListener('visibilitychange', load);
     };
   }, [playlistId, version]);
-  return people;
+  return found && found.playlistId === playlistId ? found.people : NOBODY;
+}
+
+/** Less than this apart is the same place (seconds). */
+const SAME_PLACE = 5;
+
+function aheadText(seconds: number): string {
+  if (Math.abs(seconds) < SAME_PLACE) return 'Same place as you';
+  return `${formatLong(Math.abs(seconds))} ${seconds > 0 ? 'ahead of' : 'behind'} you`;
 }
 
 function placeText({ status, chapter, chapter_count, elapsed, duration }: BookPlace): string {
   if (status === 'finished') return 'Finished';
-  return `Chapter ${chapter} of ${chapter_count} · ${formatLong(duration - elapsed)} left`;
+  return `Segment ${chapter} of ${chapter_count} · ${formatLong(duration - elapsed)} left`;
 }
 
-function Marker({ people, at, onJump }: { people: BookPlace[]; at: number; onJump: (place: BookPlace) => void }) {
+function Marker({ people, at, aheadOf, onJump }: { people: BookPlace[]; at: number } & Pick<Props, 'aheadOf' | 'onJump'>) {
   const [open, setOpen] = useState(false);
   const rootRef = useRef<HTMLSpanElement>(null);
   const buttonRef = useRef<HTMLButtonElement>(null);
@@ -84,7 +96,7 @@ function Marker({ people, at, onJump }: { people: BookPlace[]; at: number; onJum
         ref={buttonRef}
         type="button"
         aria-expanded={open}
-        aria-label={people.map((p) => `${p.username}: ${placeText(p)}`).join('; ')}
+        aria-label={people.map((p) => `${p.username}: ${placeText(p)}, ${aheadText(aheadOf(p))}`).join('; ')}
         onPointerDown={(e) => {
           touched.current = e.pointerType !== 'mouse';
         }}
@@ -130,6 +142,7 @@ function Marker({ people, at, onJump }: { people: BookPlace[]; at: number; onJum
                 <span className="flex-grow-1 min-w-0">
                   <span className="d-block fw-semibold text-truncate">{p.username}</span>
                   <span className="d-block text-muted small">{placeText(p)}</span>
+                  <span className="d-block text-muted small">{aheadText(aheadOf(p))}</span>
                 </span>
                 {p.track_id !== null && (
                   <button
@@ -154,8 +167,17 @@ function Marker({ people, at, onJump }: { people: BookPlace[]; at: number; onJum
   );
 }
 
+interface Props {
+  places: BookPlace[];
+  /** How far along the bar a friend is, from 0 to 1; without it the bar is the whole book. */
+  fractionOf?: (place: BookPlace) => number;
+  /** By how many seconds a friend is further than the user; negative when they are behind. */
+  aheadOf: (place: BookPlace) => number;
+  onJump: (place: BookPlace) => void;
+}
+
 /** Lies over the bar it is next to. */
-export default function FriendMarkers({ places, onJump }: { places: BookPlace[]; onJump: (place: BookPlace) => void }) {
+export default function FriendMarkers({ places, fractionOf, aheadOf, onJump }: Props) {
   const ref = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(0);
   useLayoutEffect(() => {
@@ -171,8 +193,8 @@ export default function FriendMarkers({ places, onJump }: { places: BookPlace[];
 
   return (
     <div className="friend-markers" ref={ref} role="group" aria-label="Friends in this book">
-      {clusterMarkers(places, width).map(({ people, at }) => (
-        <Marker key={people[0].id} people={people} at={at} onJump={onJump} />
+      {clusterMarkers(places, width, fractionOf).map(({ people, at }) => (
+        <Marker key={people[0].id} people={people} at={at} aheadOf={aheadOf} onJump={onJump} />
       ))}
     </div>
   );

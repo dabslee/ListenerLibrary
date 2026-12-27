@@ -72,7 +72,7 @@ describe('HomePage', () => {
     });
     renderHome();
     expect((await screen.findByText('Emma')).getAttribute('href')).toBe('/playlists/4/');
-    expect(screen.getByText('Chapter 3 · 2 hr 30 min left')).toBeTruthy();
+    expect(screen.getByText('Segment 3 · 2 hr 30 min left')).toBeTruthy();
     expect(screen.getByRole('progressbar').getAttribute('aria-valuenow')).toBe('25');
     expect(screen.getByRole('button', { name: 'Play Emma' })).toBeTruthy();
   });

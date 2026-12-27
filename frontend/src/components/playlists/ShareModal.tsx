@@ -1,12 +1,14 @@
 // Who can open a playlist, for its owner: find friends by name and pick them,
-// and see (and end) whose access there is. Each change is saved at once.
+// and see (and end) whose access there is. For an audiobook, everyone who can
+// open it can choose here whether they see where their friends are in it. Each
+// change is saved at once.
 
 import { useEffect, useRef, useState } from 'react';
 import { Modal } from 'react-bootstrap';
 import { Link } from 'react-router';
 import { ApiError } from '../../api/client';
-import { getPlaylistShares, sharePlaylist, unsharePlaylist } from '../../api/endpoints';
-import type { PlaylistRef, SharePerson } from '../../api/types';
+import { getPlaylistFriends, getPlaylistShares, sharePlaylist, showPlaylistFriends, unsharePlaylist } from '../../api/endpoints';
+import type { PlaylistRef, PlaylistSummary, SharePerson } from '../../api/types';
 import { useAuth } from '../../auth/AuthContext';
 import { focusIfLost } from '../../lib/focus';
 import Avatar from '../Avatar';
@@ -17,11 +19,92 @@ import { useToast } from '../Toasts';
 interface Props {
   /** The playlist to share; null hides the dialog. */
   playlist: PlaylistRef | null;
+  isBook: boolean;
+  /** Of a playlist that is someone else's. */
+  owner?: Pick<PlaylistSummary, 'owner_username' | 'owner_avatar_url' | 'owner_avatar_color'>;
   onHide(): void;
   onExited?(): void;
 }
 
-export default function ShareModal({ playlist, onHide, onExited }: Props) {
+export default function ShareModal({ playlist, isBook, owner, onHide, onExited }: Props) {
+  /** Still there while the dialog fades out. */
+  const [last, setLast] = useState(playlist);
+  if (playlist && playlist !== last) setLast(playlist);
+  return (
+    <Modal show={playlist !== null} onHide={onHide} onExited={onExited} centered scrollable aria-labelledby="share-modal-label">
+      <Modal.Header closeButton>
+        <Modal.Title as="h5" id="share-modal-label">
+          {owner ? 'Sharing' : 'Share playlist'}
+        </Modal.Title>
+      </Modal.Header>
+      <Modal.Body className={owner ? undefined : 'share-body'}>
+        {owner ? (
+          <div className="person-row">
+            <Avatar name={owner.owner_username} url={owner.owner_avatar_url} color={owner.owner_avatar_color} size={36} />
+            <span className="flex-grow-1 min-w-0 text-break">{owner.owner_username}</span>
+            <span className="person-sub">Owner</span>
+          </div>
+        ) : (
+          <Access playlist={playlist} />
+        )}
+        {isBook && last && <PositionsSwitch key={last.id} playlistId={last.id} />}
+      </Modal.Body>
+    </Modal>
+  );
+}
+
+/** Whether the user sees their friends on the progress bars of this audiobook. */
+function PositionsSwitch({ playlistId }: { playlistId: number }) {
+  const toast = useToast();
+  /** null until loaded. */
+  const [shown, setShown] = useState<boolean | null>(null);
+  const [failed, setFailed] = useState(false);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    const controller = new AbortController();
+    getPlaylistFriends(playlistId, { signal: controller.signal })
+      .then((res) => setShown(res.shown))
+      .catch(() => !controller.signal.aborted && setFailed(true));
+    return () => controller.abort();
+  }, [playlistId]);
+
+  const change = async (next: boolean) => {
+    if (busy) return;
+    setBusy(true);
+    setShown(next);
+    try {
+      await showPlaylistFriends(playlistId, next);
+    } catch (err) {
+      setShown(!next);
+      toast(err instanceof ApiError ? err.message : "Couldn't reach the server. Nothing was changed.", 'error');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="mt-3">
+      <div className="setting-row">
+        <label htmlFor="show-positions">Show friends' positions</label>
+        <div className="form-check form-switch">
+          <input
+            id="show-positions"
+            type="checkbox"
+            role="switch"
+            className="form-check-input"
+            checked={shown ?? false}
+            disabled={shown === null}
+            onChange={(e) => void change(e.target.checked)}
+          />
+        </div>
+      </div>
+      {failed && <div className="form-text">Couldn't load this setting.</div>}
+    </div>
+  );
+}
+
+/** Whom the owner shares it with. */
+function Access({ playlist }: Pick<Props, 'playlist'>) {
   const { user } = useAuth();
   const toast = useToast();
   const id = playlist?.id;
@@ -132,14 +215,5 @@ export default function ShareModal({ playlist, onHide, onExited }: Props) {
     );
   }
 
-  return (
-    <Modal show={playlist !== null} onHide={onHide} onExited={onExited} centered scrollable aria-labelledby="share-modal-label">
-      <Modal.Header closeButton>
-        <Modal.Title as="h5" id="share-modal-label">
-          Share playlist
-        </Modal.Title>
-      </Modal.Header>
-      <Modal.Body className="share-body">{body}</Modal.Body>
-    </Modal>
-  );
+  return body;
 }

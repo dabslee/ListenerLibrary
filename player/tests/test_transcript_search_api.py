@@ -56,6 +56,15 @@ Searching for the keyword apple here.
         hits = self.client.get(self.url, {'q': '1984'}).json()
         self.assertEqual([(h['track']['name'], h['text']) for h in hits], [('Orwell', '1984')])
 
+    def test_quotes_are_found_however_they_are_typed(self):
+        for i, text in enumerate(('I don\u2019t (know)', "I don't (know)")):
+            Transcript.objects.create(
+                track=self.make_track(self.user, f'Quotes {i}'), content=f'1\n00:00:01,000 --> 00:00:02,000\n{text}\n', status='completed',
+            )
+        for query in ('DON\u2019T (know)', "don't (know)"):
+            hits = self.client.get(self.url, {'q': query}).json()
+            self.assertEqual([h['track']['name'] for h in hits], ['Quotes 0', 'Quotes 1'])
+
     def test_search_transcripts_min_length(self):
         response = self.client.get(self.url, {'q': 'a'})
         self.assertEqual(response.status_code, 200)

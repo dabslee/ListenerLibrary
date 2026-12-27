@@ -25,7 +25,7 @@ describe('formatAgo', () => {
 
 describe('media types', () => {
   it('counts in the words of the medium', () => {
-    expect([countLabel(1, 'audiobook'), countLabel(3, 'podcast'), countLabel(2, 'mixed')]).toEqual(['1 chapter', '3 episodes', '2 tracks']);
+    expect([countLabel(1, 'audiobook'), countLabel(3, 'podcast'), countLabel(2, 'mixed')]).toEqual(['1 segment', '3 episodes', '2 tracks']);
   });
   it('treats an unknown type as a song', () => {
     expect([toTrackType('audiobook'), toTrackType('video'), toTrackType(undefined)]).toEqual(['audiobook', 'song', 'song']);

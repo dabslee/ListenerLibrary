@@ -465,6 +465,29 @@ a.plain-link:hover {
   font-size: 0.7rem;
   font-weight: 700;
 }
+/* Led to from the players: not under the top bar. */
+.session-section {
+  scroll-margin-top: calc(80px + env(safe-area-inset-top, 0px));
+}
+/* By the full-screen player's seek bar, which has to stay free to drag: above
+   it, and in from the sides by half its handle, as the handle is. */
+.focus-friends {
+  position: relative;
+  height: 30px;
+  margin: 0 9px -3px;
+}
+/* Points at the bar. */
+.focus-friends .friend-marker::after {
+  content: '';
+  position: absolute;
+  top: calc(50% + 16px);
+  left: 50%;
+  border: solid transparent;
+  border-width: 6px 5px 0;
+  border-top-color: var(--ll-muted);
+  transform: translateX(-50%);
+  pointer-events: none;
+}
 .friend-places {
   --bs-popover-max-width: min(22rem, calc(100vw - 1rem));
   --bs-popover-bg: var(--ll-surface);
@@ -1691,6 +1714,7 @@ html.sheet-open {
   color: var(--ll-muted);
   font-size: 0.75rem;
   font-weight: 600;
+  text-decoration: none;
 }
 .focus-tool:hover {
   background: var(--ll-fill);
@@ -2197,7 +2221,8 @@ html[data-surface='glass']:is([data-background='cover'], [data-background='photo
 
 /* --- Focus and forced colors --------------------------------------------- */
 
-main:focus {
+main:focus,
+.section-head h2:focus {
   outline: none;
 }
 .skip-link:not(:focus) {

@@ -272,6 +272,8 @@ class Playlist(models.Model):
     )
     image = models.ImageField(upload_to='playlist_images/', storage=deduped_storage, null=True, blank=True)
     tracks = models.ManyToManyField(Track, through='PlaylistItem', related_name='playlists')
+    # Who doesn't want to see where their friends are in it.
+    friends_hidden_by = models.ManyToManyField(User, blank=True, editable=False, related_name='+')
     # Bumped on save and by touch() when the track list changes.
     updated_at = models.DateTimeField(auto_now=True)
 

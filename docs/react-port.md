@@ -399,7 +399,7 @@ interface SessionQueue {
 | `GET /api/tracks/<id>/transcript/segments/` | | `{status: 'success', transcript: [{start, end, text}]}` or `{status: 'unavailable'}` |
 | `GET /api/transcripts/` | `?page=N` (20 per page) | `Paginated<{track: Track, transcript: Transcript}>` newest first |
 | `POST /api/tracks/access/` | `{track_ids}` (at most 5000) | `{user_id, track_ids}`: those the user may play (owned, or in a playlist shared with them). For the downloads, below |
-| `GET /api/transcripts/search/` | `?q=<2+ chars>&playlist_id=` | `[{track: Track, start_time, start_time_formatted, text}]` max 20 |
+| `GET /api/transcripts/search/` | `?q=<2+ chars>&playlist_id=` | `[{track: Track, start_time, start_time_formatted, text}]` max 20. A track that is lined up with an EPUB is searched in the book's words, any other in its transcript's (`player/booksearch.py`) |
 
 Storage limits, mutagen duration detection and SRT validation behave as in
 the old views, plus:
@@ -448,7 +448,8 @@ the old views, plus:
 | `POST /api/playlists/<id>/tracks/` | `{track_id, action?: 'add'\|'remove'}`; without `action` it toggles | `{status, action: 'added'\|'removed', message}` |
 | `DELETE /api/playlists/<id>/tracks/<track_id>/` | | `{status, message}` |
 | `GET /api/playlists/<id>/shares/` | | `{people: (Person & {is_friend, has_access})[]}` (owner only): their friends, and anyone else the admin gave access |
-| `GET /api/playlists/<id>/friends/` | | `{people: BookPlace[]}`: where the user's friends who can open this audiobook are in it, playing or not, furthest first. `[]` for a playlist that isn't all audiobook chapters |
+| `GET /api/playlists/<id>/friends/` | | `{shown, people: BookPlace[]}`: where the user's friends who can open this audiobook are in it, playing or not, furthest first. `[]` for a playlist that isn't all audiobook chapters, and while the user hides them (`shown: false`) |
+| `PUT /api/playlists/<id>/friends/` | `{shown}` | as `GET`; whether the user sees their friends in this audiobook. For them only |
 | `PUT /api/playlists/<id>/shares/<user id>/` | | `{status: 'success'}` (owner only); `400` when that user isn't a friend |
 | `DELETE /api/playlists/<id>/shares/<user id>/` | | `{status: 'success'}` (the owner, or that user themselves) |
 

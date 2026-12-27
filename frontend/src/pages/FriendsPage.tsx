@@ -1,5 +1,5 @@
-// Friends: add one by username, answer requests, see what friends are
-// listening to, and the playlists they shared.
+// Friends: add one by username, answer requests, listen together, see what
+// friends are listening to, and the playlists they shared.
 
 import { useEffect, useId, useState, type FormEvent, type ReactNode } from 'react';
 import { Link } from 'react-router';
@@ -7,7 +7,6 @@ import { ApiError, ignoreGone } from '../api/client';
 import { acceptFriendRequest, askFriend, dropFriendRequest, endFriendship, listPlaylistsPage } from '../api/endpoints';
 import type { Friend, Person, PlaylistSummary } from '../api/types';
 import { useAuth } from '../auth/AuthContext';
-import { useAppModals } from '../components/AppModals';
 import Avatar from '../components/Avatar';
 import ConfirmModal from '../components/ConfirmModal';
 import CoverArt from '../components/CoverArt';
@@ -19,8 +18,7 @@ import { useFriends } from '../friends/FriendsContext';
 import { focusIfLost } from '../lib/focus';
 import { recheckSavedTracks } from '../offline';
 import { usePlayerActions } from '../player/context';
-import { InvitationList } from '../sessions/SessionModal';
-import { useGuest, useSharedSessions } from '../sessions/context';
+import SessionSection from '../sessions/SessionSection';
 
 const SHARED_LIMIT = 12;
 
@@ -150,30 +148,6 @@ function SharedPlaylists({ friendIds }: { friendIds: string }) {
   );
 }
 
-/** The sessions of friends, and the way to the user's own. */
-function SharedSessions() {
-  const { openSession } = useAppModals();
-  const { hosting, hostingElsewhere, invitations } = useSharedSessions();
-  const guest = useGuest();
-  return (
-    <section className="section">
-      <div className="section-head">
-        <h2>Listen together</h2>
-        {!guest && (
-          <button type="button" className="btn btn-sm btn-secondary" onClick={openSession}>
-            {hosting || hostingElsewhere ? 'Your shared session' : 'Start a shared session'}
-          </button>
-        )}
-      </div>
-      {invitations.length > 0 ? (
-        <InvitationList invitations={invitations} />
-      ) : (
-        <p className="text-muted mb-0">{hosting ? 'Your shared session is on.' : 'Friends you invite to a shared session hear what you play.'}</p>
-      )}
-    </section>
-  );
-}
-
 function PeopleSection({ title, children }: { title: string; children: ReactNode }) {
   const id = useId();
   return (
@@ -278,8 +252,6 @@ export default function FriendsPage() {
           </PeopleSection>
         )}
 
-        {info.friends.length > 0 && <SharedSessions />}
-
         {info.friends.length > 0 ? (
           <PeopleSection title="Your friends">
             {info.friends.map((f) => (
@@ -349,6 +321,7 @@ export default function FriendsPage() {
           <h1>Friends</h1>
         </div>
         <AddFriend />
+        <SessionSection />
         {body}
         <p className="text-muted small mb-4">
           {user?.share_listening === false ? 'Your listening is private.' : "Your friends can see what you're listening to."}{' '}

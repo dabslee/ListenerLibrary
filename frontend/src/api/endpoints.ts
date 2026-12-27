@@ -4,7 +4,7 @@
 import { api, qs, type RequestOptions } from './client';
 import type {
   Bookmark,
-  BookPlace,
+  BookPlaces,
   Ebook,
   EbookAnnotation,
   EbookContent,
@@ -188,7 +188,9 @@ export const unsharePlaylist = (id: number, userId: number) => api.del<{ status:
 
 /** Where friends are in an audiobook they can open, too. In the background, as getFriends. */
 export const getPlaylistFriends = (id: number, opts?: RequestOptions) =>
-  api.get<{ people: BookPlace[] }>(`/api/playlists/${id}/friends/`, { quiet401: true, ...opts });
+  api.get<BookPlaces>(`/api/playlists/${id}/friends/`, { quiet401: true, ...opts });
+/** Whether the user sees them. */
+export const showPlaylistFriends = (id: number, shown: boolean) => api.put<BookPlaces>(`/api/playlists/${id}/friends/`, { shown });
 
 // --- Friends ---
 /** Asked for in the background, so a 401 doesn't log the app out (see getPlayback). */
