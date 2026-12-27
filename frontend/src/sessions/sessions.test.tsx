@@ -105,9 +105,9 @@ function PlayOwn() {
 const ownAudio = () => document.querySelector<HTMLAudioElement>('#audio-player')!;
 const sent = (method: string, url: string) => requests.filter((r) => r.method === method && r.url === url);
 
-async function renderApp(more?: ReactNode, at = '/') {
+async function renderApp(more?: ReactNode) {
   render(
-    <MemoryRouter initialEntries={[at]}>
+    <MemoryRouter>
       <ToastProvider>
         <AuthProvider>
           <PlayerProvider>
@@ -247,18 +247,6 @@ describe('a friend’s shared session', () => {
     await screen.findByText('Your session is open in another tab or on another device.');
     await act(() => new Promise((r) => setTimeout(r, 50)));
     expect(document.activeElement).not.toBe(heading);
-  });
-
-  it('is where the players lead', async () => {
-    await renderApp(<SessionSection />, '/friends/#listen-together');
-    const heading = await screen.findByRole('heading', { name: 'Listen together' });
-    expect(document.activeElement).toBe(heading);
-    fireEvent.click(screen.getByText('Play mine'));
-    const link = await screen.findByRole('link', { name: 'Shared session' });
-    expect(link.getAttribute('href')).toBe('/friends/#listen-together');
-    link.focus();
-    fireEvent.click(link);
-    expect(document.activeElement).toBe(heading);
   });
 
   it('says so when it ended', async () => {

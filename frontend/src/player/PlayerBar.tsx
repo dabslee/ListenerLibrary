@@ -11,7 +11,7 @@ import { isSpoken } from '../lib/media';
 import ArtistLink from './ArtistLink';
 import { usePlayer, usePlayerTime } from './context';
 import { useGuest } from '../sessions/context';
-import { RemoteDeviceNote, SeekBar, SessionButton, SleepButton, SpeedSelect, Transport, VolumeControl } from './Controls';
+import { RemoteDeviceNote, SeekBar, SleepButton, SpeedSelect, Transport, VolumeControl } from './Controls';
 import JumpBackButton from './JumpBackButton';
 import { cleanIconUrl } from './logic';
 import ScrollingLine from './ScrollingLine';
@@ -95,7 +95,6 @@ export default function PlayerBar() {
           </button>
         )}
         <SleepButton />
-        <SessionButton />
         <button type="button" id="queue-btn" className="icon-btn" title="Queue" aria-label="Queue" onClick={openQueue}>
           <i className="fas fa-list-ul" aria-hidden="true"></i>
         </button>

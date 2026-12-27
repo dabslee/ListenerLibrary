@@ -1,16 +1,15 @@
 // The part of the Friends page about shared sessions: start one, invite friends
-// to it and end it, or join, leave and rejoin a friend's. The players link to it.
+// to it and end it, or join, leave and rejoin a friend's.
 
 import { useEffect, useRef, useState } from 'react';
-import { useLocation } from 'react-router';
 import type { HostedSession, Person, SessionInvitation, SessionMember } from '../api/types';
 import Avatar from '../components/Avatar';
 import FriendPicker from '../components/FriendPicker';
 import { useFriends } from '../friends/FriendsContext';
 import { focusIfLost } from '../lib/focus';
-import { SESSION_HASH, useGuest, useSharedSessions, type Guest } from './context';
+import { useGuest, useSharedSessions, type Guest } from './context';
 
-const HEADING = `${SESSION_HASH} h2`;
+const HEADING = '#session-heading';
 
 const STATUS: Record<SessionMember['status'], string> = { invited: 'Invited', listening: 'Listening', left: 'Left' };
 
@@ -121,7 +120,6 @@ export default function SessionSection() {
   const { info } = useFriends();
   const friends = info?.friends ?? [];
   const [busy, setBusy] = useState(false);
-  const headingRef = useRef<HTMLHeadingElement>(null);
   const run = (action: () => Promise<void>) => {
     setBusy(true);
     void action().finally(() => setBusy(false));
@@ -138,21 +136,7 @@ export default function SessionSection() {
     pressed.current = false;
   }, [state]);
 
-  // Whoever comes from a player is led here each time, but not later on when
-  // they are already doing something else on the page.
-  const isShown = state !== 'none' || invitations.length > 0 || friends.length > 0;
-  const { hash, key } = useLocation();
-  const isLoaded = info !== null;
-  const ledFor = useRef<string | null>(null);
-  useEffect(() => {
-    if (hash !== SESSION_HASH || ledFor.current === key || (!isShown && !isLoaded)) return;
-    ledFor.current = key;
-    if (!isShown || document.activeElement?.matches('input, textarea')) return;
-    headingRef.current?.scrollIntoView?.({ block: 'start' });
-    headingRef.current?.focus({ preventScroll: true });
-  }, [isShown, isLoaded, hash, key]);
-
-  if (!isShown) return null;
+  if (state === 'none' && !invitations.length && !friends.length) return null;
   const endButton = (
     <button type="button" className="btn btn-outline-danger" disabled={busy} onClick={() => run(end)}>
       End session
@@ -185,9 +169,9 @@ export default function SessionSection() {
   }
 
   return (
-    <section className="section session-section" id={SESSION_HASH.slice(1)} aria-labelledby="session-heading" onClickCapture={() => (pressed.current = true)}>
+    <section className="section" aria-labelledby="session-heading" onClickCapture={() => (pressed.current = true)}>
       <div className="section-head">
-        <h2 id="session-heading" ref={headingRef} tabIndex={-1}>
+        <h2 id="session-heading" tabIndex={-1}>
           {guest ? `${guest.host.username}'s session` : hosting ? 'Your shared session' : 'Listen together'}
         </h2>
       </div>

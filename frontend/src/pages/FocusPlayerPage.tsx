@@ -40,7 +40,7 @@ import { useBook } from '../player/useBook';
 // in index.html for offline, which is when a saved book has to open.
 import ReaderView from '../reader/ReaderView';
 import { setReaderPrefs, useReaderPrefs } from '../reader/prefs';
-import { SESSION_LINK, useGuest, useInSession } from '../sessions/context';
+import { useGuest } from '../sessions/context';
 
 /** Center line `index` in the scrollable transcript, or the last one before it that the search shows. */
 function scrollToLine(container: HTMLElement | null, index: number, behavior: ScrollBehavior = scrollBehavior()) {
@@ -302,16 +302,6 @@ function SleepTool() {
   );
 }
 
-function SessionTool() {
-  const on = useInSession();
-  return (
-    <Link className={`focus-tool${on ? ' on' : ''}`} to={SESSION_LINK}>
-      <i className="fas fa-headphones" aria-hidden="true"></i>
-      Together<span className="visually-hidden">: shared session</span>
-    </Link>
-  );
-}
-
 /** The e-reader crashed: it would again the next time the player is opened. */
 function ReaderFailed() {
   const toast = useToast();
@@ -431,7 +421,6 @@ function Player({ close }: { close: () => void }) {
                 </label>
               )}
               <SleepTool />
-              <SessionTool />
               {!guest && (
                 <button type="button" className="focus-tool" onClick={openBookmarks}>
                   <i className="fas fa-bookmark" aria-hidden="true"></i>

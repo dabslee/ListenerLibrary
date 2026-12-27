@@ -465,10 +465,6 @@ a.plain-link:hover {
   font-size: 0.7rem;
   font-weight: 700;
 }
-/* Led to from the players: not under the top bar. */
-.session-section {
-  scroll-margin-top: calc(80px + env(safe-area-inset-top, 0px));
-}
 /* By the full-screen player's seek bar, which has to stay free to drag: above
    it, and in from the sides by half its handle, as the handle is. */
 .focus-friends {
@@ -1720,7 +1716,6 @@ html.sheet-open {
   color: var(--ll-muted);
   font-size: 0.75rem;
   font-weight: 600;
-  text-decoration: none;
 }
 .focus-tool:hover {
   background: var(--ll-fill);

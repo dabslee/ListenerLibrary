@@ -1,9 +1,8 @@
 // Pieces shared by the player bar and the full-screen player.
 
 import { useCallback, useEffect, useLayoutEffect, useRef } from 'react';
-import { Link } from 'react-router';
 import { useAppModals } from '../components/AppModals';
-import { SESSION_LINK, useGuest, useInSession, type Guest } from '../sessions/context';
+import { useGuest, type Guest } from '../sessions/context';
 import { formatTime } from '../lib/format';
 import { isSpoken } from '../lib/media';
 import { usePlayer, usePlayerTime, useSleepTimerControls } from './context';
@@ -242,15 +241,6 @@ function GuestTransport({ guest }: { guest: Guest }) {
         Leave<span className="visually-hidden"> the shared session</span>
       </button>
     </div>
-  );
-}
-
-export function SessionButton() {
-  const on = useInSession();
-  return (
-    <Link className={`icon-btn${on ? ' on' : ''}`} to={SESSION_LINK} title={on ? 'Shared session is on' : 'Shared session'} aria-label="Shared session">
-      <i className="fas fa-headphones" aria-hidden="true"></i>
-    </Link>
   );
 }
 

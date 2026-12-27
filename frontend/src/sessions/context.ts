@@ -45,10 +45,6 @@ export interface Guest {
   leave(): void;
 }
 
-/** Where on the Friends page they are (SessionSection.tsx). */
-export const SESSION_HASH = '#listen-together';
-export const SESSION_LINK = `/friends/${SESSION_HASH}`;
-
 const nothing = async () => {};
 export const SharedSessionsContext = createContext<SharedSessionsApi>({
   hosting: null, hostingElsewhere: null, invitations: [], news: [],
@@ -58,8 +54,3 @@ export const GuestContext = createContext<Guest | null>(null);
 
 export const useSharedSessions = (): SharedSessionsApi => useContext(SharedSessionsContext);
 export const useGuest = (): Guest | null => useContext(GuestContext);
-/** Whether the user hosts a session here or is in one. */
-export const useInSession = (): boolean => {
-  const { hosting } = useSharedSessions();
-  return !!useGuest() || !!hosting;
-};
