@@ -1,11 +1,14 @@
 """Shared sessions: who can open, join and leave one, what guests can hear and
 read meanwhile, and how sessions end (player/shared_sessions.py)."""
+import threading
 from datetime import timedelta
+from unittest.mock import patch
 
 from django.db import connection
 from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
+from player import shared_sessions
 from player.models import (
     Ebook, EbookContent, Playlist, PlaylistItem, PodcastProgress, SharedSession, SharedSessionMember, Transcript,
     UserPlaybackState,
@@ -98,6 +101,52 @@ class SharedSessionTest(SharedSessionTestCase):
         # Nothing of it is the guest's own listening.
         self.assertFalse(UserPlaybackState.objects.filter(user=self.bob).exists())
         self.assertFalse(PodcastProgress.objects.filter(user=self.bob).exists())
+
+    def test_a_guest_can_wait_for_the_next_report(self):
+        session = self.start(self.bob)
+        self.join(self.bob, session)
+        client = self.as_user(self.bob)
+
+        def version():
+            return self.listen(self.bob, session).json()['session']['version']
+
+        def ask(known, then=lambda: None):
+            """The answer, and how many times it looked in vain. `then` happens at the third."""
+            looked = []
+
+            def sleep(_):
+                looked.append(1)
+                if len(looked) == 3:
+                    then()
+            with patch.object(shared_sessions.time, 'sleep', sleep):
+                return client.get(f'{URL}{session}/', {'known': known}), len(looked)
+
+        known = version()
+        self.assertEqual(version(), known)
+        # Something they don't know of yet.
+        self.assertEqual(ask('old')[1], 0)
+        # Nothing new: it is answered after a while.
+        with patch.object(shared_sessions, 'NEWS_TIMEOUT', 0.1):
+            answer, _ = ask(known)
+        self.assertEqual(answer.json()['session']['version'], known)
+        self.assertGreaterEqual(answer.json()['waited_ms'], 100)
+        for fields in ({'is_playing': False}, {'leaving': True}):
+            self.report(session)
+            known = version()
+            answer, looked = ask(known, lambda: self.report(session, **fields))
+            self.assertEqual((answer.status_code, looked), (200, 3))
+            self.assertNotEqual(answer.json()['session']['version'], known)
+        self.report(session)
+        answer, looked = ask(version(), lambda: self.as_user(self.ann).delete(f'{URL}{session}/'))
+        self.assertEqual((answer.status_code, looked), (404, 3))
+
+    def test_only_some_wait_at_once(self):
+        session = self.start(self.bob)
+        version = self.join(self.bob, session).json()['session']['version']
+        with patch.object(shared_sessions, '_waiting', threading.BoundedSemaphore(1)) as waiting:
+            waiting.acquire()
+            answer = self.as_user(self.bob).get(f'{URL}{session}/', {'known': version})
+            self.assertEqual((answer.status_code, answer.json()['waited_ms']), (200, 0))
 
     def test_guests_see_who_listens_but_not_who_is_invited(self):
         self.befriend(self.cat, self.ann)

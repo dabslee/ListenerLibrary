@@ -1,13 +1,13 @@
 import { useState } from 'react';
 import { useSharedSessions } from './context';
 
-/** Above the page: friends who ask the user to listen along. */
+/** Over whatever is open, also the full-screen player: friends who ask the user to listen along. */
 export default function InvitationBanner() {
   const { news, join, dismiss } = useSharedSessions();
   const [busy, setBusy] = useState(false);
   return (
     // Always there, so that a screen reader says what comes into it.
-    <div role="status">
+    <div role="status" className="session-invitations">
       {news.map((invitation) => {
         const { username } = invitation.host;
         const label = invitation.has_joined ? 'Rejoin' : 'Join';

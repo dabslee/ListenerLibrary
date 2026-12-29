@@ -80,6 +80,43 @@ describe('SessionReporter', () => {
     expect(reports().map((r) => r.track_id)).toEqual([1, 2, 3]);
   });
 
+  it('reports soon when the audio began later than it seemed to', async () => {
+    state.track_id = 2;
+    state.position = 0;
+    since = Date.now();
+    reporter.check();
+    await pass(400);
+    // Only now is it loaded.
+    since = Date.now();
+    await pass(1000);
+    expect(reports()).toHaveLength(3);
+    expect(reports()[2].position).toBeCloseTo(0.6, 0);
+    await pass(3000);
+    expect(reports()).toHaveLength(3);
+  });
+
+  it('does not wait for a slow report when something else is true by now', async () => {
+    vi.mocked(reportSharedSession).mockReturnValueOnce(new Promise(() => {}));
+    await pass(HEARTBEAT_MS);
+    expect(reports()).toHaveLength(2);
+    await pass(500);
+    state.is_playing = false;
+    reporter.check();
+    await pass(0);
+    expect(reports()).toHaveLength(3);
+    expect(reports()[2].is_playing).toBe(false);
+  });
+
+  it('tells the time by the server\'s clock', async () => {
+    vi.mocked(reportSharedSession).mockImplementation(async () => ({ session, server_time_ms: Date.now() + 60_000 }));
+    state.track_id = 2;
+    reporter.check();
+    await pass(0);
+    state.track_id = 3;
+    reporter.check();
+    expect(reports().at(-1)!.recorded_at).toBe(Date.now() + 60_000);
+  });
+
   it('tries again after an error, and stops when the session is over', async () => {
     vi.mocked(reportSharedSession).mockRejectedValueOnce(new TypeError('offline'));
     state.track_id = 2;

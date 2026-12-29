@@ -3,26 +3,51 @@
 // keeps what it had for when they leave.
 //
 // The host's player reports where it is; from that and the time since (on the
-// server's clock) follows where it is now. Small differences are made up for
-// by playing a little faster or slower, others by a jump.
+// server's clock) follows where it is now. Every correction can be heard, so
+// there is one only for a difference that lasts: a small one is made up for by
+// playing a little faster or slower for a while, others by a jump.
 
 import { ApiError } from '../api/client';
 import { getSharedSession, joinSharedSession, leaveSharedSession } from '../api/endpoints';
 import type { JoinedSession } from '../api/types';
 import type { PlayableTrack, PlayerTime } from '../player/context';
 import { TAB_ID } from '../player/device';
-import { displayDuration, updateClockEstimate, type ClockEstimate } from '../player/logic';
+import { displayDuration } from '../player/logic';
+import { ServerClock } from './clock';
 
+/** Between two questions, when the server doesn't hold them back until there is something new. */
 export const POLL_MS = 2000;
-const POLL_TIMEOUT_MS = 10_000;
-/** Seconds off that take a jump, that are worth making up for, and that are near enough. */
+/** The server holds them back for up to 8 seconds. */
+const POLL_TIMEOUT_MS = 12_000;
+/** An answer that took this long was held back. */
+const HELD_MS = 1000;
+/** Seconds between two reports in a row and where the host should be by now, from which it is somewhere else.
+ *  Less, or only one, may just be how exactly its browser tells. (For one, it takes JUMP_AT.) */
+const MOVED = 0.75;
+/** After the host went somewhere or on to another track, its latest report is the best: its player had to load, too. */
+const SETTLING_MS = 4000;
+/** Then it is what most of the latest ones say. */
+const REPORTS_KEPT = 9;
+/** Seconds off that take a jump, that are worth making up for soon after a change, and later. */
 const JUMP_AT = 1.5;
-const NUDGE_AT = 0.25;
-const CLOSE = 0.08;
-/** How much faster or slower to play for that. */
+const NUDGE_SOON = 0.2;
+const NUDGE_LATER = 0.35;
+/** When the host moved, less than this isn't worth a jump. */
+const NEAR = 0.4;
+/** How much faster or slower to play to make up for something, and for more than NUDGE_FAST_AT seconds. */
 const NUDGE = 0.04;
-/** Between two jumps to catch up: the first may still be loading. */
+const NUDGE_FAST = 0.08;
+const NUDGE_FAST_AT = 0.6;
+/** After that, only a change of the host's is reason enough for another for a while. */
+const NUDGE_GAP_MS = 15_000;
+/** How many times to look where this player is (a few times a second) before a correction. */
+const LOOKS = 6;
+/** Between two jumps to catch up. It doubles while they don't help. */
 const JUMP_GAP_MS = 3000;
+const JUMP_GAP_MAX_MS = 60_000;
+/** Seconds that a jump into what isn't loaded yet costs, until it is known, and at most. */
+const LEAD = 0.3;
+const LEAD_MAX = 5;
 /** How long before its end (seconds) the host's track is as good as over. */
 const NEAR_END = 8;
 /** Between two attempts to load a track. */
@@ -56,24 +81,41 @@ interface Anchor {
   rate: number;
 }
 
+const median = (values: number[]) => [...values].sort((a, b) => a - b)[Math.floor(values.length / 2)];
+
 const NOTHING: Anchor = { track: null, position: 0, atMs: 0, playing: false, rate: 1 };
 const IDLE: FollowerSnapshot = { session: null, track: null, isPlaying: false, blocked: false, failed: false };
 
 export class SessionFollower {
   private snap = IDLE;
   private anchor = NOTHING;
-  private clock: ClockEstimate | null = null;
+  private clock = new ServerClock();
+  /** Where the latest reports say the host's track began (seconds, server clock), and since when they say so. */
+  private began: number[] = [];
+  private movedAt = 0;
+  /** The last report was off by more than MOVED. */
+  private strayed = false;
   /** The track that ended here before the host's did. */
   private aheadOf: number | null = null;
   /** The next correction is a jump, however small. */
   private jumpNext = false;
   private jumpedAt = 0;
+  private jumpGap = JUMP_GAP_MS;
+  /** What a jump into what isn't loaded costs, and how far ahead the last one went, until that is known. */
+  private lead = LEAD;
+  private led: number | null = null;
+  /** How far off this player was the last times it was looked at. */
+  private looks: number[] = [];
+  /** Ends playing faster or slower. */
+  private nudge: ReturnType<typeof setTimeout> | undefined;
+  private nudgedAt = 0;
   /** The browser or the system stopped the sound: it doesn't come back without a tap. */
   private needsTap = false;
   private loadedAt = 0;
   private failures = 0;
-  private polling = false;
-  private timer: ReturnType<typeof setInterval> | undefined;
+  /** The question that isn't answered yet. */
+  private polling: AbortController | null = null;
+  private timer: ReturnType<typeof setTimeout> | undefined;
   /** Goes up with every session joined or left: answers about an earlier one are dropped. */
   private run = 0;
   private tabs: BroadcastChannel | null = null;
@@ -128,7 +170,7 @@ export class SessionFollower {
       this.tabs.onmessage = this.handleOtherTab;
     }
     this.apply(session);
-    this.timer = setInterval(() => void this.poll(), POLL_MS);
+    this.pollIn(session.version ? 0 : POLL_MS);
   }
 
   leave(): void {
@@ -144,7 +186,7 @@ export class SessionFollower {
     this.update({ blocked: false });
     this.jumpNext = true;
     this.follow();
-    void this.poll();
+    this.pollNow();
   };
 
   setVolume(volume: number, muted: boolean): void {
@@ -154,11 +196,17 @@ export class SessionFollower {
 
   private stop(): void {
     this.run++;
-    clearInterval(this.timer);
+    clearTimeout(this.timer);
+    this.polling?.abort();
+    this.polling = null;
     this.listenToElement(false);
     this.tabs?.close();
     this.tabs = null;
-    this.polling = false;
+    this.clock = new ServerClock();
+    this.began = [];
+    this.jumpGap = JUMP_GAP_MS;
+    this.led = null;
+    this.endNudge();
     this.anchor = NOTHING;
     this.aheadOf = null;
     this.needsTap = false;
@@ -181,7 +229,8 @@ export class SessionFollower {
     this.audio[change]('ended', this.handleEnded);
     this.audio[change]('error', this.handleError);
     this.audio[change]('loadedmetadata', this.handleLoaded);
-    this.audio[change]('timeupdate', this.emitTime);
+    this.audio[change]('timeupdate', this.handleTimeUpdate);
+    this.audio[change]('waiting', this.handleWaiting);
     document[change]('visibilitychange', this.handleVisibility);
     window[change]('online', this.handleVisibility);
     window[change]('pagehide', this.handlePageHide as EventListener);
@@ -189,34 +238,58 @@ export class SessionFollower {
 
   // --- What the host does ---
 
-  private async timed(request: () => Promise<{ session: JoinedSession }>): Promise<JoinedSession> {
+  private async timed(request: () => Promise<{ session: JoinedSession; waited_ms?: number }>): Promise<JoinedSession> {
     const sentAt = Date.now();
-    const { session } = await request();
-    this.clock = updateClockEstimate(this.clock, sentAt, Date.now(), session.server_time_ms);
+    const { session, waited_ms } = await request();
+    this.clock.sample(sentAt, Date.now(), session.server_time_ms, waited_ms);
     return session;
   }
 
+  /** Ask what the host does. The server answers when that is something new, and then it is asked again. */
   private async poll(): Promise<void> {
-    const id = this.snap.session?.id;
-    if (id === undefined || this.polling) return;
-    const run = this.run;
-    this.polling = true;
-    const controller = new AbortController();
+    const { session: known } = this.snap;
+    if (!known || this.polling) return;
+    clearTimeout(this.timer);
+    const controller = (this.polling = new AbortController());
     const timeout = setTimeout(() => controller.abort(), POLL_TIMEOUT_MS);
+    const askedAt = Date.now();
+    let next = POLL_MS;
     try {
-      const session = await this.timed(() => getSharedSession(id, { signal: controller.signal }));
-      if (run === this.run) this.apply(session);
+      const session = await this.timed(() => getSharedSession(known.id, known.version, { signal: controller.signal }));
+      if (controller !== this.polling) return;
+      // Answered at once with nothing new: too many wait at the server.
+      if (session.version && (session.version !== known.version || Date.now() - askedAt >= HELD_MS)) next = 0;
+      this.apply(session);
     } catch (err) {
+      if (controller !== this.polling) return;
       // Otherwise it goes on as it was until the server can be reached.
-      if (run === this.run && err instanceof ApiError && err.status === 404) this.end('over');
+      if (err instanceof ApiError && err.status === 404) {
+        this.end('over');
+        return;
+      }
     } finally {
       clearTimeout(timeout);
-      if (run === this.run) this.polling = false;
     }
+    this.polling = null;
+    this.pollIn(next);
+  }
+
+  private pollIn(ms: number): void {
+    clearTimeout(this.timer);
+    // Not by a timer when it is at once: those of a hidden tab without sound can take a minute.
+    if (ms) this.timer = setTimeout(() => void this.poll(), ms);
+    else void this.poll();
+  }
+
+  /** Not to wait for a question whose answer may never come (the device slept, or changed networks). */
+  private pollNow(): void {
+    this.polling?.abort();
+    this.polling = null;
+    void this.poll();
   }
 
   private serverNow(): number {
-    return Date.now() + (this.clock?.offsetMs ?? 0);
+    return this.clock.now() ?? Date.now();
   }
 
   /** Where the host is now. */
@@ -241,10 +314,32 @@ export class SessionFollower {
       if (track?.id === this.aheadOf && next.playing && this.expected(next) > track.duration - NEAR_END) return;
       this.aheadOf = null;
     }
-    // The host went elsewhere in the track, rather than this player being off.
-    if (track?.id === this.anchor.track?.id && Math.abs(this.expected(next) - this.expected()) > 1) this.jumpNext = true;
-    this.anchor = next;
+    this.takeReport(next);
     this.follow();
+  }
+
+  private takeReport(next: Anchor): void {
+    const { anchor } = this;
+    const { rate, position, atMs } = next;
+    const isSame = next.track?.id === anchor.track?.id;
+    const moved = Math.abs(this.expected(next) - this.expected());
+    const began = position / rate - atMs / 1000;
+    const strays = moved > MOVED;
+    const hasMoved = moved > JUMP_AT || (strays && this.strayed);
+    this.strayed = strays && !hasMoved;
+    if (!isSame || next.playing !== anchor.playing || rate !== anchor.rate || hasMoved) {
+      this.endNudge();
+      this.movedAt = Date.now();
+      this.began = [];
+      this.looks = [];
+      this.led = null;
+      // The host went elsewhere in the track, or on after a pause, rather than this player being off.
+      if (isSame && (moved > JUMP_AT || !anchor.playing)) this.jumpNext = true;
+    } else if (Date.now() - this.movedAt < SETTLING_MS) {
+      this.began = [];
+    }
+    this.began = [...this.began, began].slice(-REPORTS_KEPT);
+    this.anchor = next.playing ? { ...next, position: position + (median(this.began) - began) * rate } : next;
   }
 
   // --- This player ---
@@ -271,10 +366,12 @@ export class SessionFollower {
       if (!audio.paused) audio.pause();
       this.update({ blocked: false });
       this.setRate(rate);
-      if (audio.readyState > 0 && Math.abs(audio.currentTime - position) > 0.3) audio.currentTime = position;
+      // Where the host stopped, so that both go on from there.
+      if (audio.readyState > 0 && Math.abs(audio.currentTime - position) > 0.05) audio.currentTime = position;
       this.jumpNext = audio.readyState === 0;
     } else {
-      this.correct();
+      if (!this.nudge) this.setRate(rate);
+      if (this.jumpNext) this.jump();
       if (this.needsTap) this.update({ blocked: true });
       else if (audio.paused && !audio.ended) this.play();
     }
@@ -285,8 +382,11 @@ export class SessionFollower {
     const { audio } = this;
     // Going from one sound to another has no 'pause' event.
     this.update({ track, isPlaying: false, failed: this.failures > 1 });
+    this.endNudge();
     this.loadedAt = Date.now();
     this.jumpNext = true;
+    this.looks = [];
+    this.led = null;
     audio.src = track.stream_url;
     audio.load();
     this.setRate(this.anchor.rate);
@@ -314,38 +414,89 @@ export class SessionFollower {
     });
   }
 
-  private correct(): void {
+  /** Go to where the host is, or will be once that is loaded. */
+  private jump(): void {
     const { audio } = this;
-    const { rate } = this.anchor;
     if (audio.readyState === 0) return;
+    this.jumpNext = false;
+    this.looks = [];
+    this.endNudge();
     const to = this.expected();
+    // A track both begin: from its start, rather than without its first words. (Nor is it worth it for little.)
+    if (Math.abs(audio.currentTime - to) <= (audio.currentTime < 0.1 ? JUMP_AT : NEAR)) return;
+    // What is loaded plays at once.
+    const lead = this.isLoaded(to) ? 0 : this.lead * this.anchor.rate;
+    this.led = lead || null;
+    this.jumpedAt = Date.now();
+    audio.currentTime = Math.min(to + lead, Math.max(to, this.duration() - 0.1));
+  }
+
+  private isLoaded(position: number): boolean {
+    const { buffered } = this.audio;
+    for (let i = 0; i < buffered.length; i++) if (buffered.start(i) <= position && position < buffered.end(i) - 1) return true;
+    return false;
+  }
+
+  /** Look how far off this player is, and do something about it once that is certain. */
+  private correct(): void {
+    const { audio, anchor } = this;
+    if (!anchor.playing || anchor.track?.id !== this.snap.track?.id || this.jumpNext) return;
+    if (audio.paused || audio.seeking || audio.readyState < 3 || this.nudge) return;
     // The host is at the end, and so is or soon will be this player.
-    if (!this.jumpNext && to >= this.duration() - 0.1) return;
-    const off = audio.currentTime - to;
-    // One that waits for data won't get it sooner elsewhere.
-    const mayJump = audio.readyState >= 3 && Date.now() - this.jumpedAt >= JUMP_GAP_MS;
-    if (this.jumpNext || (Math.abs(off) > JUMP_AT && mayJump)) {
-      this.jumpNext = false;
-      this.jumpedAt = Date.now();
-      if (Math.abs(off) > NUDGE_AT) audio.currentTime = to;
-      this.setRate(rate);
+    if (this.expected() >= this.duration() - 0.1) return;
+    this.looks = [...this.looks, audio.currentTime - this.expected()].slice(-LOOKS);
+    if (this.looks.length < LOOKS) return;
+    const off = median(this.looks);
+    if (this.led !== null) {
+      this.lead = Math.min(LEAD_MAX, Math.max(0, (this.led - off) / anchor.rate));
+      this.led = null;
+    }
+    if (Math.abs(off) > JUMP_AT) {
+      if (Date.now() - this.jumpedAt < this.jumpGap) return;
+      this.jumpGap = Math.min(JUMP_GAP_MAX_MS, 2 * this.jumpGap);
+      this.jumpNext = true;
+      this.jump();
       return;
     }
-    const nudged = audio.playbackRate !== rate;
-    if (Math.abs(off) > (nudged ? CLOSE : NUDGE_AT)) audio.playbackRate = rate * (off > 0 ? 1 - NUDGE : 1 + NUDGE);
-    else this.setRate(rate);
+    if (Date.now() - this.jumpedAt > this.jumpGap) this.jumpGap = JUMP_GAP_MS;
+    const changedAt = Math.max(this.movedAt, this.jumpedAt, this.loadedAt);
+    if (this.nudgedAt > changedAt && Date.now() - this.nudgedAt < NUDGE_GAP_MS) return;
+    const isSoon = Date.now() - changedAt < 2 * SETTLING_MS;
+    if (Math.abs(off) < (isSoon ? NUDGE_SOON : NUDGE_LATER)) return;
+    const by = Math.abs(off) > NUDGE_FAST_AT ? NUDGE_FAST : NUDGE;
+    this.setRate(anchor.rate * (off > 0 ? 1 - by : 1 + by));
+    this.nudge = setTimeout(this.endNudge, (Math.abs(off) / (by * anchor.rate)) * 1000);
   }
+
+  private endNudge = (): void => {
+    if (!this.nudge) return;
+    clearTimeout(this.nudge);
+    this.nudge = undefined;
+    this.nudgedAt = Date.now();
+    this.looks = [];
+    this.setRate(this.anchor.rate);
+  };
 
   private duration(): number {
     return displayDuration(this.audio.duration, this.snap.track?.duration) || Infinity;
   }
 
-  private emitTime = (): void => {
+  private handleTimeUpdate = (): void => {
+    this.correct();
+    this.emitTime();
+  };
+
+  /** What it was off by before says nothing about after. */
+  private handleWaiting = (): void => {
+    this.looks = [];
+  };
+
+  private emitTime(): void {
     const { audio } = this;
     if (!this.snap.track) return;
     const waiting = audio.readyState === 0 || this.jumpNext || this.snap.blocked;
     this.onTime({ position: waiting ? this.expected() : audio.currentTime, duration: displayDuration(audio.duration, this.snap.track.duration) });
-  };
+  }
 
   private update(patch: Partial<FollowerSnapshot>): void {
     const keys = Object.keys(patch) as Array<keyof FollowerSnapshot>;
@@ -383,7 +534,7 @@ export class SessionFollower {
     if (track && next && next.id !== track.id && this.anchor.playing && this.anchor.track?.id === track.id && session.track?.id === track.id) {
       // Not to wait for the host to say so.
       this.aheadOf = track.id;
-      this.anchor = { ...this.anchor, track: next, position: 0, atMs: this.serverNow() };
+      this.takeReport({ ...this.anchor, track: next, position: 0, atMs: this.serverNow() });
       this.follow();
     }
     void this.poll();
@@ -399,7 +550,7 @@ export class SessionFollower {
   };
 
   private handleVisibility = (): void => {
-    if (document.visibilityState === 'visible') void this.poll();
+    if (document.visibilityState === 'visible') this.pollNow();
   };
 
   private handleOtherTab = (event: MessageEvent<{ playing?: string; tab?: string; session?: number }>): void => {

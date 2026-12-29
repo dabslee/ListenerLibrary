@@ -2139,16 +2139,32 @@ html[data-surface='glass']:is([data-background='cover'], [data-background='photo
 }
 
 /* --- Shared sessions --- */
+.session-invitations {
+  position: fixed;
+  top: calc(0.75rem + env(safe-area-inset-top, 0px));
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(440px, calc(100vw - 1.5rem));
+  z-index: 1045; /* above the page and its bars, below modals */
+  display: grid;
+  gap: 0.5rem;
+  pointer-events: none;
+}
 .session-banner {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
-  justify-content: center;
-  gap: 0.4rem 0.75rem;
-  padding: 0.45rem var(--ll-gutter);
+  gap: 0.75rem;
+  padding: 0.6rem 0.6rem 0.6rem 1rem;
+  border-radius: calc(12px * var(--ll-r));
   background: var(--ll-surface-3);
   color: var(--ll-text);
+  box-shadow: var(--ll-shadow);
   font-size: 0.875rem;
+  pointer-events: auto;
+}
+.session-banner > span {
+  flex: 1;
+  min-width: 0;
 }
 .session-banner > i,
 .session-note i {

@@ -220,9 +220,10 @@ export const removeFromSession = (id: number, userId: number) => api.del<{ sessi
 export const joinSharedSession = (id: number) => api.post<{ session: JoinedSession }>(`${sessionUrl(id)}join/`);
 export const leaveSharedSession = (id: number, opts?: RequestOptions) =>
   api.del<{ status: string }>(`${sessionUrl(id)}join/`, { quiet401: true, ...opts });
-/** A 404 when it is over, or the user isn't in it any more. */
-export const getSharedSession = (id: number, opts?: RequestOptions) =>
-  api.get<{ session: JoinedSession }>(sessionUrl(id), { quiet401: true, ...opts });
+/** A 404 when it is over, or the user isn't in it any more. With `known`, the answer waits for up to 8 seconds
+ *  (`waited_ms`) for another version than that. */
+export const getSharedSession = (id: number, known?: string, opts?: RequestOptions) =>
+  api.get<{ session: JoinedSession; waited_ms?: number }>(`${sessionUrl(id)}${qs({ known })}`, { quiet401: true, ...opts });
 
 /** What plays next in it. */
 export const getSessionQueue = (id: number, opts?: RequestOptions) =>

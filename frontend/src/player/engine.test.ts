@@ -778,6 +778,24 @@ describe('a shared session', () => {
     expect(engine.sharedState().is_playing).toBe(false);
   });
 
+  it('does not call it paused between two tracks', async () => {
+    await setup();
+    engine.playPlaylist(mix, [song(1), song(2)]);
+    audio.flush();
+    await settle();
+    // As browsers do at the end, before the 'ended' event.
+    Object.defineProperty(audio.el, 'ended', { configurable: true, get: () => true });
+    audio.el.pause();
+    audio.flush();
+    expect(audio.el.paused).toBe(true);
+    expect(engine.sharedState()).toMatchObject({ track_id: 1, is_playing: true });
+    engine.setStopAtEnd(true);
+    expect(engine.sharedState().is_playing).toBe(false);
+    engine.setStopAtEnd(false);
+    engine.playTrack(song(3));
+    expect(engine.sharedState().is_playing).toBe(false);
+  });
+
   it('tells what comes next, as the queue lists it', async () => {
     await setup();
     const songs = Array.from({ length: 150 }, (_, i) => song(i + 1));

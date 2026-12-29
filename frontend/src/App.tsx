@@ -23,6 +23,7 @@ import TracksPage from './pages/TracksPage';
 import TranscriptsPage from './pages/TranscriptsPage';
 import UploadPlaylistPage from './pages/UploadPlaylistPage';
 import UploadTrackPage from './pages/UploadTrackPage';
+import InvitationBanner from './sessions/InvitationBanner';
 
 /** Logged-in routes. Offline launches keep the cached user (see AuthContext). */
 function RequireAuth({ children }: { children: ReactNode }) {
@@ -86,6 +87,7 @@ export default function App() {
       {covered && authed(<FocusPlayerPage />)}
       {/* Nobody signed in: only the player's own way to the login. */}
       {(user || !covered) && <Pages page={page} covered={covered} />}
+      {user && <InvitationBanner />}
     </PageCoverContext>
   );
 }

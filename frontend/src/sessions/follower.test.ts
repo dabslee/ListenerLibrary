@@ -28,7 +28,7 @@ function fakeAudio() {
   let rate = 1;
   let isLoaded = false;
   let hasFailed = false;
-  const fake = { el, jumps: [] as number[], refuse: false, isBroken: false, now: () => (paused ? base : base + ((Date.now() - since) / 1000) * rate) };
+  const fake = { el, jumps: [] as number[], rates: [] as number[], refuse: false, isBroken: false, loaded: 200, seekCost: 0, now: () => (paused ? base : base + (Math.max(0, Date.now() - since) / 1000) * rate), stop: () => clearInterval(timer) };
   const rebase = () => {
     base = fake.now();
     since = Date.now();
@@ -36,18 +36,22 @@ function fakeAudio() {
   const define = (name: string, get: () => unknown, set?: (v: never) => void) => Object.defineProperty(el, name, { configurable: true, get, set });
   define('paused', () => paused);
   define('duration', () => (isLoaded ? 200 : NaN));
-  define('readyState', () => (isLoaded ? 4 : 0));
+  define('readyState', () => (!isLoaded ? 0 : !paused && Date.now() < since ? 1 : 4));
+  define('buffered', () => ({ length: 1, start: () => 0, end: () => fake.loaded + 1 }));
   define('ended', () => isLoaded && fake.now() >= 200);
   define('error', () => (hasFailed ? { code: 4 } : null));
   define('currentTime', () => Math.min(200, fake.now()), (v: number) => {
     base = v;
-    since = Date.now();
+    // It stands still until that is loaded.
+    since = Date.now() + (v > fake.loaded ? fake.seekCost * 1000 : 0);
     fake.jumps.push(v);
   });
   define('playbackRate', () => rate, (v: number) => {
     rebase();
     rate = v;
+    fake.rates.push(v);
   });
+  const timer = setInterval(() => !paused && isLoaded && el.dispatchEvent(new Event('timeupdate')), 250);
   let loads = 0;
   el.load = () => {
     loads++;
@@ -113,6 +117,7 @@ beforeEach(() => {
 
 afterEach(() => {
   follower.leave();
+  audio.stop();
   vi.useRealTimers();
   vi.unstubAllGlobals();
   vi.clearAllMocks();
@@ -138,7 +143,7 @@ describe('SessionFollower', () => {
     host({ is_playing: true });
     await pass(POLL_MS);
     expect(audio.el.paused).toBe(false);
-    expect(Math.abs(off())).toBeLessThan(0.25);
+    expect(Math.abs(off())).toBeLessThan(0.4);
     host({ position: 120 });
     await pass(POLL_MS);
     expect(off()).toBeCloseTo(0);
@@ -149,13 +154,91 @@ describe('SessionFollower', () => {
 
   it('makes up for a little by playing faster or slower', async () => {
     await join();
-    audio.el.currentTime = audio.now() - 1;
+    audio.el.currentTime = audio.now() - 0.5;
     audio.jumps.length = 0;
+    audio.rates.length = 0;
     await pass(POLL_MS);
     expect(audio.el.playbackRate).toBeCloseTo(1.04);
     await pass(30_000);
-    expect(audio.el.playbackRate).toBe(1);
-    expect(Math.abs(off())).toBeLessThan(0.1);
+    // Once, and for exactly as long as it takes.
+    expect(audio.rates).toEqual([1.04, 1]);
+    expect(Math.abs(off())).toBeLessThan(0.05);
+    expect(audio.jumps).toEqual([]);
+  });
+
+  it('does not react to every report of a host whose browser tells its place roughly', async () => {
+    host({ position: 20 });
+    await join();
+    audio.jumps.length = audio.rates.length = 0;
+    const from = Date.now();
+    for (let i = 0; i < 30; i++) {
+      await pass(5000);
+      // Up to 0.6 seconds behind where it is.
+      host({ position: 20 + (Date.now() - from) / 1000 - [0, 0.5, 0.1, 0.6, 0.3, 0.2][i % 6] });
+    }
+    expect(audio.jumps).toEqual([]);
+    expect(audio.rates.length).toBeLessThanOrEqual(2);
+  });
+
+  it('jumps ahead by what loading takes, rather than again and again', async () => {
+    audio.loaded = 0;
+    audio.seekCost = 2.5;
+    await join();
+    await pass(20_000);
+    expect(audio.jumps.length).toBeLessThanOrEqual(2);
+    expect(Math.abs(off())).toBeLessThan(0.3);
+    audio.jumps.length = 0;
+    host({ position: 150 });
+    await pass(8000);
+    expect(audio.jumps).toHaveLength(1);
+    expect(Math.abs(off())).toBeLessThan(0.3);
+  });
+
+  it('hears of what the host does as soon as the server does', async () => {
+    let version = 1;
+    let news = () => {};
+    host({ version: '1' });
+    vi.mocked(getSharedSession).mockImplementation(async (_, known) => {
+      const from = Date.now();
+      if (known === String(version)) await Promise.race([new Promise<void>((r) => (news = r)), new Promise((r) => setTimeout(r, 8000))]);
+      return { ...(await answer()), waited_ms: Date.now() - from };
+    });
+    await join();
+    const tell = (patch: Partial<JoinedSession>) => {
+      host({ ...patch, version: String(++version) });
+      news();
+    };
+    await pass(700);
+    tell({ is_playing: false, position: 54.7 });
+    await pass(0);
+    expect(audio.el.paused).toBe(true);
+    await pass(20_000);
+    // Not asked more often than it has to be, and the wait doesn't count for the clock.
+    expect(vi.mocked(getSharedSession).mock.calls.length).toBeLessThanOrEqual(5);
+    tell({ is_playing: true });
+    await pass(0);
+    expect(audio.el.paused).toBe(false);
+    expect(off()).toBeCloseTo(0);
+  });
+
+  it('asks every now and then when too many wait at the server', async () => {
+    host({ version: '1' });
+    await join();
+    vi.mocked(getSharedSession).mockClear();
+    await pass(5 * POLL_MS);
+    expect(vi.mocked(getSharedSession).mock.calls.length).toBeLessThanOrEqual(6);
+  });
+
+  it('starts the next track from its beginning when loading it took a moment', async () => {
+    host({ position: 190 });
+    await join();
+    await pass(10_000);
+    audio.jumps.length = 0;
+    audio.el.dispatchEvent(new Event('ended'));
+    // The host's player got there, too, and had to load as well.
+    host({ track: track(2), next_track: null, position: 0.4 });
+    await pass(POLL_MS);
+    expect(snap.track?.id).toBe(2);
     expect(audio.jumps).toEqual([]);
   });
 

@@ -285,6 +285,8 @@ export class PlayerEngine {
   sharedState(): SharedState {
     const { track, playlist, queue, index, upNext, stopAtEnd, repeat, playbackRate } = this.snap;
     const { audio } = this;
+    // Between two tracks (or two rounds of one) the element says that it is paused, but nobody paused it.
+    const goesOn = !!audio?.ended && !audio.error && !this.remoteBase && this.goesOnAfterEnd();
     const ids = (tracks: readonly PlayableTrack[]) => tracks.slice(0, SHARED_QUEUE).map((t) => t.id);
     let next: PlayableTrack | undefined;
     if (track && !stopAtEnd && !(repeat === 'one' && !isSpoken(track.type))) {
@@ -300,7 +302,7 @@ export class PlayerEngine {
       rest_ids: ids(queue.slice(index + 1, index + 1 + SHARED_QUEUE)),
       // What another device plays is only shown here.
       position: (this.remoteBase ? null : this.currentPosition()) ?? this.time.position,
-      is_playing: !!track && !!audio && !audio.paused && !audio.ended && !this.isStuck(audio),
+      is_playing: !!track && !!audio && (goesOn || (!audio.paused && !audio.ended && !this.isStuck(audio))),
       playback_rate: playbackRate,
       recorded_at: this.serverNow(),
     };
@@ -1009,15 +1011,25 @@ export class PlayerEngine {
     this.schedulePost();
   };
 
+  /** Repeat-one replays a song; repeat-all does too when there is nothing else to go to. */
+  private replaysAtEnd(): boolean {
+    const { track, stopAtEnd, repeat } = this.snap;
+    return !!track && !isSpoken(track.type) && !stopAtEnd && (repeat === 'one' || (repeat === 'all' && !L.canGoNext(this.snap)));
+  }
+
+  /** At the end of a track: whether handleEnded() plays something next (rather than having stopped there). */
+  private goesOnAfterEnd(): boolean {
+    const { ended, stopAtEnd } = this.snap;
+    return !ended && (this.replaysAtEnd() || (!stopAtEnd && L.canGoNext(this.snap)));
+  }
+
   private handleEnded = (): void => {
     const track = this.snap.track;
     if (!track) return;
     this.markAction();
     const spoken = isSpoken(track.type);
-    const { stopAtEnd, repeat } = this.snap;
-    // Repeat-one replays a song; repeat-all does too when there is nothing
-    // else to go to.
-    const replay = !spoken && !stopAtEnd && (repeat === 'one' || (repeat === 'all' && !L.canGoNext(this.snap)));
+    const { stopAtEnd } = this.snap;
+    const replay = this.replaysAtEnd();
     // A finished podcast or chapter is saved at its end, which is what marks
     // it as played (it starts over next time: applyNearEndRestart). The next
     // track (if any) starts right away, so don't flash "paused" to other

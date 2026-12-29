@@ -1549,13 +1549,17 @@ def shared_session_list(request):
 
 @api_view('GET', 'POST', 'DELETE')
 def shared_session(request, session_id):
-    """GET: what plays, for who joined. The host reports that (POST; `leaving`
-    when the page closes) and ends the session (DELETE)."""
+    """GET: what plays, for who joined; with `known` (a version), as soon as
+    that is another one. The host reports that (POST; `leaving` when the page
+    closes) and ends the session (DELETE)."""
     if request.method == 'GET':
+        known = request.GET.get('known')
+        waited = shared_sessions.await_news(request.user, session_id, known) if known else 0
         member = shared_sessions.listen(request.user, session_id)
         if member is None:
             raise _session_over()
-        return JsonResponse({'session': shared_sessions.session_dto(member)})
+        # Not part of the round trip, which the guest sets its clock by.
+        return JsonResponse({'session': shared_sessions.session_dto(member), 'waited_ms': waited})
     if request.method == 'DELETE':
         shared_sessions.end(session_id, request.user)
         return JsonResponse({'status': 'success'})

@@ -167,6 +167,17 @@ describe('a friend’s shared session', () => {
     expect(ownAudio().paused).toBe(false);
   });
 
+  it('shows an invitation within seconds, but does not ask again while an answer is on its way', async () => {
+    await renderApp();
+    expect(screen.queryByText(/invites you/)).toBeNull();
+    invite();
+    expect(await screen.findByText('ann invites you to listen along.', {}, { timeout: 4000 })).toBeTruthy();
+    vi.mocked(fetch).mockImplementation(() => new Promise(() => {}));
+    vi.mocked(fetch).mockClear();
+    await act(() => new Promise((r) => setTimeout(r, 6500)));
+    expect(vi.mocked(fetch).mock.calls.filter(([url]) => url === '/api/shared-sessions/')).toHaveLength(1);
+  }, 15_000);
+
   it('leaves the place in their own things alone', async () => {
     invite();
     const chapters = [1, 2, 3].map((id) => ({ ...own, id, name: `Chapter ${id}`, type: 'audiobook' as const, duration: 3600, position: 0, position_recorded_at_ms: 0 }));

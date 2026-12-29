@@ -466,6 +466,8 @@ export interface JoinedSession {
   book: string | null;
   /** Another one when what plays next has changed (SessionQueue). */
   queue_key: string;
+  /** Another one with every report of the host's. */
+  version?: string;
   position: number;
   is_playing: boolean;
   playback_rate: number;

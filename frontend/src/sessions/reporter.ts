@@ -5,12 +5,21 @@
 import { ApiError } from '../api/client';
 import { reportSharedSession } from '../api/endpoints';
 import type { HostedSession, SharedState } from '../api/types';
+import { ServerClock } from './clock';
 
 export const HEARTBEAT_MS = 5000;
 const CHECK_MS = 1000;
+/** After an error, and after another. */
+const RETRY_SOON_MS = 500;
 const RETRY_MS = 2000;
 /** Seconds from where the last report says the audio is by now, from which it was moved (or got stuck). */
 const MOVED = 0.75;
+/** Soon after a change it is less, as the audio only begins once it is loaded; but not many reports a second. */
+const SETTLING_MS = 5000;
+const MOVED_SETTLING = 0.15;
+const SETTLING_GAP_MS = 500;
+/** A report that takes longer than this doesn't hold up one of a change. */
+const SLOW_MS = 300;
 
 const KEY = 'll-shared-session';
 
@@ -42,15 +51,25 @@ function keepSession(kept: Kept): void {
   }
 }
 
-const isMoved = (from: SharedState, to: SharedState) => {
+/** By how much it was. */
+const moved = (from: SharedState, to: SharedState) => {
   const since = from.is_playing ? ((to.recorded_at - from.recorded_at) / 1000) * from.playback_rate : 0;
-  return Math.abs(to.position - from.position - since) > MOVED;
+  return Math.abs(to.position - from.position - since);
 };
 
+const isSame = (a: SharedState, b: SharedState) =>
+  (['track_id', 'next_track_id', 'playlist_id', 'is_playing', 'playback_rate'] as const).every((k) => a[k] === b[k]) &&
+  (['up_next_ids', 'rest_ids'] as const).every((k) => String(a[k]) === String(b[k]));
+
 export class SessionReporter {
+  /** The last report that arrived, and the one on its way. */
   private sent: { state: SharedState; at: number } | null = null;
+  private sending: { state: SharedState; at: number; controller: AbortController } | null = null;
+  /** The last report of a change. */
+  private changedAt = 0;
   private retryAt = 0;
-  private inFlight: AbortController | null = null;
+  private hasFailed = false;
+  private clock = new ServerClock();
   private stopped = false;
   private leaving = false;
   private timer: ReturnType<typeof setInterval>;
@@ -72,45 +91,64 @@ export class SessionReporter {
   stop(): void {
     this.stopped = true;
     clearInterval(this.timer);
-    this.inFlight?.abort();
+    this.sending?.controller.abort();
     window.removeEventListener('pagehide', this.handlePageHide);
     window.removeEventListener('pageshow', this.handlePageShow);
   }
 
   /** Call it whenever something may have changed. */
   check = (): void => {
-    if (this.stopped || this.leaving || this.inFlight) return;
+    if (this.stopped || this.leaving) return;
     const now = Date.now();
     if (now < this.retryAt) return;
-    const state = this.read();
-    if (this.sent) {
+    const read = this.read();
+    const state = { ...read, recorded_at: this.clock.now() ?? read.recorded_at };
+    const { sending } = this;
+    if (sending) {
+      // One at a time, unless it takes long and something else is true by now. The server goes by recorded_at.
+      if (now - sending.at < SLOW_MS || !this.isChange(sending.state, state)) return;
+      this.sending = null;
+      sending.controller.abort();
+      this.changedAt = now;
+    } else if (this.sent) {
       const { state: last, at } = this.sent;
-      const same =
-        (['track_id', 'next_track_id', 'playlist_id', 'is_playing', 'playback_rate'] as const).every((k) => state[k] === last[k]) &&
-        (['up_next_ids', 'rest_ids'] as const).every((k) => String(state[k]) === String(last[k]));
-      if (same && now - at < HEARTBEAT_MS && !isMoved(last, state)) return;
+      const isSettling = now - this.changedAt < SETTLING_MS && now - at >= SETTLING_GAP_MS;
+      if (this.isChange(last, state)) this.changedAt = now;
+      else if (now - at < HEARTBEAT_MS && !(isSettling && moved(last, state) > MOVED_SETTLING)) return;
+    } else {
+      this.changedAt = now;
     }
     void this.send(state, now);
   };
 
+  private isChange(from: SharedState, to: SharedState): boolean {
+    return !isSame(from, to) || moved(from, to) > MOVED;
+  }
+
   private async send(state: SharedState, now: number): Promise<void> {
     const controller = new AbortController();
-    this.inFlight = controller;
+    const sending = (this.sending = { state, at: now, controller });
     // A connection that passes nothing never fails by itself.
     const timeout = setTimeout(() => controller.abort(), 2 * HEARTBEAT_MS);
     try {
-      const { session } = await reportSharedSession(this.id, this.client, state, { signal: controller.signal });
+      const { session, server_time_ms } = await reportSharedSession(this.id, this.client, state, { signal: controller.signal });
+      this.clock.sample(now, Date.now(), server_time_ms);
+      if (sending !== this.sending) return;
       this.sent = { state, at: now };
+      this.hasFailed = false;
       if (!this.stopped) this.onSession(session);
     } catch (err) {
-      this.retryAt = Date.now() + RETRY_MS;
+      // Another one took its place.
+      if (sending !== this.sending) return;
+      this.retryAt = Date.now() + (this.hasFailed ? RETRY_MS : RETRY_SOON_MS);
+      this.hasFailed = true;
       if (!this.stopped && err instanceof ApiError && err.status === 404) {
         this.stop();
         this.onOver();
       }
     } finally {
       clearTimeout(timeout);
-      this.inFlight = null;
+      if (sending === this.sending) this.sending = null;
     }
     // What changed meanwhile.
     this.check();
@@ -118,7 +156,7 @@ export class SessionReporter {
 
   private handlePageHide = (): void => {
     this.leaving = true;
-    this.inFlight?.abort();
+    this.sending?.controller.abort();
     keepSession({ id: this.id, client: this.client });
     reportSharedSession(this.id, this.client, { leaving: true }, { keepalive: true }).catch(() => {});
   };

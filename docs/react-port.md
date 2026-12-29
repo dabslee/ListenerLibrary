@@ -356,19 +356,26 @@ interface SessionQueue {
 | `PUT`, `DELETE /api/shared-sessions/<id>/members/<user id>/` | | `{session: HostedSession}`; the host invites a friend (`400` for others) or takes someone out |
 | `POST /api/shared-sessions/<id>/join/` | | `{session: JoinedSession}`; `404` when it is over or the user isn't invited, `409` while they host one |
 | `DELETE /api/shared-sessions/<id>/join/` | | `{status: 'success'}`; leaves. Joining again works for as long as it is open |
-| `GET /api/shared-sessions/<id>/` | | `{session: JoinedSession}`; `404` for who isn't in it |
+| `GET /api/shared-sessions/<id>/` | `?known=<version>` | `{session: JoinedSession, waited_ms}`; `404` for who isn't in it. With `known`, answered when `session.version` is another one, or after 8 seconds |
 | `GET /api/shared-sessions/<id>/queue/` | | `SessionQueue`; `404` for who isn't in it |
 
+- Every 3 seconds, a visible tab asks for invitations (15 while the user has no friends).
 - The host's tab reports at once when something changes and every 5 seconds,
   which is what keeps the session open (a player that waits for data for over a
   second reports that it is paused, so guests wait with it): it ends 1 minute after the last
   report when that said it was playing (2 minutes when not: browsers slow the
   timers of a silent hidden tab down), or 15 seconds after the page said it was closing (`leaving`). A
   reload is back before that and goes on with it (`sessionStorage`).
-- Guests ask every 2 seconds. They work out where the host is by now from
-  `position`, `recorded_at_ms` and the server's clock, play a little faster or
-  slower to make up for up to 1.5 seconds, and jump for more. At the end of a
-  track they go on with `next_track` without waiting.
+- A guest's request waits at the server until the host reports something, and is
+  followed by the next. It takes a thread meanwhile, so each server process lets
+  4 of them wait (`_waiting` in `shared_sessions.py`); the others are answered at
+  once and ask every 2 seconds.
+- Guests work out where the host is by now from `position`, `recorded_at_ms` and
+  the server's clock (`sessions/clock.ts`). Reports that differ by less than 0.75
+  seconds from that are averaged out rather than followed. For up to 1.5 seconds
+  off they play a little faster or slower, once, for as long as that takes; for
+  more they jump, ahead by what loading took the last time. At the end of a track
+  they go on with `next_track` without waiting.
 - While someone is in a session they may stream its current and next track, and
   read the transcripts and the book that go with them. They can't download them.
 - Guests see the host's queue and a book's chapters, without buttons. They ask

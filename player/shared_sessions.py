@@ -2,8 +2,8 @@
 the session open.
 
 The host's player reports what it plays (one browser tab, `client`); whoever
-joined asks for that every few seconds and plays the same file at the same
-place. While they do, they can stream the host's track, read along in its
+joined asks for that, with a request that waits for the next report, and plays
+the same file at the same place. While they do, they can stream the host's track, read along in its
 transcript and book, and see what plays next, whatever is shared with them
 otherwise.
 
@@ -11,6 +11,8 @@ A session is a row for as long as it is open. Nothing runs when one ends
 without saying so: its time is up when the host's player hasn't reported for
 timeout(), and such rows are deleted when the next session starts.
 """
+import threading
+import time
 from datetime import timedelta
 from hashlib import sha256
 
@@ -29,12 +31,19 @@ SESSION_TIMEOUT = timedelta(minutes=2)
 PLAYING_TIMEOUT = timedelta(minutes=1)
 # After the host's page said goodbye. A page that is only reloaded is back sooner.
 RELOAD_GRACE = timedelta(seconds=15)
-# Whoever joined asks every 2 seconds, or once a minute when hidden and silent.
+# Whoever joined asks every few seconds, or once a minute when hidden and silent.
 LISTENER_TIMEOUT = timedelta(seconds=90)
 # How exact `seen_at` is, so that not every question is a write.
 SEEN_STEP = timedelta(seconds=10)
 # How many of the tracks to come guests see, of each kind.
 QUEUE_KEPT = 100
+# How long a guest's request waits for something new, and how often it looks (seconds).
+NEWS_TIMEOUT = 8
+NEWS_STEP = 0.1
+# Each that waits takes one of the server process's threads (8, see the
+# Dockerfile), and everything else needs some, too. The others are answered at
+# once, and ask again a little later (sessions/follower.ts).
+_waiting = threading.BoundedSemaphore(4)
 
 
 class CannotJoin(Exception):
@@ -206,6 +215,33 @@ def leave(user, session_id):
     return bool(SharedSessionMember.objects.filter(user=user, session=session_id, is_in=True).update(is_in=False))
 
 
+def _version(track_id, next_track_id, playlist_id, position, is_playing, playback_rate, recorded_at):
+    """Another one with every report."""
+    heard = (track_id, next_track_id, playlist_id, position, is_playing, playback_rate, recorded_at.timestamp())
+    return sha256(repr(heard).encode()).hexdigest()[:16]
+
+
+_VERSION_FIELDS = ('track_id', 'next_track_id', 'playlist_id', 'position', 'is_playing', 'playback_rate', 'recorded_at')
+
+
+def await_news(user, session_id, known):
+    """Return when the host has reported something else than the version the
+    guest knows, when they are no longer in the session, or after a while.
+    Returns how long that took, in ms."""
+    if not _waiting.acquire(blocking=False):
+        return 0
+    try:
+        started = time.monotonic()
+        while time.monotonic() - started < NEWS_TIMEOUT:
+            heard = _heard_by(user).filter(pk=session_id).values_list(*_VERSION_FIELDS).first()
+            if heard is None or _version(*heard) != known:
+                break
+            time.sleep(NEWS_STEP)
+        return round((time.monotonic() - started) * 1000)
+    finally:
+        _waiting.release()
+
+
 def listen(user, session_id):
     """What a guest asks every few seconds. None when they are no longer in it."""
     member = _member(user, session_id)
@@ -331,6 +367,8 @@ def session_dto(member):
         'book': playlist.name if is_book_told else None,
         # Tells when to ask for queue_dto() again.
         'queue_key': _queue_key(session, is_book_told),
+        # What the guest's next request waits for another one of.
+        'version': _version(*(getattr(session, name) for name in _VERSION_FIELDS)),
         'position': finite(session.position),
         'is_playing': session.is_playing,
         'playback_rate': finite(session.playback_rate, 1),

@@ -9,7 +9,6 @@ import { useAuth } from '../auth/AuthContext';
 import OfflineBanner from '../offline/OfflineBanner';
 import PlayerBar from '../player/PlayerBar';
 import { usePlayer } from '../player/context';
-import InvitationBanner from '../sessions/InvitationBanner';
 import { useGuest } from '../sessions/context';
 import { PageErrorBoundary } from './ErrorBoundary';
 import AppBackground from './AppBackground';
@@ -43,7 +42,6 @@ export default function Layout({ covered = false }: { covered?: boolean }) {
       {nav && <Sidebar />}
       {nav && <TopBar />}
       <OfflineBanner />
-      {nav && <InvitationBanner />}
       <main className="app-main" tabIndex={-1}>
         <PageErrorBoundary resetKey={pathname}>
           <Outlet />

@@ -22,7 +22,10 @@ import { SessionFollower, type Ending, type FollowerSnapshot } from './follower'
 import { listFor, useSessionQueue, type GuestList } from './queue';
 import { SessionReporter, takeKeptSession } from './reporter';
 
-export const INVITATIONS_POLL_MS = 15_000;
+export const INVITATIONS_POLL_MS = 3000;
+/** Who has no friends (that this tab knows of yet) can only get one from somebody new. */
+const FRIENDLESS_POLL_MS = 15_000;
+const INVITATIONS_TIMEOUT_MS = 10_000;
 const DISMISSED_KEY = 'll-dismissed-sessions';
 const DISMISSED_KEPT = 20;
 
@@ -62,24 +65,45 @@ export function SharedSessionsProvider({ children }: { children: ReactNode }) {
   // --- What there is ---
   /** Goes up when the list changes here: an answer to an earlier question is then out of date. */
   const asked = useRef(0);
-  const refresh = useCallback(async () => {
+  const refresh = useCallback(async (signal?: AbortSignal) => {
     const question = ++asked.current;
-    const answer = await getSharedSessions();
-    if (question === asked.current) setListed(answer);
+    const answer = await getSharedSessions({ signal });
+    // Mostly the same, which is nothing to render the app again for.
+    if (question === asked.current) setListed((old) => (JSON.stringify(old) === JSON.stringify(answer) ? old : answer));
     return answer;
   }, []);
 
   useEffect(() => {
-    if (userId === undefined || !hasFriends) return;
+    if (userId === undefined) return;
+    let asking: AbortController | null = null;
+    // One question at a time: the next would have a slow answer dropped.
     const poll = () => {
-      if (document.visibilityState === 'visible') refresh().catch(() => {});
+      if (document.visibilityState !== 'visible' || asking) return;
+      const controller = (asking = new AbortController());
+      const timeout = setTimeout(() => controller.abort(), INVITATIONS_TIMEOUT_MS);
+      refresh(controller.signal)
+        .catch(() => {})
+        .finally(() => {
+          clearTimeout(timeout);
+          if (asking === controller) asking = null;
+        });
+    };
+    // The answer to one from before the device slept may never come.
+    const pollNow = () => {
+      if (document.visibilityState !== 'visible') return;
+      asking?.abort();
+      asking = null;
+      poll();
     };
     poll();
-    const timer = setInterval(poll, INVITATIONS_POLL_MS);
-    document.addEventListener('visibilitychange', poll);
+    const timer = setInterval(poll, hasFriends ? INVITATIONS_POLL_MS : FRIENDLESS_POLL_MS);
+    document.addEventListener('visibilitychange', pollNow);
+    window.addEventListener('online', pollNow);
     return () => {
+      asking?.abort();
       clearInterval(timer);
-      document.removeEventListener('visibilitychange', poll);
+      document.removeEventListener('visibilitychange', pollNow);
+      window.removeEventListener('online', pollNow);
     };
   }, [userId, hasFriends, refresh]);
 
