@@ -315,7 +315,7 @@ function ReaderFailed() {
 
 function Player({ close }: { close: () => void }) {
   const { currentTrack: track, playlist, queue, upNext } = usePlayer();
-  const { openBookmarks } = useAppModals();
+  const { openBookmarks, openDevices } = useAppModals();
   const guest = useGuest();
   const panelRef = useRef<HTMLDivElement>(null);
   const [picked, setPicked] = useState<Tab | null>(null);
@@ -424,6 +424,12 @@ function Player({ close }: { close: () => void }) {
                   </label>
                 )}
                 <SleepTool />
+                {!guest && (
+                  <button type="button" className="focus-tool" onClick={openDevices}>
+                    <i className="fas fa-computer" aria-hidden="true"></i>
+                    Devices
+                  </button>
+                )}
                 {!guest && (
                   <button type="button" className="focus-tool" onClick={openBookmarks}>
                     <i className="fas fa-bookmark" aria-hidden="true"></i>

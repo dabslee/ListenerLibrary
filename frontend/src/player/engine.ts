@@ -8,8 +8,8 @@
 // always see the latest values.
 
 import { ApiError } from '../api/client';
-import { getPlayback, getPlaylist, getTrackAccess, postPlayback } from '../api/endpoints';
-import type { PlaybackResponse, PlaybackState, PlaybackUpdate, PlaybackUpdateResponse, PlaylistRef, SharedState } from '../api/types';
+import { getPlayback, getPlaylist, getTrackAccess, postPlayback, sendDeviceCommand } from '../api/endpoints';
+import type { DeviceCommand, DeviceEntry, DeviceOrder, PlaybackResponse, PlaybackState, PlaybackUpdate, PlaybackUpdateResponse, PlaylistRef, SharedState } from '../api/types';
 import type { ToastKind } from '../components/Toasts';
 import { shuffleArray } from '../lib/format';
 import { isSpoken } from '../lib/media';
@@ -42,6 +42,8 @@ export interface EngineSnapshot {
   /** Sleep timer set to "end of track": stop instead of going on. */
   stopAtEnd: boolean;
   remoteDevice: RemoteDevice | null;
+  /** The user's devices with the player open, this one among them. */
+  devices: DeviceEntry[];
   audioError: AudioErrorInfo | null;
   deviceName: string;
   /** Bumped whenever getPodcastPosition() may answer differently for a track other than the live one. */
@@ -84,6 +86,10 @@ const deviceLabel = (state: PlaybackState) => state.device_name || 'another devi
 
 /** A player that waits for data this long counts as paused in a shared session. */
 const STALLED_MS = 1000;
+/** After telling another device something: when to look what it did. */
+const AFTER_COMMAND_MS = [600, 1500, 3000, 5000];
+/** A device that doesn't play what it was handed within this long couldn't. */
+const HANDOVER_MS = 9000;
 /** How many of the tracks to come its guests see, of each kind (QUEUE_KEPT in shared_sessions.py). */
 const SHARED_QUEUE = 100;
 
@@ -109,6 +115,7 @@ export class PlayerEngine {
     muted: this.prefs.muted,
     stopAtEnd: false,
     remoteDevice: null,
+    devices: [],
     audioError: null,
     deviceName: getDeviceName(),
     positionsVersion: 0,
@@ -124,6 +131,10 @@ export class PlayerEngine {
   private q: L.Queue = L.EMPTY_QUEUE;
   /** See claimStart. */
   private startClaim = 0;
+  /** Set while doing what another device said: that is for this player. */
+  private obeying = false;
+  private lookTimers: ReturnType<typeof setTimeout>[] = [];
+  private handoverTimer: ReturnType<typeof setTimeout> | null = null;
   /** Set while another player has the sound (suspend). */
   private onSleep: (() => void) | null = null;
   /** What the keyboard is for meanwhile. */
@@ -346,6 +357,16 @@ export class PlayerEngine {
     return () => claim === this.startClaim;
   };
 
+  /**
+   * The device the controls are for, when that isn't this one: another has
+   * what is shown here, and can be reached.
+   */
+  remoteTarget(): RemoteDevice | null {
+    const remote = this.snap.remoteDevice;
+    if (!remote || this.obeying || this.onSleep || !this.audio?.paused) return null;
+    return remote.isPlaying || this.snap.devices.some((d) => d.device_id === remote.deviceId) ? remote : null;
+  }
+
   playTrack = (track: PlayableTrack, opts: PlayOptions = {}): void => {
     this.saveOutgoing();
     // A single track: no playlist, no shuffle (as before).
@@ -405,6 +426,12 @@ export class PlayerEngine {
   play = (): void => {
     const audio = this.audio;
     if (!audio || !this.snap.track || !audio.getAttribute('src') || this.onSleep) return;
+    const remote = this.remoteTarget();
+    if (remote) {
+      this.command(remote, { action: 'play' });
+      this.showRemote({ isPlaying: true });
+      return;
+    }
     this.markAction();
     // Playing here takes over from another device, from where it had got to.
     this.takeOver(true);
@@ -417,6 +444,12 @@ export class PlayerEngine {
   pause = (): void => {
     const audio = this.audio;
     if (!audio) return;
+    const remote = this.remoteTarget();
+    if (remote) {
+      this.command(remote, { action: 'pause' });
+      this.showRemote({ isPlaying: false });
+      return;
+    }
     this.markAction();
     audio.pause();
   };
@@ -424,13 +457,23 @@ export class PlayerEngine {
   togglePlay = (): void => {
     const audio = this.audio;
     if (!audio) return;
-    if (audio.paused) this.play();
+    const remote = this.remoteTarget();
+    if (remote ? !remote.isPlaying : audio.paused) this.play();
     else this.pause();
   };
 
   seek = (seconds: number, fastSeek = false): void => {
     const audio = this.audio;
     if (!audio || !this.snap.track) return;
+    const remote = this.remoteTarget();
+    if (remote) {
+      const position = L.clampPosition(seconds, this.duration());
+      // Not for every step of a drag.
+      if (fastSeek) return;
+      this.command(remote, { action: 'seek', value: position });
+      this.showRemote({ position });
+      return;
+    }
     this.markAction();
     // The user picked a position: stop showing the remote device's.
     this.remoteBase = null;
@@ -448,10 +491,21 @@ export class PlayerEngine {
   skip = (deltaSeconds: number): void => {
     // From what is shown: the estimate while another device is playing.
     const from = this.remoteBase ? this.time.position : (this.currentPosition() ?? this.time.position);
-    this.seek(from + deltaSeconds);
+    const remote = this.remoteTarget();
+    if (!remote) {
+      this.seek(from + deltaSeconds);
+      return;
+    }
+    // By how much, as only that device knows where it has got to.
+    this.command(remote, { action: 'skip', value: deltaSeconds });
+    this.showRemote({ position: L.clampPosition(from + deltaSeconds, this.duration()) });
   };
 
-  next = (): void => this.goNext(true);
+  next = (): void => {
+    const remote = this.remoteTarget();
+    if (remote) this.command(remote, { action: 'next' });
+    else this.goNext(true);
+  };
 
   private goNext(autoplay: boolean): void {
     if (this.snap.upNext.length) {
@@ -463,6 +517,11 @@ export class PlayerEngine {
   }
 
   prev = (): void => {
+    const remote = this.remoteTarget();
+    if (remote) {
+      this.command(remote, { action: 'prev' });
+      return;
+    }
     const { track } = this.snap;
     // As music players do: a few seconds in, "previous" first goes back to
     // the start of the song.
@@ -483,6 +542,11 @@ export class PlayerEngine {
   };
 
   enqueue = (track: PlayableTrack, where: 'next' | 'last'): void => {
+    const remote = this.remoteTarget();
+    if (remote) {
+      this.command(remote, { action: 'enqueue', value: where === 'next' ? 1 : 0, track_id: track.id });
+      return;
+    }
     // Nothing to come after: just play it.
     if (!this.snap.track) {
       this.playTrack(track);
@@ -652,16 +716,21 @@ export class PlayerEngine {
     if (shuffle && isSpoken(this.q.original[0]?.type)) return;
     // While a hand-queued track plays, the playlist goes on from q.index.
     const current = this.snap.playingQueued ? this.q.queue[this.q.index]?.id : this.snap.track?.id;
+    const remote = this.remoteTarget();
+    if (remote) this.command(remote, { action: 'shuffle', value: shuffle ? 1 : 0 });
     // A fresh order that starts from the current track, so everything else
     // in the playlist is still to come.
     if (shuffle) this.q = { ...this.q, shuffled: L.startWith(shuffleArray(this.q.original), current) };
     this.q = L.toggleQueueOrder(this.q, shuffle, current ?? null);
-    this.markAction();
     this.update({ shuffle, queue: this.q.queue, index: this.q.index });
+    if (remote) return;
+    this.markAction();
     this.schedulePost();
   };
 
   setPlaybackRate = (rate: number): void => {
+    const remote = this.remoteTarget();
+    if (remote) this.command(remote, { action: 'rate', value: rate });
     const audio = this.audio;
     // defaultPlaybackRate too: load() resets playbackRate to it, which used
     // to drop the chosen speed on every track change.
@@ -673,6 +742,8 @@ export class PlayerEngine {
   cycleRepeat = (): void => {
     const next: Record<L.RepeatMode, L.RepeatMode> = { off: 'all', all: 'one', one: 'off' };
     const repeat = next[this.snap.repeat];
+    const remote = this.remoteTarget();
+    if (remote) this.command(remote, { action: 'repeat', value: ['off', 'all', 'one'].indexOf(repeat) });
     this.savePrefs({ repeat });
     this.update({ repeat });
   };
@@ -847,6 +918,14 @@ export class PlayerEngine {
   private startTrack(track: PlayableTrack, startPosition: number, autoplay = true): void {
     this.staysHere = false;
     this.startClaim++;
+    const remote = this.remoteTarget();
+    if (remote && autoplay) {
+      // It is played there; here it is only shown.
+      this.command(remote, this.loadOrder(track, startPosition, true));
+      this.loadSource(track, startPosition, false);
+      this.showRemote({ isPlaying: true, position: startPosition });
+      return;
+    }
     this.markAction();
     this.takeOver(false);
     this.loadSource(track, startPosition, autoplay);
@@ -907,6 +986,10 @@ export class PlayerEngine {
         // Autoplay was prevented. Keep the start position for when the
         // user clicks play (or the element becomes ready).
         console.error('Playback was prevented:', err);
+        // Another device asked, and this one wants a press of its own first.
+        if (token === this.loadToken && (err as Error | null)?.name === 'NotAllowedError' && document.visibilityState === 'visible') {
+          this.toast('Press play to listen here.');
+        }
         if (token !== this.loadToken || !this.pending) return;
         this.pending.mode = 'onReady';
         if (audio.readyState > 0) this.applyPending();
@@ -1132,6 +1215,148 @@ export class PlayerEngine {
         break;
     }
   };
+
+  // ===================================================================
+  // The user's other devices
+  // ===================================================================
+
+  setDevices = (devices: DeviceEntry[]): void => {
+    if (JSON.stringify(devices) !== JSON.stringify(this.snap.devices)) this.update({ devices });
+  };
+
+  /** Move what is playing (or paused) to a device, this one included. */
+  transferTo = (deviceId: string): void => {
+    const audio = this.audio;
+    const { track, remoteDevice } = this.snap;
+    if (!audio || !track || this.onSleep) return;
+    const playing = !audio.paused || !!remoteDevice?.isPlaying;
+    if (deviceId === this.deviceId) {
+      if (!remoteDevice) return;
+      this.markAction();
+      this.takeOver(true);
+      if (playing) this.startPlayback();
+      else this.schedulePost();
+      return;
+    }
+    if (remoteDevice?.deviceId === deviceId) return;
+    const position = (this.remoteBase ? null : this.currentPosition()) ?? this.time.position;
+    const target = { deviceId, name: this.snap.devices.find((d) => d.device_id === deviceId)?.name ?? 'another device' };
+    this.command(target, this.loadOrder(track, position, playing));
+    // This device goes on until that one plays, so that nothing is lost if it can't.
+    if (this.handoverTimer) clearTimeout(this.handoverTimer);
+    this.handoverTimer = setTimeout(() => {
+      if (this.snap.remoteDevice?.deviceId !== deviceId) this.toast(`Couldn't play on ${target.name}. Press play there.`, 'warning');
+    }, HANDOVER_MS);
+  };
+
+  private loadOrder(track: PlayableTrack, position: number, play: boolean): DeviceOrder {
+    return {
+      action: 'load',
+      value: position,
+      track_id: track.id,
+      playlist_id: this.snap.playlist?.id ?? null,
+      shuffle: this.snap.shuffle,
+      play,
+      up_next_ids: this.snap.upNext.map((t) => t.id),
+    };
+  }
+
+  private command(target: Pick<RemoteDevice, 'deviceId' | 'name'>, order: DeviceOrder): void {
+    this.lookTimers.forEach(clearTimeout);
+    void sendDeviceCommand(target.deviceId, order).then(
+      () => {
+        this.lookTimers = AFTER_COMMAND_MS.map((ms) => setTimeout(() => void this.poll(false), ms));
+      },
+      () => {
+        this.toast(`Couldn't reach ${target.name}.`, 'warning');
+        void this.poll(false);
+      },
+    );
+  }
+
+  /** Show what another device was just told to do, before it reports it. */
+  private showRemote(change: { isPlaying?: boolean; position?: number }): void {
+    const remote = this.snap.remoteDevice;
+    if (!remote) return;
+    const isPlaying = change.isPlaying ?? remote.isPlaying;
+    const position = change.position ?? this.time.position;
+    this.remoteBase = isPlaying ? { position, reported: position, atMs: Date.now(), reportAgeMs: 0 } : null;
+    if (change.position !== undefined) this.update({ ended: false });
+    this.update({ remoteDevice: { ...remote, isPlaying } });
+    this.emitTime(position);
+  }
+
+  /** Do what another device says. */
+  obey = (command: DeviceCommand): void => {
+    // A friend's session has the sound.
+    if (this.onSleep) return;
+    this.obeying = true;
+    try {
+      const value = command.value ?? 0;
+      switch (command.action) {
+        case 'play':
+          this.play();
+          break;
+        case 'pause':
+          this.pause();
+          break;
+        case 'next':
+          this.next();
+          break;
+        case 'prev':
+          this.prev();
+          break;
+        case 'seek':
+          this.seek(value);
+          break;
+        case 'skip':
+          this.skip(value);
+          break;
+        case 'rate':
+          this.setPlaybackRate(value);
+          break;
+        case 'shuffle':
+          if (this.snap.shuffle !== !!value) this.toggleShuffle();
+          break;
+        case 'repeat': {
+          const repeat = (['off', 'all', 'one'] as const)[value] ?? 'off';
+          this.savePrefs({ repeat });
+          this.update({ repeat });
+          break;
+        }
+        case 'enqueue':
+          if (command.track) this.enqueue(command.track, value ? 'next' : 'last');
+          break;
+        case 'load':
+          this.load(command);
+          break;
+      }
+    } finally {
+      this.obeying = false;
+    }
+  };
+
+  /** Another device handed over what to play. */
+  private load(command: DeviceCommand): void {
+    const { track } = command;
+    if (!track) return;
+    const play = !!command.play;
+    this.saveOutgoing();
+    this.staysHere = false;
+    this.startClaim++;
+    this.markAction();
+    this.takeOver(false);
+    this.applyState({
+      track,
+      position: command.value ?? 0,
+      playlist: command.playlist ?? null,
+      shuffle: !!command.shuffle,
+      autoplay: play,
+      reuseSource: true,
+    });
+    this.update({ upNext: command.up_next ?? [] });
+    this.schedulePost();
+  }
 
   // ===================================================================
   // Sync: local capture, server reports, polling
@@ -1633,6 +1858,8 @@ export class PlayerEngine {
   private unload(): void {
     const audio = this.audio;
     this.cancelScheduledPost();
+    this.lookTimers.forEach(clearTimeout);
+    if (this.handoverTimer) clearTimeout(this.handoverTimer);
     this.loadToken++;
     this.queueToken++;
     this.pending = null;
@@ -1656,6 +1883,7 @@ export class PlayerEngine {
       isPlaying: false,
       stopAtEnd: false,
       remoteDevice: null,
+      devices: [],
       audioError: null,
     });
     this.emitTime(0, 0);

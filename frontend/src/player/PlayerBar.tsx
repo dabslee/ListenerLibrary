@@ -12,7 +12,7 @@ import ArtistLink from './ArtistLink';
 import { usePlayer, usePlayerTime } from './context';
 import { useGuest } from '../sessions/context';
 import SessionStrip from '../sessions/SessionStrip';
-import { RemoteDeviceNote, SeekBar, SleepButton, SpeedSelect, Transport, VolumeControl } from './Controls';
+import { DevicesButton, RemoteDeviceNote, SeekBar, SleepButton, SpeedSelect, Transport, VolumeControl } from './Controls';
 import JumpBackButton from './JumpBackButton';
 import { cleanIconUrl } from './logic';
 import ScrollingLine from './ScrollingLine';
@@ -29,7 +29,7 @@ function ProgressLine() {
 }
 
 export default function PlayerBar() {
-  const { currentTrack: track, playlist, remoteDevice } = usePlayer();
+  const { currentTrack: track, playlist, remoteDevice, controlsRemote } = usePlayer();
   const { openBookmarks, openQueue } = useAppModals();
   const guest = useGuest();
   const covered = useContext(PageCoverContext);
@@ -61,7 +61,7 @@ export default function PlayerBar() {
             {title}
           </ScrollingLine>
           {track &&
-            (remoteDevice?.isPlaying && !guest ? (
+            ((remoteDevice?.isPlaying || controlsRemote) && !guest ? (
               <RemoteDeviceNote />
             ) : (
               <>
@@ -100,6 +100,7 @@ export default function PlayerBar() {
         <button type="button" id="queue-btn" className="icon-btn" title="Queue" aria-label="Queue" onClick={openQueue}>
           <i className="fas fa-list-ul" aria-hidden="true"></i>
         </button>
+        {!guest && <DevicesButton />}
         <VolumeControl />
         <Link id="expand-player-btn" {...toPlayer} className="icon-btn" title="Full-screen player" aria-label="Full-screen player">
           <i className="fas fa-up-right-and-down-left-from-center" aria-hidden="true"></i>

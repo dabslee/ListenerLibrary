@@ -27,6 +27,10 @@ import type {
   ProfileInfo,
   SessionInfo,
   SessionCommand,
+  DeviceCommand,
+  DeviceEntry,
+  DeviceOrder,
+  HomeArrangement,
   SessionInvitation,
   SessionQueue,
   SharedState,
@@ -60,6 +64,7 @@ export const uploadBackground = (picture: Blob) => api.post<{ user: User }>('/ap
 export const deleteBackground = () => api.del<{ user: User }>('/api/profile/background/');
 export const putAppearance = (appearance: object) => api.put<{ success: true }>('/api/profile/appearance/', { appearance });
 export const putPrivacy = (privacy: { share_listening?: boolean; share_progress?: boolean }) => api.put<{ user: User }>('/api/profile/privacy/', privacy);
+export const putHomeSections = (sections: HomeArrangement) => api.put<{ user: User }>('/api/profile/home/', sections);
 
 // --- Tracks ---
 export type TrackSort = 'name' | 'last_played' | 'last_modified';
@@ -280,6 +285,16 @@ export const getPlayback = (opts?: RequestOptions) =>
   api.get<PlaybackResponse>('/api/playback/', { quiet401: true, ...opts });
 export const postPlayback = (update: PlaybackUpdate, opts?: RequestOptions) =>
   api.post<PlaybackUpdateResponse>('/api/playback/', update, { quiet401: true, ...opts });
+
+/** Says that this player is there, and asks what it was told to do. The answer waits for that for up to 8 seconds. */
+export const getDeviceCommands = (
+  ask: { device_id: string; client: string; name: string; playing: number; after: number; hold: number },
+  opts?: RequestOptions,
+) =>
+  api.get<{ commands: DeviceCommand[]; devices: DeviceEntry[] }>(`/api/devices/commands/${qs(ask)}`, { quiet401: true, ...opts });
+/** A 404 when that device is gone. */
+export const sendDeviceCommand = (deviceId: string, order: DeviceOrder) =>
+  api.post<{ status: string }>(`/api/devices/${encodeURIComponent(deviceId)}/commands/`, order, { quiet401: true });
 
 // --- Bookmarks ---
 export const listBookmarks = (opts?: RequestOptions) => api.get<Bookmark[]>('/api/bookmarks/', opts);

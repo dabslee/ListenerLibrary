@@ -217,7 +217,13 @@ a.plain-link:hover {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
+  /* Like a shelf's: it shows while the list is pointed at or has the focus. */
   scrollbar-width: thin;
+  scrollbar-color: transparent transparent;
+}
+.side-scroll:hover,
+.side-scroll:focus-within {
+  scrollbar-color: var(--ll-surface-3) transparent;
 }
 .side-heading {
   display: flex;

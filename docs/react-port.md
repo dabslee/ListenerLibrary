@@ -730,6 +730,26 @@ Player rules on this device (not synced):
 - Repeat applies to songs only. "End of track" in the sleep timer pauses
   with the next track loaded.
 
+### Home screen
+
+`PUT /api/profile/home/` takes `{order: string[], hidden: string[]}` and
+answers `{user}`; `user.home_sections` holds it (null until first changed). The
+names are those of `frontend/src/lib/homeSections.ts`.
+
+### Controlling other devices
+
+| Method + path | Body | Response |
+|---|---|---|
+| `GET /api/devices/commands/` | `?device_id=&client=&name=&playing=&after=<command id>&hold=` | `{commands: DeviceCommand[], devices: DeviceEntry[], waited_ms}`; answered when there are some after that one, or after 8 seconds (`hold=0`: at once) |
+| `POST /api/devices/<device id>/commands/` | `{action, value?, track_id?, playlist_id?, shuffle?, play?, up_next_ids?}` | `{status: 'success'}`; `404` when that device isn't there |
+
+Each open player keeps asking for its commands (`frontend/src/player/deviceLink.ts`),
+which is also how it counts as there (`player/devices.py`). Of the tabs of one
+browser, the playing one gets them. While the state shown is another device's
+and that one is playing, or paused and still there, the controls here send
+commands instead of playing here. `load` hands over a track with its position,
+playlist and hand-queued tracks: it is how playback moves between devices.
+
 ### Bookmarks
 
 | Method + path | Body | Response |

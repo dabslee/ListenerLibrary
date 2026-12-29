@@ -16,9 +16,10 @@ vi.mock('../api/endpoints', () => ({
   postPlayback: vi.fn(),
   getPlaylist: vi.fn(),
   getTrackAccess: vi.fn(),
+  sendDeviceCommand: vi.fn(() => Promise.resolve({ status: 'success' })),
 }));
 
-import { getPlayback, getPlaylist, getTrackAccess, postPlayback } from '../api/endpoints';
+import { getPlayback, getPlaylist, getTrackAccess, postPlayback, sendDeviceCommand } from '../api/endpoints';
 
 const song = (id: number): PlayableTrack => ({
   id,
@@ -72,6 +73,7 @@ function fakeAudio() {
 }
 
 type Internals = {
+  persist(mode: 'state'): Promise<void>;
   heartbeat(): Promise<void>;
   poll(allowSameDevice: boolean): Promise<void>;
   tick(): void;
@@ -440,9 +442,86 @@ describe('podcast overrides', () => {
     await (engine as unknown as Internals).poll(false);
 
     posts.length = 0;
-    engine.toggleShuffle();
+    (engine as unknown as Internals).activeUntil = Date.now() + 1000;
+    await (engine as unknown as Internals).persist('state');
     await waitForPost({ track_id: 7 });
     expect(posts.at(-1)!.position).toBeGreaterThanOrEqual(1500);
+  });
+});
+
+describe('other devices', () => {
+  /** Another device is playing song 7. */
+  async function watchPhone(extra: Partial<PlaybackState> = {}) {
+    await setup();
+    serverState = remoteState(song(7), { recorded_at_ms: serverNow(), ...extra });
+    await (engine as unknown as Internals).poll(false);
+    vi.mocked(sendDeviceCommand).mockClear();
+    posts.length = 0;
+  }
+  const sent = () => vi.mocked(sendDeviceCommand).mock.calls;
+
+  it('sends the controls to the device that plays, without playing here', async () => {
+    await watchPhone();
+    engine.togglePlay();
+    expect(sent()).toEqual([['phone', { action: 'pause' }]]);
+    expect(snap.remoteDevice?.isPlaying).toBe(false);
+    expect(audio.el.paused).toBe(true);
+
+    engine.setDevices([{ device_id: 'phone', name: 'Phone' }]);
+    engine.togglePlay();
+    engine.next();
+    expect(sent().slice(1).map(([, order]) => order.action)).toEqual(['play', 'next']);
+  });
+
+  it('plays a picked track there', async () => {
+    await watchPhone();
+    engine.playTrack(song(9));
+    audio.flush();
+    expect(sent()).toEqual([['phone', expect.objectContaining({ action: 'load', track_id: 9, play: true })]]);
+    expect(audio.el.paused).toBe(true);
+    expect(snap.track?.id).toBe(9);
+  });
+
+  it('plays here when the paused device is gone', async () => {
+    await watchPhone({ is_playing: false });
+    engine.play();
+    audio.flush();
+    expect(sent()).toEqual([]);
+    expect(snap.isPlaying).toBe(true);
+    expect(snap.remoteDevice).toBeNull();
+  });
+
+  it('moves playback here when this device is picked', async () => {
+    await watchPhone();
+    engine.transferTo(engine.deviceId);
+    audio.flush();
+    expect(snap.isPlaying).toBe(true);
+    await waitForPost({ track_id: 7, is_playing: true });
+  });
+
+  it('hands over to another device and goes on here until that one plays', async () => {
+    await setup();
+    engine.playTrack(song(1));
+    audio.flush();
+    await settle();
+    audio.setTime(50);
+    engine.setDevices([{ device_id: 'phone', name: 'Phone' }]);
+    vi.mocked(sendDeviceCommand).mockClear();
+    engine.transferTo('phone');
+    expect(sent()).toEqual([['phone', expect.objectContaining({ action: 'load', track_id: 1, value: 50, play: true })]]);
+    expect(snap.isPlaying).toBe(true);
+  });
+
+  it('does what another device says, itself', async () => {
+    await watchPhone();
+    engine.obey({ id: 1, action: 'load', value: 12, track: remoteState(song(3)).track!, play: true });
+    audio.flush();
+    expect(sent()).toEqual([]);
+    expect(snap.track?.id).toBe(3);
+    expect(snap.isPlaying).toBe(true);
+    engine.obey({ id: 2, action: 'pause', value: null });
+    audio.flush();
+    expect(snap.isPlaying).toBe(false);
   });
 });
 

@@ -93,6 +93,7 @@ def user_dto(user):
         'background_url': file_url(profile.background) if profile else None,
         'share_listening': profile.share_listening if profile else True,
         'share_progress': profile.share_progress if profile else True,
+        'home_sections': profile.home_sections if profile else None,
     }
 
 

@@ -5,7 +5,7 @@
 // navigating between pages never interrupts playback.
 
 import { createContext, useContext } from 'react';
-import type { PlaybackState, PlaylistRef, Track } from '../api/types';
+import type { DeviceEntry, PlaybackState, PlaylistRef, Track } from '../api/types';
 import type { PlayerEngine } from './engine';
 import type { RepeatMode } from './logic';
 
@@ -99,6 +99,10 @@ export interface PlayerApi {
   hasNext: boolean;
   /** Set while the state shown came from another device and this one hasn't taken over. */
   remoteDevice: RemoteDevice | null;
+  /** The controls are for that device, not this one. */
+  controlsRemote: boolean;
+  /** The user's devices with the player open. */
+  devices: DeviceEntry[];
   audioError: AudioErrorInfo | null;
   deviceId: string;
   deviceName: string;
@@ -161,6 +165,10 @@ export interface PlayerApi {
    * (the server value). Pass the server value's recorded_at when known.
    */
   getPodcastPosition(trackId: number, fallback: number, fallbackRecordedAtMs?: number | null): number;
+
+  // --- devices ---
+  /** Move what is playing to a device, this one included. */
+  transferTo(deviceId: string): void;
 
   // --- misc ---
   setDeviceName(name: string): void;

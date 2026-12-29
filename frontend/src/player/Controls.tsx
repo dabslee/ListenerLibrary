@@ -128,11 +128,11 @@ export function SeekBar() {
 
 /** "Playing on <device>" while another device is playing what we show. */
 export function RemoteDeviceNote() {
-  const { remoteDevice } = usePlayer();
-  if (!remoteDevice?.isPlaying) return null;
+  const { remoteDevice, controlsRemote } = usePlayer();
+  if (!remoteDevice || !(remoteDevice.isPlaying || controlsRemote)) return null;
   return (
     <ScrollingLine key={remoteDevice.name} id="player-remote-device">
-      <i className="fas fa-tower-broadcast me-1" aria-hidden="true"></i> Playing on {remoteDevice.name}
+      <i className="fas fa-tower-broadcast me-1" aria-hidden="true"></i> {remoteDevice.isPlaying ? 'Playing on' : 'Paused on'} {remoteDevice.name}
     </ScrollingLine>
   );
 }
@@ -311,6 +311,16 @@ export function SleepButton() {
       onClick={openSleepTimer}
     >
       <i className="fas fa-moon" aria-hidden="true"></i>
+    </button>
+  );
+}
+
+export function DevicesButton() {
+  const { openDevices } = useAppModals();
+  const { controlsRemote } = usePlayer();
+  return (
+    <button type="button" className={`icon-btn${controlsRemote ? ' on' : ''}`} title="Devices" aria-label="Devices" onClick={openDevices}>
+      <i className="fas fa-computer" aria-hidden="true"></i>
     </button>
   );
 }

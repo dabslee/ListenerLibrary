@@ -55,6 +55,9 @@ class UserProfile(models.Model):
     # before these can still create profiles.
     share_listening = models.BooleanField(default=True, db_default=True)
     share_progress = models.BooleanField(default=True, db_default=True)
+    # Which shelves the home page shows, in which order:
+    # {"order": [...], "hidden": [...]} (frontend/src/lib/homeSections.ts).
+    home_sections = models.JSONField(null=True, blank=True)
     avatar_color = models.CharField(
         max_length=10, choices=[(name, name.capitalize()) for name in AVATAR_COLORS],
         default=random_avatar_color, db_default='slate',
@@ -251,6 +254,32 @@ class UserPlaybackState(models.Model):
 
     def __str__(self):
         return f"{self.user.username}'s Playback State"
+
+
+class PlaybackDevice(models.Model):
+    """A browser with the player open (see player/devices.py)."""
+    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name='+')
+    device_id = models.CharField(max_length=64)
+    name = models.CharField(max_length=100, blank=True, default='')
+    # The tab of that browser which takes its commands.
+    client = models.CharField(max_length=64, blank=True, default='')
+    seen_at = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=['user', 'device_id'], name='unique_playback_device')]
+
+
+class DeviceCommand(models.Model):
+    """What one of a user's devices told another to do."""
+    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name='+')
+    device_id = models.CharField(max_length=64)
+    action = models.CharField(max_length=10)
+    value = models.FloatField(null=True, blank=True)
+    data = models.JSONField(default=dict, blank=True)
+    created_at = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        indexes = [models.Index(fields=['user', 'device_id'])]
 
 
 class PodcastProgress(models.Model):

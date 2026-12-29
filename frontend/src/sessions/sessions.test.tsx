@@ -378,7 +378,7 @@ describe('the user’s own shared session', () => {
     expect(await screen.findByRole('button', { name: 'ann: Can control' })).toBeTruthy();
     expect(sent('PUT', '/api/shared-sessions/5/members/2/')[0].body).toEqual({ can_control: true });
     // Nobody is there to press anything.
-    expect(requests.some((r) => r.url.includes('/commands/'))).toBe(false);
+    expect(requests.some((r) => r.url.includes('/shared-sessions/') && r.url.includes('/commands/'))).toBe(false);
 
     hosting = { ...hosting!, members: [{ ...ann, status: 'listening', can_control: true }] };
     const command = { id: 1, username: 'ann', value: null, track_id: 11 };

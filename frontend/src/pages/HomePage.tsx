@@ -1,12 +1,14 @@
 // Home: pick up where you left off, then shelves of what was played or added
 // last. A new library gets a short introduction instead.
 
-import { useCallback, useEffect, useState, type ReactNode } from 'react';
+import { Fragment, useCallback, useEffect, useState, type ReactNode } from 'react';
 import { Link } from 'react-router';
 import { getHome } from '../api/endpoints';
+import { useAuth } from '../auth/AuthContext';
 import type { HomeFeed, PlaylistSummary, Track } from '../api/types';
 import { ContinueCard, PlaylistCard, TrackCard } from '../components/MediaCards';
 import { CardsSkeleton, EmptyState, ErrorAlert } from '../components/PageParts';
+import { arrangeHome, type HomeSectionId } from '../lib/homeSections';
 import { usePlayer } from '../player/context';
 
 /** How many "Continue listening" cards show before the shelves. */
@@ -43,6 +45,7 @@ function PlaylistShelf({ title, to, playlists }: { title: string; to: string; pl
 
 export default function HomePage() {
   const { playTrack } = usePlayer();
+  const { user } = useAuth();
   const [home, setHome] = useState<HomeFeed | null>(null);
   const [failed, setFailed] = useState(false);
   const [reloadKey, setReloadKey] = useState(0);
@@ -94,7 +97,25 @@ export default function HomePage() {
   const empty = !Object.values(home).some((list) => (list as unknown[]).length > 0);
   // "Recently added" repeats "Recently played" in a small library.
   const recent = new Set(home.recent_playlists.map((p) => p.id));
-  const added = home.new_playlists.filter((p) => !recent.has(p.id));
+  const hidesRecent = !!user?.home_sections?.hidden.includes('recent');
+  const added = home.new_playlists.filter((p) => hidesRecent || !recent.has(p.id));
+
+  const shelves: Record<HomeSectionId, ReactNode> = {
+    continue: home.continue_listening.length > 0 && (
+      <Section title="Continue listening">
+        <div className="continue-grid">
+          {home.continue_listening.slice(0, CONTINUE_LIMIT).map((item) => (
+            <ContinueCard key={item.track.id} item={item} />
+          ))}
+        </div>
+      </Section>
+    ),
+    recent: <PlaylistShelf title="Recently played" to="/playlists/" playlists={home.recent_playlists} />,
+    audiobooks: <PlaylistShelf title="Audiobooks" to="/playlists/?kind=audiobook" playlists={home.audiobooks} />,
+    episodes: trackShelf('New episodes', '/tracks/?type=podcast&sort=last_modified', home.new_episodes),
+    songs: trackShelf('Recent songs', '/tracks/?type=song', home.recent_songs),
+    added: <PlaylistShelf title="Recently added" to="/playlists/?sort=last_modified" playlists={added} />,
+  };
 
   return (
     <>
@@ -124,20 +145,11 @@ export default function HomePage() {
           Upload music, podcasts or audiobooks to get started.
         </EmptyState>
       )}
-      {home.continue_listening.length > 0 && (
-        <Section title="Continue listening">
-          <div className="continue-grid">
-            {home.continue_listening.slice(0, CONTINUE_LIMIT).map((item) => (
-              <ContinueCard key={item.track.id} item={item} />
-            ))}
-          </div>
-        </Section>
-      )}
-      <PlaylistShelf title="Recently played" to="/playlists/" playlists={home.recent_playlists} />
-      <PlaylistShelf title="Audiobooks" to="/playlists/?kind=audiobook" playlists={home.audiobooks} />
-      {trackShelf('New episodes', '/tracks/?type=podcast&sort=last_modified', home.new_episodes)}
-      {trackShelf('Recent songs', '/tracks/?type=song', home.recent_songs)}
-      <PlaylistShelf title="Recently added" to="/playlists/?sort=last_modified" playlists={added} />
+      {arrangeHome(user?.home_sections)
+        .filter((section) => section.shown)
+        .map((section) => (
+          <Fragment key={section.id}>{shelves[section.id]}</Fragment>
+        ))}
     </>
   );
 }

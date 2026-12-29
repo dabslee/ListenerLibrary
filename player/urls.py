@@ -21,6 +21,7 @@ api_patterns = [
     path('api/profile/background/', api.background, name='api_background'),
     path('api/profile/appearance/', api.appearance, name='api_appearance'),
     path('api/profile/privacy/', api.privacy, name='api_privacy'),
+    path('api/profile/home/', api.home_sections, name='api_home_sections'),
     path('api/library/', api.library, name='api_library'),
     path('api/home/', api.home, name='api_home'),
     path('api/transcripts/', api.transcripts, name='api_transcripts'),
@@ -62,6 +63,8 @@ api_patterns = [
     path('api/ebooks/<int:ebook_id>/reading/', api.ebook_reading, name='api_ebook_reading'),
 
     path('api/playback/', api.playback, name='api_playback'),
+    path('api/devices/commands/', api.device_commands, name='api_device_commands'),
+    path('api/devices/<str:device_id>/commands/', api.device_command, name='api_device_command'),
     path('api/update_playback_state/', api.legacy_update_playback_state, name='update_playback_state'),
 
     path('api/bookmarks/', api.bookmarks, name='api_bookmarks'),

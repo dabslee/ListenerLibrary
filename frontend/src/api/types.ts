@@ -193,6 +193,37 @@ export interface PlaybackState {
   recorded_at_ms: number;
 }
 
+export interface DeviceEntry {
+  device_id: string;
+  name: string;
+}
+
+export type DeviceAction = 'play' | 'pause' | 'next' | 'prev' | 'seek' | 'skip' | 'rate' | 'shuffle' | 'repeat' | 'load' | 'enqueue';
+
+/** What another of the user's devices says to do. */
+export interface DeviceCommand {
+  id: number;
+  action: DeviceAction;
+  value: number | null;
+  /** With 'load' and 'enqueue'; a track the user can no longer reach is missing. */
+  track?: Track;
+  playlist?: PlaylistRef | null;
+  shuffle?: boolean;
+  play?: boolean;
+  up_next?: Track[];
+}
+
+/** A command as sent. */
+export interface DeviceOrder {
+  action: DeviceAction;
+  value?: number;
+  track_id?: number;
+  playlist_id?: number | null;
+  shuffle?: boolean;
+  play?: boolean;
+  up_next_ids?: number[];
+}
+
 export interface Bookmark {
   id: number;
   name: string;
@@ -256,6 +287,13 @@ export interface User {
   share_listening?: boolean;
   /** Whether friends see where they are in the audiobooks both can open. */
   share_progress?: boolean;
+  /** How they arranged the home page; null until they first do. */
+  home_sections?: HomeArrangement | null;
+}
+
+export interface HomeArrangement {
+  order: string[];
+  hidden: string[];
 }
 
 /** What others see of a user. */

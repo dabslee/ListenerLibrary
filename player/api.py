@@ -33,7 +33,7 @@ from django.views.csrf import csrf_failure as django_csrf_failure
 from django.views.decorators.csrf import csrf_exempt, ensure_csrf_cookie
 from mutagen import File as MutagenFile
 
-from . import bookmarks as all_bookmarks, booknotes, booksearch, epub, friends as friendships, m4b, readalong, shared_sessions
+from . import bookmarks as all_bookmarks, booknotes, booksearch, devices, epub, friends as friendships, m4b, readalong, shared_sessions
 from .epub_css import storable
 from .forms import (
     PictureForm, BookmarkForm, PlaylistForm, PlaylistUploadForm, TrackForm, TrackUploadForm, TranscriptUploadForm,
@@ -477,6 +477,22 @@ def privacy(request):
     for name, value in settings_sent.items():
         setattr(user_profile, name, value)
     user_profile.save(update_fields=list(settings_sent))
+    return JsonResponse({'user': user_dto(request.user)})
+
+
+@api_view('PUT')
+def home_sections(request):
+    """Which shelves the home page shows, and in which order. The names are the
+    frontend's, which ignores what it doesn't know."""
+    def names(value):
+        return isinstance(value, list) and len(value) <= 20 and all(isinstance(n, str) and len(n) <= 40 for n in value)
+
+    order, hidden = request.data.get('order'), request.data.get('hidden')
+    if not names(order) or not names(hidden):
+        raise ApiError(400, 'Invalid home sections.')
+    user_profile = request.user.userprofile
+    user_profile.home_sections = {'order': order, 'hidden': hidden}
+    user_profile.save(update_fields=['home_sections'])
     return JsonResponse({'user': user_dto(request.user)})
 
 
@@ -2106,6 +2122,57 @@ def _update_playback(request, legacy=False):
                 applied_podcast = True
 
     return _playback_response(user, status='success', applied_state=applied_state, applied_podcast=applied_podcast)
+
+
+@api_view('GET')
+def device_commands(request):
+    """A player says that it is there and asks what it was told to do."""
+    query = request.GET
+    device_id = query.get('device_id', '')[:64]
+    client = query.get('client', '')[:64]
+    if not device_id or not client:
+        raise ApiError(400, 'Missing device_id or client.')
+    commands, waited = devices.await_commands(
+        request.user, device_id, client, query.get('name', '')[:100], _bool(query.get('playing')),
+        max(0, _int(query.get('after')) or 0), query.get('hold') != '0',
+    )
+    return JsonResponse({
+        'commands': [devices.command_dto(c, request.user) for c in commands],
+        'devices': devices.online(request.user),
+        'waited_ms': waited,
+    })
+
+
+@api_view('POST')
+def device_command(request, device_id):
+    """One of the user's players tells another what to do."""
+    data = request.data
+    action, value, extra = data.get('action'), None, {}
+    if not isinstance(action, str) or action not in devices.COMMANDS:
+        raise validation_error({'action': ['Unknown action.']})
+    limits = devices.COMMANDS[action]
+    if limits:
+        value = _float(data.get('value'))
+        if value is None:
+            raise validation_error({'value': ['Expected a number.']})
+        value = min(max(value, limits[0]), limits[1])
+    if action in ('load', 'enqueue'):
+        track_id = _optional_id(data, 'track_id')
+        if track_id is None:
+            raise validation_error({'track_id': ['Expected a track.']})
+        get_object_or_404(Track.objects.accessible_by(request.user), pk=track_id)
+        up_next = data.get('up_next_ids')
+        up_next = [_int(i) for i in up_next[:devices.UP_NEXT_KEPT]] if isinstance(up_next, list) else []
+        extra = {
+            'track_id': track_id,
+            'playlist_id': _optional_id(data, 'playlist_id'),
+            'shuffle': _bool(data.get('shuffle')),
+            'play': _bool(data.get('play')),
+            'up_next_ids': [i for i in up_next if i is not None],
+        }
+    if not devices.send(request.user, device_id, action, value, extra):
+        raise ApiError(404, "That device isn't there any more.")
+    return JsonResponse({'status': 'success'})
 
 
 @api_view('GET', 'POST')

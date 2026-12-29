@@ -1,11 +1,25 @@
-// Settings: the user's picture, a way to the Appearance page, what friends see,
+// Settings: the user's picture, a way to the Appearance page, what the home
+// page shows, what friends see,
 // this device's name for playback handoff, and the user's storage usage.
 
-import { useEffect, useRef, useState, type ChangeEvent, type FormEvent, type ReactNode } from 'react';
+import {
+  closestCenter,
+  DndContext,
+  KeyboardSensor,
+  PointerSensor,
+  useSensor,
+  useSensors,
+  type Announcements,
+  type DragEndEvent,
+  type UniqueIdentifier,
+} from '@dnd-kit/core';
+import { arrayMove, SortableContext, sortableKeyboardCoordinates, useSortable, verticalListSortingStrategy } from '@dnd-kit/sortable';
+import { CSS } from '@dnd-kit/utilities';
+import { useEffect, useRef, useState, type ChangeEvent, type CSSProperties, type FormEvent, type ReactNode } from 'react';
 import { Link } from 'react-router';
 import { ApiError } from '../api/client';
-import { deleteAvatar, getProfile, putPrivacy, uploadAvatar } from '../api/endpoints';
-import type { ProfileInfo, User } from '../api/types';
+import { deleteAvatar, getProfile, putHomeSections, putPrivacy, uploadAvatar } from '../api/endpoints';
+import type { HomeArrangement, ProfileInfo, User } from '../api/types';
 import { useAuth } from '../auth/AuthContext';
 import Avatar from '../components/Avatar';
 import CropModal from '../components/CropModal';
@@ -13,6 +27,7 @@ import { Meter } from '../components/PageParts';
 import { useToast } from '../components/Toasts';
 import { focusIfLost } from '../lib/focus';
 import { formatBytes } from '../lib/format';
+import { arrangeHome, toArrangement, type HomeSection } from '../lib/homeSections';
 import { usePlayer } from '../player/context';
 
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
@@ -144,6 +159,87 @@ function PrivacySection({ user }: { user: User }) {
   );
 }
 
+/** One section of the home page: dragged into place like a track of a playlist. */
+function HomeRow({ section, onShow }: { section: HomeSection; onShow(shown: boolean): void }) {
+  const { id, label, shown } = section;
+  const { attributes, listeners, setNodeRef, setActivatorNodeRef, transform, transition, isDragging } = useSortable({ id });
+  const style: CSSProperties = {
+    transform: CSS.Translate.toString(transform),
+    transition,
+    ...(isDragging ? { zIndex: 3, background: 'var(--ll-surface-3)', boxShadow: 'var(--ll-shadow)' } : {}),
+  };
+
+  return (
+    <li ref={setNodeRef} className="track-row" style={style}>
+      <span ref={setActivatorNodeRef} className="drag-handle" title="Drag to reorder" {...attributes} {...listeners} aria-label={`Reorder ${label}`}>
+        <i className="fas fa-grip-vertical" aria-hidden="true"></i>
+      </span>
+      <label htmlFor={`home-${id}`} className="flex-grow-1">
+        {label}
+      </label>
+      <div className="form-check form-switch mb-0">
+        <input id={`home-${id}`} type="checkbox" role="switch" className="form-check-input" checked={shown} onChange={(e) => onShow(e.target.checked)} />
+      </div>
+    </li>
+  );
+}
+
+function HomeScreenSection({ user }: { user: User }) {
+  const { updateUser } = useAuth();
+  const toast = useToast();
+  /** What was just changed, until the server has it. */
+  const [picked, setPicked] = useState<HomeArrangement | null>(null);
+  const sections = arrangeHome(picked ?? user.home_sections);
+
+  const save = async (next: HomeSection[]) => {
+    if (picked) return;
+    const arrangement = toArrangement(next);
+    setPicked(arrangement);
+    try {
+      updateUser((await putHomeSections(arrangement)).user);
+    } catch (err) {
+      toast(err instanceof ApiError ? err.message : "Couldn't reach the server. Nothing was changed.", 'error');
+    } finally {
+      setPicked(null);
+    }
+  };
+  const sensors = useSensors(
+    useSensor(PointerSensor, { activationConstraint: { distance: 4 } }),
+    useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
+  );
+  const indexOf = (id: UniqueIdentifier) => sections.findIndex((s) => s.id === id);
+  const labelOf = (id: UniqueIdentifier) => sections[indexOf(id)]?.label;
+  const placeOf = (id: UniqueIdentifier) => `position ${indexOf(id) + 1} of ${sections.length}`;
+  const announcements: Announcements = {
+    onDragStart: ({ active }) => `Picked up ${labelOf(active.id)}, ${placeOf(active.id)}.`,
+    onDragOver: ({ active, over }) => (over ? `${labelOf(active.id)}, ${placeOf(over.id)}.` : undefined),
+    onDragEnd: ({ active, over }) => `${labelOf(active.id)} dropped${over ? `, ${placeOf(over.id)}` : ''}.`,
+    onDragCancel: ({ active }) => `${labelOf(active.id)} is back where it was.`,
+  };
+  const onDragEnd = ({ active, over }: DragEndEvent) => {
+    if (over && active.id !== over.id) void save(arrayMove(sections, indexOf(active.id), indexOf(over.id)));
+  };
+
+  return (
+    <section className="panel">
+      <h2>Home screen</h2>
+      <DndContext sensors={sensors} collisionDetection={closestCenter} accessibility={{ announcements }} onDragEnd={onDragEnd}>
+        <SortableContext items={sections.map((s) => s.id)} strategy={verticalListSortingStrategy}>
+          <ul className="track-list mb-0">
+            {sections.map((section) => (
+              <HomeRow
+                key={section.id}
+                section={section}
+                onShow={(shown) => void save(sections.map((s) => (s.id === section.id ? { ...s, shown } : s)))}
+              />
+            ))}
+          </ul>
+        </SortableContext>
+      </DndContext>
+    </section>
+  );
+}
+
 function DeviceSection() {
   const { deviceName, setDeviceName } = usePlayer();
   const toast = useToast();
@@ -249,6 +345,7 @@ export default function ProfilePage() {
       </div>
       {user && <ProfileSection user={user} />}
       <AppearanceLink />
+      {user && <HomeScreenSection user={user} />}
       {user && <PrivacySection user={user} />}
       <DeviceSection />
       <StorageSection />

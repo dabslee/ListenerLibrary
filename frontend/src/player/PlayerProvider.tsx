@@ -19,6 +19,7 @@ import {
   type PlayerApi,
   type SleepTimerApi,
 } from './context';
+import { linkDevice } from './deviceLink';
 import { PlayerEngine } from './engine';
 import { canGoNext, hasPrev } from './logic';
 import { useSleepTimer } from './useSleepTimer';
@@ -41,6 +42,8 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (userId !== undefined) engine.setUser(userId);
   }, [engine, userId]);
+
+  useEffect(() => (userId ? linkDevice(engine) : undefined), [engine, userId]);
 
   const onSleepTimerExpired = useCallback(() => {
     // Nothing to say when it was paused already.
@@ -110,7 +113,8 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       queue: snap.queue,
       queueIndex: snap.index,
       upNext: snap.upNext,
-      isPlaying: snap.isPlaying,
+      // Also while another device plays and the controls are for it.
+      isPlaying: snap.isPlaying || (!!snap.remoteDevice?.isPlaying && !!engine.remoteTarget()),
       shuffle: snap.shuffle,
       repeat: snap.repeat,
       playbackRate: snap.playbackRate,
@@ -123,6 +127,9 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       ended: snap.ended,
       hasNext: canGoNext(snap),
       remoteDevice: snap.remoteDevice,
+      controlsRemote: !!engine.remoteTarget(),
+      devices: snap.devices,
+      transferTo: engine.transferTo,
       audioError: snap.audioError,
       deviceId: engine.deviceId,
       deviceName: snap.deviceName,
