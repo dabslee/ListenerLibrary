@@ -1230,7 +1230,14 @@ export class PlayerEngine {
   // ===================================================================
 
   setDevices = (devices: DeviceEntry[]): void => {
-    if (JSON.stringify(devices) !== JSON.stringify(this.snap.devices)) this.update({ devices });
+    if (JSON.stringify(devices) === JSON.stringify(this.snap.devices)) return;
+    const shown = this.snap.remoteDevice?.deviceId;
+    const lists = (list: DeviceEntry[]) => list.some((d) => d.device_id === shown);
+    const dropped = !!shown && lists(this.snap.devices) && !lists(devices);
+    this.update({ devices });
+    // What it had is here now, paused. Not reported: should it only have been
+    // out of reach, its next report brings it back.
+    if (dropped) this.takeOver(true);
   };
 
   /** Move what is playing (or paused) to a device, this one included. */
@@ -1278,11 +1285,9 @@ export class PlayerEngine {
       },
       () => {
         this.toast(`Couldn't reach ${target.name}.`, 'warning');
+        this.giveUpOn(target.deviceId);
         // What was to be played there is played here.
-        if (order.action === 'play') {
-          this.giveUpOn(target.deviceId);
-          this.play();
-        }
+        if (order.action === 'play') this.play();
         void this.poll(false);
       },
     );

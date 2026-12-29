@@ -512,6 +512,21 @@ describe('other devices', () => {
     expect(snap.remoteDevice).toBeNull();
   });
 
+  it('takes over, paused, when the device that plays drops off', async () => {
+    await watchPhone();
+    engine.setDevices([{ device_id: 'phone', name: 'Phone' }]);
+    engine.setDevices([]);
+    expect(snap.remoteDevice).toBeNull();
+    expect(snap.isPlaying).toBe(false);
+    await (engine as unknown as Internals).poll(false);
+    expect(snap.remoteDevice).toBeNull();
+    expect(posts).toEqual([]);
+    engine.togglePlay();
+    audio.flush();
+    expect(sent()).toEqual([]);
+    expect(snap.isPlaying).toBe(true);
+  });
+
   it('moves playback here when this device is picked', async () => {
     await watchPhone();
     engine.transferTo(engine.deviceId);

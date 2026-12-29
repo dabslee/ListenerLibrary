@@ -748,7 +748,8 @@ which is also how it counts as there (`player/devices.py`). Of the tabs of one
 browser, the playing one gets them. While the state shown is another device's
 and that one is playing, or was paused from here and is still there, the controls
 here send commands instead of playing here. A `play` that fails or isn't followed
-by a report from that device is given up on, and the next one plays here. `load` hands over a track with its position,
+by a report from that device is given up on, and the next one plays here. A
+shown device that leaves the list is given up on too: this one takes over, paused. `load` hands over a track with its position,
 playlist and hand-queued tracks: it is how playback moves between devices.
 
 ### Bookmarks
