@@ -26,7 +26,7 @@ import { OfflineNotice } from '../offline/OfflineBanner';
 import ArtistLink from '../player/ArtistLink';
 import BookView from '../player/BookView';
 import { usePlayer, usePlayerTime, useSleepTimerControls } from '../player/context';
-import { RemoteDeviceNote, SeekBar, SpeedSelect, Transport, useSleepActive } from '../player/Controls';
+import { RemoteDeviceNote, SeekBar, SpeedSelect, Transport, useHasOtherDevices, useSleepActive } from '../player/Controls';
 import { endJumpBack, offerAudioJumpBack, PositionKeeper } from '../player/jumpBack';
 import JumpBackButton from '../player/JumpBackButton';
 import { cleanIconUrl, formatCountdown } from '../player/logic';
@@ -316,6 +316,7 @@ function ReaderFailed() {
 function Player({ close }: { close: () => void }) {
   const { currentTrack: track, playlist, queue, upNext } = usePlayer();
   const { openBookmarks, openDevices } = useAppModals();
+  const hasOtherDevices = useHasOtherDevices();
   const guest = useGuest();
   const panelRef = useRef<HTMLDivElement>(null);
   const [picked, setPicked] = useState<Tab | null>(null);
@@ -424,7 +425,7 @@ function Player({ close }: { close: () => void }) {
                   </label>
                 )}
                 <SleepTool />
-                {!guest && (
+                {!guest && hasOtherDevices && (
                   <button type="button" className="focus-tool" onClick={openDevices}>
                     <i className="fas fa-computer" aria-hidden="true"></i>
                     Devices

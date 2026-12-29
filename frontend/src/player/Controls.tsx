@@ -315,9 +315,18 @@ export function SleepButton() {
   );
 }
 
+/** Whether there is another device with the player open, to move playback to or from. */
+export function useHasOtherDevices(): boolean {
+  const { devices, deviceId, remoteDevice } = usePlayer();
+  // One that is playing is there, also before it is listed.
+  return !!remoteDevice?.isPlaying || devices.some((d) => d.device_id !== deviceId);
+}
+
 export function DevicesButton() {
   const { openDevices } = useAppModals();
   const { controlsRemote } = usePlayer();
+  const applies = useHasOtherDevices();
+  if (!applies) return null;
   return (
     <button type="button" className={`icon-btn${controlsRemote ? ' on' : ''}`} title="Devices" aria-label="Devices" onClick={openDevices}>
       <i className="fas fa-computer" aria-hidden="true"></i>

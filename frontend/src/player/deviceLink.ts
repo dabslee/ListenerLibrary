@@ -38,13 +38,13 @@ export function linkDevice(engine: PlayerEngine): () => void {
         { signal: controller.signal },
       );
       if (controller !== asking) return;
-      engine.setDevices(devices);
-      for (const command of commands) {
+      engine.setDevices(devices ?? []);
+      for (const command of commands ?? []) {
         after = command.id;
         engine.obey(command);
       }
       // At once after the first, which wasn't held.
-      if (!hold || commands.length || Date.now() - askedAt >= HELD_MS) next = 0;
+      if (!hold || commands?.length || Date.now() - askedAt >= HELD_MS) next = 0;
     } catch {
       if (controller !== asking) return;
     } finally {

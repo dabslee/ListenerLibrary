@@ -47,7 +47,6 @@ export default function DevicesModal({ show, onHide }: { show: boolean; onHide: 
             );
           })}
         </div>
-        {!others.length && <p className="text-muted small px-3 py-2 mb-0">Open ListenerLibrary on another device to see it here.</p>}
       </Modal.Body>
     </Modal>
   );

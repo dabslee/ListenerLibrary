@@ -29,7 +29,7 @@ vi.mock('./context', async (importOriginal) => ({
   useSleepTimerControls: () => ({ sleepTimer: null }),
 }));
 vi.mock('./Controls', () => ({
-  RemoteDeviceNote: () => null, SeekBar: () => null, SpeedSelect: () => null, Transport: () => null, useSleepActive: () => false,
+  RemoteDeviceNote: () => null, SeekBar: () => null, SpeedSelect: () => null, Transport: () => null, useSleepActive: () => false, useHasOtherDevices: () => false,
 }));
 vi.mock('./Queue', () => ({ QueueList: () => <p>the queue</p> }));
 vi.mock('../reader/ReaderView', async () => {
