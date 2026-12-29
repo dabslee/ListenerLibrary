@@ -746,8 +746,9 @@ names are those of `frontend/src/lib/homeSections.ts`.
 Each open player keeps asking for its commands (`frontend/src/player/deviceLink.ts`),
 which is also how it counts as there (`player/devices.py`). Of the tabs of one
 browser, the playing one gets them. While the state shown is another device's
-and that one is playing, or paused and still there, the controls here send
-commands instead of playing here. `load` hands over a track with its position,
+and that one is playing, or was paused from here and is still there, the controls
+here send commands instead of playing here. A `play` that fails or isn't followed
+by a report from that device is given up on, and the next one plays here. `load` hands over a track with its position,
 playlist and hand-queued tracks: it is how playback moves between devices.
 
 ### Bookmarks

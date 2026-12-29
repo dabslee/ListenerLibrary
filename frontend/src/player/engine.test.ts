@@ -491,6 +491,27 @@ describe('other devices', () => {
     expect(snap.remoteDevice).toBeNull();
   });
 
+  it('plays here rather than on a paused device it did not pause', async () => {
+    await watchPhone({ is_playing: false });
+    engine.setDevices([{ device_id: 'phone', name: 'Phone' }]);
+    engine.togglePlay();
+    audio.flush();
+    expect(sent()).toEqual([]);
+    expect(snap.isPlaying).toBe(true);
+  });
+
+  it('plays here when the device to resume is not there after all', async () => {
+    await watchPhone();
+    engine.setDevices([{ device_id: 'phone', name: 'Phone' }]);
+    engine.togglePlay();
+    vi.mocked(sendDeviceCommand).mockRejectedValueOnce(new ApiError(404, 'gone'));
+    engine.togglePlay();
+    await settle();
+    audio.flush();
+    expect(snap.isPlaying).toBe(true);
+    expect(snap.remoteDevice).toBeNull();
+  });
+
   it('moves playback here when this device is picked', async () => {
     await watchPhone();
     engine.transferTo(engine.deviceId);

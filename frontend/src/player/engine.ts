@@ -90,6 +90,8 @@ const STALLED_MS = 1000;
 const AFTER_COMMAND_MS = [600, 1500, 3000, 5000];
 /** A device that doesn't play what it was handed within this long couldn't. */
 const HANDOVER_MS = 9000;
+/** One told to play reports within this long, if it is awake. */
+const PLAY_REPORT_MS = 7000;
 /** How many of the tracks to come its guests see, of each kind (QUEUE_KEPT in shared_sessions.py). */
 const SHARED_QUEUE = 100;
 
@@ -133,6 +135,9 @@ export class PlayerEngine {
   private startClaim = 0;
   /** Set while doing what another device said: that is for this player. */
   private obeying = false;
+  /** The device that was paused from here, so that "play" is for it again. */
+  private pausedThere: string | null = null;
+  private playTimer: ReturnType<typeof setTimeout> | null = null;
   private lookTimers: ReturnType<typeof setTimeout>[] = [];
   private handoverTimer: ReturnType<typeof setTimeout> | null = null;
   /** Set while another player has the sound (suspend). */
@@ -358,13 +363,15 @@ export class PlayerEngine {
   };
 
   /**
-   * The device the controls are for, when that isn't this one: another has
-   * what is shown here, and can be reached.
+   * The device the controls are for, when that isn't this one: it plays what
+   * is shown here, or was paused from here and is still there. Any other paused
+   * device may well be asleep (a phone in a pocket), so "play" is for this one.
    */
   remoteTarget(): RemoteDevice | null {
     const remote = this.snap.remoteDevice;
     if (!remote || this.obeying || this.onSleep || !this.audio?.paused) return null;
-    return remote.isPlaying || this.snap.devices.some((d) => d.device_id === remote.deviceId) ? remote : null;
+    if (remote.isPlaying) return remote;
+    return this.pausedThere === remote.deviceId && this.snap.devices.some((d) => d.device_id === remote.deviceId) ? remote : null;
   }
 
   playTrack = (track: PlayableTrack, opts: PlayOptions = {}): void => {
@@ -430,6 +437,7 @@ export class PlayerEngine {
     if (remote) {
       this.command(remote, { action: 'play' });
       this.showRemote({ isPlaying: true });
+      this.awaitReport(remote);
       return;
     }
     this.markAction();
@@ -447,6 +455,7 @@ export class PlayerEngine {
     const remote = this.remoteTarget();
     if (remote) {
       this.command(remote, { action: 'pause' });
+      this.pausedThere = remote.deviceId;
       this.showRemote({ isPlaying: false });
       return;
     }
@@ -1269,9 +1278,32 @@ export class PlayerEngine {
       },
       () => {
         this.toast(`Couldn't reach ${target.name}.`, 'warning');
+        // What was to be played there is played here.
+        if (order.action === 'play') {
+          this.giveUpOn(target.deviceId);
+          this.play();
+        }
         void this.poll(false);
       },
     );
+  }
+
+  /** A device can be listed and still be asleep: see that it did start. */
+  private awaitReport(target: RemoteDevice): void {
+    const reported = this.lastAdoptedMs;
+    if (this.playTimer) clearTimeout(this.playTimer);
+    this.playTimer = setTimeout(() => {
+      if (this.lastAdoptedMs !== reported || this.snap.remoteDevice?.deviceId !== target.deviceId) return;
+      this.giveUpOn(target.deviceId);
+      this.toast(`${target.name} didn't answer. Press play to listen here.`, 'warning');
+    }, PLAY_REPORT_MS);
+  }
+
+  private giveUpOn(deviceId: string): void {
+    if (this.snap.remoteDevice?.deviceId !== deviceId) return;
+    this.pausedThere = null;
+    this.showRemote({ isPlaying: false });
+    this.setDevices(this.snap.devices.filter((d) => d.device_id !== deviceId));
   }
 
   /** Show what another device was just told to do, before it reports it. */
@@ -1631,6 +1663,7 @@ export class PlayerEngine {
   }
 
   private takeOver(seekToEstimate: boolean): void {
+    this.pausedThere = null;
     if (!this.snap.remoteDevice && !this.remoteBase) return;
     const base = this.remoteBase;
     this.remoteBase = null;
@@ -1860,6 +1893,8 @@ export class PlayerEngine {
     this.cancelScheduledPost();
     this.lookTimers.forEach(clearTimeout);
     if (this.handoverTimer) clearTimeout(this.handoverTimer);
+    if (this.playTimer) clearTimeout(this.playTimer);
+    this.pausedThere = null;
     this.loadToken++;
     this.queueToken++;
     this.pending = null;
