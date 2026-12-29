@@ -41,6 +41,7 @@ import { useBook } from '../player/useBook';
 import ReaderView from '../reader/ReaderView';
 import { setReaderPrefs, useReaderPrefs } from '../reader/prefs';
 import { useGuest } from '../sessions/context';
+import SessionStrip from '../sessions/SessionStrip';
 
 /** Center line `index` in the scrollable transcript, or the last one before it that the search shows. */
 function scrollToLine(container: HTMLElement | null, index: number, behavior: ScrollBehavior = scrollBehavior()) {
@@ -360,126 +361,129 @@ function Player({ close }: { close: () => void }) {
   }
 
   return (
-    <main className="focus" style={tint} tabIndex={-1}>
-      <div className="focus-top">
-        <button type="button" id="close-player-btn" className="icon-btn" title="Close" aria-label="Close the full-screen player" onClick={close}>
-          <i className="fas fa-chevron-down" aria-hidden="true"></i>
-        </button>
-        <div className="focus-from">
-          {playlist ? (
-            <Link className="plain-link" to={`/playlists/${playlist.id}/`} title="Go to playlist">
-              {playlist.name}
-            </Link>
-          ) : (
-            guest?.book
-          )}
-        </div>
-        {track && content && (
-          <button type="button" className="icon-btn" title="Read the book" aria-label="Read the book" onClick={() => setReaderPrefs({ view: 'reader' })}>
-            <i className="fas fa-book-open" aria-hidden="true"></i>
+    <>
+      <SessionStrip />
+      <main className="focus" style={tint} tabIndex={-1}>
+        <div className="focus-top">
+          <button type="button" id="close-player-btn" className="icon-btn" title="Close" aria-label="Close the full-screen player" onClick={close}>
+            <i className="fas fa-chevron-down" aria-hidden="true"></i>
           </button>
-        )}
-      </div>
-
-      {!track ? (
-        <EmptyState
-          isPage
-          icon="fa-headphones"
-          title={guest ? `${guest.host.username} isn't playing anything` : 'No track selected'}
-          actions={
-            <Link to="/" className="btn btn-primary" replace>
-              Go home
-            </Link>
-          }
-        />
-      ) : (
-        <div className={`focus-body${hasPanel ? ' with-panel' : ''}`}>
-          <div className="focus-player">
-            <div className="focus-art">
-              <CoverArt src={artwork} kind={track.type} />
-            </div>
-            <div>
-              <h1 className="focus-title">
-                {track.name}
-              </h1>
-              <div className="focus-sub">
-                <ArtistLink artist={track.artist} linked={track.is_owner !== false} />
-              </div>
-              <TimeLeft />
-              <RemoteDeviceNote />
-            </div>
-            <div>
-              {isBook && playlist && !guest && <FriendsInTrack playlistId={playlist.id} />}
-              <SeekBar />
-            </div>
-            <Transport />
-            <div className="focus-tools">
-              {!guest && (
-                <label className="focus-tool">
-                  <SpeedSelect />
-                  Speed
-                </label>
-              )}
-              <SleepTool />
-              {!guest && (
-                <button type="button" className="focus-tool" onClick={openBookmarks}>
-                  <i className="fas fa-bookmark" aria-hidden="true"></i>
-                  Bookmark
-                </button>
-              )}
-              {hasPanel && !isTextOnly && (
-                <button
-                  type="button"
-                  className="focus-tool"
-                  onClick={() => {
-                    setPicked('queue');
-                    panelRef.current?.scrollIntoView?.({ behavior: scrollBehavior(), block: 'start' });
-                  }}
-                >
-                  <i className="fas fa-list-ul" aria-hidden="true"></i>
-                  {queueLabel}
-                </button>
-              )}
-            </div>
+          <div className="focus-from">
+            {playlist ? (
+              <Link className="plain-link" to={`/playlists/${playlist.id}/`} title="Go to playlist">
+                {playlist.name}
+              </Link>
+            ) : (
+              guest?.book
+            )}
           </div>
-
-          {hasPanel && (
-            <section className="focus-panel" ref={panelRef} aria-label={tab === 'transcript' ? 'Transcript' : queueLabel}>
-              <div className="focus-panel-head" role="tablist">
-                {hasText && (
-                  <PanelTab tab="transcript" selected={tab === 'transcript'} onSelect={setPicked}>
-                    Transcript
-                  </PanelTab>
-                )}
-                {!isTextOnly && (
-                  <PanelTab tab="queue" selected={tab === 'queue'} onSelect={setPicked}>
-                    {queueLabel}
-                  </PanelTab>
-                )}
-              </div>
-              {tab === 'transcript' && inBook ? (
-                <BookView key={`${track.id}-${book.content!.id}`} trackId={track.id} content={book.content!} sync={book.sync} />
-              ) : tab === 'transcript' && hasTranscript ? (
-                <TranscriptView key={track.id} trackId={track.id} segments={segments} />
-              ) : tab === 'transcript' ? (
-                <div className="focus-panel-body">
-                  <p className="text-muted p-3 mb-0" role="status">
-                    {isLoading ? 'Loading…' : 'The book shows up here once this track is transcribed.'}
-                  </p>
-                </div>
-              ) : (
-                <div className="focus-panel-body">
-                  {/* A guest's rows have nothing to focus, to scroll it with the keyboard. */}
-                  <div className="overflow-auto px-2 pt-2" tabIndex={guest ? 0 : undefined}>
-                    {isBook ? <QueueList key={playlist?.id ?? guest?.book} chapters /> : <QueueList key="queue" />}
-                  </div>
-                </div>
-              )}
-            </section>
+          {track && content && (
+            <button type="button" className="icon-btn" title="Read the book" aria-label="Read the book" onClick={() => setReaderPrefs({ view: 'reader' })}>
+              <i className="fas fa-book-open" aria-hidden="true"></i>
+            </button>
           )}
         </div>
-      )}
-    </main>
+
+        {!track ? (
+          <EmptyState
+            isPage
+            icon="fa-headphones"
+            title={guest ? `${guest.host.username} isn't playing anything` : 'No track selected'}
+            actions={
+              <Link to="/" className="btn btn-primary" replace>
+                Go home
+              </Link>
+            }
+          />
+        ) : (
+          <div className={`focus-body${hasPanel ? ' with-panel' : ''}`}>
+            <div className="focus-player">
+              <div className="focus-art">
+                <CoverArt src={artwork} kind={track.type} />
+              </div>
+              <div>
+                <h1 className="focus-title">
+                  {track.name}
+                </h1>
+                <div className="focus-sub">
+                  <ArtistLink artist={track.artist} linked={track.is_owner !== false} />
+                </div>
+                <TimeLeft />
+                {!guest && <RemoteDeviceNote />}
+              </div>
+              <div>
+                {isBook && playlist && !guest && <FriendsInTrack playlistId={playlist.id} />}
+                <SeekBar />
+              </div>
+              <Transport />
+              <div className="focus-tools">
+                {(!guest || guest.canControl) && (
+                  <label className="focus-tool">
+                    <SpeedSelect />
+                    Speed
+                  </label>
+                )}
+                <SleepTool />
+                {!guest && (
+                  <button type="button" className="focus-tool" onClick={openBookmarks}>
+                    <i className="fas fa-bookmark" aria-hidden="true"></i>
+                    Bookmark
+                  </button>
+                )}
+                {hasPanel && !isTextOnly && (
+                  <button
+                    type="button"
+                    className="focus-tool"
+                    onClick={() => {
+                      setPicked('queue');
+                      panelRef.current?.scrollIntoView?.({ behavior: scrollBehavior(), block: 'start' });
+                    }}
+                  >
+                    <i className="fas fa-list-ul" aria-hidden="true"></i>
+                    {queueLabel}
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {hasPanel && (
+              <section className="focus-panel" ref={panelRef} aria-label={tab === 'transcript' ? 'Transcript' : queueLabel}>
+                <div className="focus-panel-head" role="tablist">
+                  {hasText && (
+                    <PanelTab tab="transcript" selected={tab === 'transcript'} onSelect={setPicked}>
+                      Transcript
+                    </PanelTab>
+                  )}
+                  {!isTextOnly && (
+                    <PanelTab tab="queue" selected={tab === 'queue'} onSelect={setPicked}>
+                      {queueLabel}
+                    </PanelTab>
+                  )}
+                </div>
+                {tab === 'transcript' && inBook ? (
+                  <BookView key={`${track.id}-${book.content!.id}`} trackId={track.id} content={book.content!} sync={book.sync} />
+                ) : tab === 'transcript' && hasTranscript ? (
+                  <TranscriptView key={track.id} trackId={track.id} segments={segments} />
+                ) : tab === 'transcript' ? (
+                  <div className="focus-panel-body">
+                    <p className="text-muted p-3 mb-0" role="status">
+                      {isLoading ? 'Loading…' : 'The book shows up here once this track is transcribed.'}
+                    </p>
+                  </div>
+                ) : (
+                  <div className="focus-panel-body">
+                    {/* A guest's rows have nothing to focus, to scroll it with the keyboard. */}
+                    <div className="overflow-auto px-2 pt-2" tabIndex={guest ? 0 : undefined}>
+                      {isBook ? <QueueList key={playlist?.id ?? guest?.book} chapters /> : <QueueList key="queue" />}
+                    </div>
+                  </div>
+                )}
+              </section>
+            )}
+          </div>
+        )}
+      </main>
+    </>
   );
 }
 

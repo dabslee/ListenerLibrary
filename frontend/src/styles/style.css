@@ -6,6 +6,8 @@
   /* Heights of the bars fixed to the bottom; Layout sets which are shown. */
   --ll-player-h: 0px;
   --ll-tabs-h: 0px;
+  /* Part of the player's. */
+  --ll-strip-h: 0px;
   --ll-safe-b: env(safe-area-inset-bottom, 0px);
   --ll-gutter: 1rem;
 }
@@ -20,6 +22,9 @@
   scroll-behavior: auto;
   /* A row reached with Tab isn't left behind the bars. */
   scroll-padding: 76px 0 150px;
+}
+:root:has(.app.has-strip) {
+  scroll-padding-bottom: 190px;
 }
 html {
   /* No double-tap zoom on mobile (pinch is blocked in index.html). */
@@ -72,8 +77,11 @@ a.plain-link:hover {
   max-width: 1440px;
   margin: 0 auto;
 }
+.app.has-strip {
+  --ll-strip-h: 40px;
+}
 .app.has-player {
-  --ll-player-h: 64px;
+  --ll-player-h: calc(64px + var(--ll-strip-h));
 }
 .app.has-tabs {
   --ll-tabs-h: 56px;
@@ -86,7 +94,7 @@ a.plain-link:hover {
     --ll-tabs-h: 0px;
   }
   .app.has-player {
-    --ll-player-h: 88px;
+    --ll-player-h: calc(88px + var(--ll-strip-h));
   }
   .app-main {
     padding-top: 1.75rem;
@@ -393,6 +401,38 @@ a.plain-link:hover {
 .person-sub.is-listening > i {
   margin-right: 0.4rem;
   color: var(--ll-accent);
+}
+/* What someone may do, next to them. */
+.role-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  height: 36px;
+  border: 0;
+  border-radius: var(--ll-btn-radius);
+  padding: 0 0.75rem;
+  background: transparent;
+  color: var(--ll-muted);
+  font-size: 0.8375rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.role-btn:hover,
+.role-btn[aria-expanded='true'] {
+  background: var(--ll-fill);
+  color: var(--ll-text);
+}
+.role-btn > i {
+  font-size: 0.65rem;
+}
+.invite-row {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+.invite-row > .friend-picker {
+  flex: 1;
+  min-width: 0;
 }
 /* Room for the list of friends, which lies over what is below the field; no
    more than a low screen has, or the end can't be scrolled to. */
@@ -1265,7 +1305,7 @@ div.playlist-menu {
   display: flex;
   align-items: center;
   gap: 0.25rem;
-  padding: 0 0.5rem 0 0.75rem;
+  padding: var(--ll-strip-h) 0.5rem 0 0.75rem;
   background: var(--ll-panel);
   -webkit-backdrop-filter: var(--ll-panel-filter);
   backdrop-filter: var(--ll-panel-filter);
@@ -1336,7 +1376,7 @@ div.playlist-menu {
 }
 .player-line {
   position: absolute;
-  inset: -1px 0 auto;
+  inset: calc(var(--ll-strip-h) - 1px) 0 auto;
   height: 2px;
   background: var(--ll-fill-2);
 }
@@ -1386,11 +1426,7 @@ div.playlist-menu {
     display: grid;
     grid-template-columns: minmax(180px, 1fr) minmax(260px, 640px) minmax(max-content, 1fr);
     gap: 1.5rem;
-    padding: 0 1rem;
-  }
-  /* No buttons in the middle: the room goes to whose session it is. */
-  .player-bar.for-guest {
-    grid-template-columns: minmax(180px, 1fr) minmax(220px, min(420px, 34%)) minmax(max-content, 1fr);
+    padding: var(--ll-strip-h) 1rem 0;
   }
   .player-now .cover {
     width: 56px;
@@ -2173,6 +2209,82 @@ html[data-surface='glass']:is([data-background='cover'], [data-background='photo
 .session-note {
   color: var(--ll-muted);
   font-size: 0.8375rem;
+}
+/* What plays is shared (sessions/SessionStrip.tsx). On top of the players. */
+.session-strip {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  flex-shrink: 0;
+  height: 40px;
+  padding: 0 0.5rem 0 0.75rem;
+  background: var(--ll-accent);
+  color: var(--ll-on-accent);
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+.player-bar > .session-strip {
+  position: absolute;
+  inset: 0 0 auto;
+}
+.focus-sheet > .session-strip {
+  box-sizing: content-box;
+  padding-top: env(safe-area-inset-top, 0px);
+}
+.session-strip + .focus {
+  padding-top: 0;
+}
+.focus-sheet:has(.session-strip) .jump-back-offer {
+  top: calc(env(safe-area-inset-top, 0px) + 100px);
+}
+.session-faces {
+  display: flex;
+}
+.session-faces .avatar {
+  box-shadow: 0 0 0 2px var(--ll-accent);
+}
+.session-faces .avatar + .avatar {
+  margin-left: -3px;
+}
+.session-strip-text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* As high as the strip, to be easy to hit; what shows is less. */
+.session-strip-btn {
+  position: relative;
+  z-index: 0;
+  display: grid;
+  place-items: center;
+  align-self: stretch;
+  padding: 0 0.9rem;
+  border: 0;
+  background: none;
+  color: inherit;
+  font-weight: 700;
+  text-decoration: none;
+}
+.session-strip-btn::before {
+  content: '';
+  position: absolute;
+  inset: 6px 0;
+  z-index: -1;
+  border: 1px solid transparent; /* seen in high contrast mode */
+  border-radius: var(--ll-btn-radius);
+  background: color-mix(in srgb, var(--ll-on-accent) 14%, transparent);
+}
+.session-strip-btn:hover {
+  color: inherit;
+}
+.session-strip-btn:hover::before {
+  background: color-mix(in srgb, var(--ll-on-accent) 24%, transparent);
+}
+.session-strip-btn:focus-visible {
+  outline-color: currentColor;
+  outline-offset: -4px;
 }
 .guest-transport {
   gap: 0.5rem;

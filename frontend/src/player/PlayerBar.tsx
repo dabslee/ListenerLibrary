@@ -11,6 +11,7 @@ import { isSpoken } from '../lib/media';
 import ArtistLink from './ArtistLink';
 import { usePlayer, usePlayerTime } from './context';
 import { useGuest } from '../sessions/context';
+import SessionStrip from '../sessions/SessionStrip';
 import { RemoteDeviceNote, SeekBar, SleepButton, SpeedSelect, Transport, VolumeControl } from './Controls';
 import JumpBackButton from './JumpBackButton';
 import { cleanIconUrl } from './logic';
@@ -48,7 +49,8 @@ export default function PlayerBar() {
   const title = track ? track.name : guest ? `${guest.host.username}'s session` : 'No track selected';
 
   return (
-    <section className={`player-bar${guest ? ' for-guest' : ''}`} aria-label="Player">
+    <section className="player-bar" aria-label="Player">
+      <SessionStrip />
       <ProgressLine />
       {/* The full-screen player has its own. */}
       {!covered && <JumpBackButton />}
@@ -58,16 +60,16 @@ export default function PlayerBar() {
           <ScrollingLine key={title} id="player-track-name">
             {title}
           </ScrollingLine>
-          {(track || guest) &&
-            (remoteDevice?.isPlaying || guest ? (
+          {track &&
+            (remoteDevice?.isPlaying && !guest ? (
               <RemoteDeviceNote />
             ) : (
               <>
-                <ScrollingLine key={`by ${track!.artist}`} id="player-track-artist">
-                  <ArtistLink artist={track!.artist} linked={track!.is_owner !== false} />
+                <ScrollingLine key={`by ${track.artist}`} id="player-track-artist">
+                  <ArtistLink artist={track.artist} linked={track.is_owner !== false} />
                 </ScrollingLine>
                 {/* A podcast's artist is often the show itself. */}
-                {playlist && playlist.name !== track!.artist && (
+                {playlist && playlist.name !== track.artist && (
                   <ScrollingLine key={`from ${playlist.name}`} id="player-playlist-info" className="wide-only">
                     <Link id="player-playlist-name" className="plain-link" to={`/playlists/${playlist.id}/`} title="Go to playlist">
                       {playlist.name}

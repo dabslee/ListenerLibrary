@@ -46,6 +46,7 @@ api_patterns = [
     path('api/shared-sessions/', api.shared_session_list, name='api_shared_sessions'),
     path('api/shared-sessions/<int:session_id>/', api.shared_session, name='api_shared_session'),
     path('api/shared-sessions/<int:session_id>/queue/', api.shared_session_queue, name='api_shared_session_queue'),
+    path('api/shared-sessions/<int:session_id>/commands/', api.shared_session_commands, name='api_shared_session_commands'),
     path('api/shared-sessions/<int:session_id>/join/', api.shared_session_join, name='api_shared_session_join'),
     path('api/shared-sessions/<int:session_id>/members/<int:user_id>/', api.shared_session_member,
          name='api_shared_session_member'),

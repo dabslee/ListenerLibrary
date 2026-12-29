@@ -2,24 +2,58 @@
 // to it and end it, or join, leave and rejoin a friend's.
 
 import { useEffect, useRef, useState } from 'react';
+import { Dropdown } from 'react-bootstrap';
 import type { HostedSession, Person, SessionInvitation, SessionMember } from '../api/types';
 import Avatar from '../components/Avatar';
 import FriendPicker from '../components/FriendPicker';
 import { useFriends } from '../friends/FriendsContext';
 import { focusIfLost } from '../lib/focus';
+import { MENU_POPPER } from '../lib/menu';
 import { useGuest, useSharedSessions, type Guest } from './context';
 
 const HEADING = '#session-heading';
 
 const STATUS: Record<SessionMember['status'], string> = { invited: 'Invited', listening: 'Listening', left: 'Left' };
 
-function PersonItem({ person, children }: { person: Person; children?: React.ReactNode }) {
+function PersonItem({ person, sub, children }: { person: Person; sub?: string; children?: React.ReactNode }) {
   return (
     <li className="person-row">
       <Avatar name={person.username} url={person.avatar_url} color={person.avatar_color} size={36} />
-      <span className="flex-grow-1 min-w-0 text-break">{person.username}</span>
+      <span className="flex-grow-1 min-w-0">
+        <span className="d-block text-break">{person.username}</span>
+        {sub && <span className="person-sub d-block">{sub}</span>}
+      </span>
       {children}
     </li>
+  );
+}
+
+/** What a guest may do, and a way to take them out. `label` says whose it is. */
+function RoleMenu({ canControl, label, onChange, onRemove }: { canControl: boolean; label: string; onChange(canControl: boolean): void; onRemove?(): void }) {
+  const text = (can: boolean) => (can ? 'Can control' : 'Can listen');
+  return (
+    <Dropdown align="end" className="flex-shrink-0">
+      <Dropdown.Toggle as="button" type="button" className="role-btn" bsPrefix="role-menu" aria-label={`${label}: ${text(canControl)}`}>
+        {text(canControl)}
+        <i className="fas fa-chevron-down" aria-hidden="true"></i>
+      </Dropdown.Toggle>
+      <Dropdown.Menu popperConfig={MENU_POPPER}>
+        {[false, true].map((can) => (
+          <Dropdown.Item key={String(can)} as="button" type="button" aria-current={can === canControl ? 'true' : undefined} onClick={() => can !== canControl && onChange(can)}>
+            <i className={`fas fa-check${can === canControl ? '' : ' invisible'}`} aria-hidden="true"></i>
+            {text(can)}
+          </Dropdown.Item>
+        ))}
+        {onRemove && (
+          <>
+            <Dropdown.Divider />
+            <Dropdown.Item as="button" type="button" className="text-danger" onClick={onRemove}>
+              <i className="fas fa-xmark" aria-hidden="true"></i>Remove
+            </Dropdown.Item>
+          </>
+        )}
+      </Dropdown.Menu>
+    </Dropdown>
   );
 }
 
@@ -57,7 +91,9 @@ function InvitationList({ invitations }: { invitations: SessionInvitation[] }) {
 }
 
 function Hosting({ session, end }: { session: HostedSession; end: React.ReactNode }) {
-  const { invite, remove } = useSharedSessions();
+  const { invite, allowControl, remove } = useSharedSessions();
+  /** For whom is invited next. */
+  const [canControl, setCanControl] = useState(false);
   const friends = useFriends().info?.friends ?? [];
   const { members } = session;
   /** Those who left can be asked again. */
@@ -66,24 +102,23 @@ function Hosting({ session, end }: { session: HostedSession; end: React.ReactNod
     <>
       <p>Ends when you close the app.</p>
       {friends.length > 0 ? (
-        <FriendPicker friends={friends.filter((f) => !isIn(f))} onPick={(f) => void invite(f)} allPicked="All your friends are invited" />
+        <div className="invite-row">
+          <FriendPicker friends={friends.filter((f) => !isIn(f))} onPick={(f) => void invite(f, canControl)} allPicked="All your friends are invited" />
+          <RoleMenu canControl={canControl} label="New guests" onChange={setCanControl} />
+        </div>
       ) : (
         <p>Add a friend to invite them.</p>
       )}
       {members.length > 0 && (
         <ul className="people mt-3" aria-label="Invited friends">
           {members.map((m) => (
-            <PersonItem key={m.id} person={m}>
-              <span className="person-sub">{STATUS[m.status]}</span>
-              <button
-                type="button"
-                className="icon-btn icon-btn-sm"
-                aria-label={`Remove ${m.username}`}
-                title="Remove from the session"
-                onClick={() => void remove(m).then(() => focusIfLost(HEADING))}
-              >
-                <i className="fas fa-xmark" aria-hidden="true"></i>
-              </button>
+            <PersonItem key={m.id} person={m} sub={STATUS[m.status]}>
+              <RoleMenu
+                canControl={m.can_control}
+                label={m.username}
+                onChange={(can) => void allowControl(m, can)}
+                onRemove={() => void remove(m).then(() => focusIfLost(HEADING))}
+              />
             </PersonItem>
           ))}
         </ul>

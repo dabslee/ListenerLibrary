@@ -7,6 +7,10 @@ the same file at the same place. While they do, they can stream the host's track
 transcript and book, and see what plays next, whatever is shared with them
 otherwise.
 
+The host can let a guest control the player, too. What they press is kept until
+the host's player asks for it, with a request that waits as well; that player
+does it, and its next report tells everyone.
+
 A session is a row for as long as it is open. Nothing runs when one ends
 without saying so: its time is up when the host's player hasn't reported for
 timeout(), and such rows are deleted when the next session starts.
@@ -21,7 +25,7 @@ from django.db import IntegrityError, transaction
 from django.db.models import Q
 from django.utils import timezone
 
-from .models import Friendship, Playlist, SharedSession, SharedSessionMember, Track
+from .models import Friendship, Playlist, SharedSession, SharedSessionCommand, SharedSessionMember, Track
 from .serializers import accessible_playlist_ids, accessible_track_ids, file_url, finite, named_books, person_dto, playlist_ref, track_dto
 
 # A player reports every 5 seconds, but browsers run the timers of a hidden tab
@@ -44,6 +48,14 @@ NEWS_STEP = 0.1
 # Dockerfile), and everything else needs some, too. The others are answered at
 # once, and ask again a little later (sessions/follower.ts).
 _waiting = threading.BoundedSemaphore(4)
+# What guests who can control may do, and the values some of it takes.
+COMMANDS = {
+    'play': None, 'pause': None, 'next': None, 'prev': None,
+    'seek': (0, 10**7), 'skip': (-3600, 3600), 'rate': (0.5, 3),
+}
+# Later than this, what was pressed would come as a surprise: the host's player
+# couldn't be reached.
+COMMAND_TIMEOUT = timedelta(seconds=10)
 
 
 class CannotJoin(Exception):
@@ -140,7 +152,7 @@ def end(session_id, host):
         return _delete(SharedSession.objects.filter(pk=session_id, host=host))
 
 
-def invite(session, friend_id):
+def invite(session, friend_id, can_control=False):
     """Also asks someone again who has left. False when they aren't a friend."""
     with transaction.atomic():
         # The locks keep end_between() from missing this one, and the session
@@ -149,12 +161,50 @@ def invite(session, friend_id):
         if friends.first() is None or SharedSession.objects.select_for_update().filter(pk=session.pk).first() is None:
             return False
         SharedSessionMember.objects.update_or_create(
-            session=session, user_id=friend_id, defaults={'invited_at': timezone.now()},
+            session=session, user_id=friend_id, defaults={'invited_at': timezone.now(), 'can_control': can_control},
         )
     return True
 
 
+def allow_control(session, user_id, can_control):
+    """False when they aren't invited."""
+    with transaction.atomic():
+        # Not between a guest's check and their command.
+        SharedSession.objects.select_for_update().filter(pk=session.pk).first()
+        if not can_control:
+            SharedSessionCommand.objects.filter(session=session, user=user_id).delete()
+        return bool(SharedSessionMember.objects.filter(session=session, user=user_id).update(can_control=can_control))
+
+
+def await_commands(host, session_id, client, after):
+    """What guests pressed since the command `after`, as soon as there is
+    something, and how long that took (ms). None when the session is over, or
+    runs in another tab."""
+    started = time.monotonic()
+    holds = _waiting.acquire(blocking=False)
+    try:
+        while True:
+            if not live_sessions().filter(pk=session_id, host=host, client=client).exists():
+                return None
+            commands = list(
+                SharedSessionCommand.objects.filter(
+                    session=session_id, pk__gt=after, created_at__gte=timezone.now() - COMMAND_TIMEOUT,
+                ).select_related('user').order_by('pk')
+            )
+            if commands or not holds or time.monotonic() - started >= NEWS_TIMEOUT:
+                break
+            time.sleep(NEWS_STEP)
+    finally:
+        if holds:
+            _waiting.release()
+    # The player has done those.
+    if after:
+        SharedSessionCommand.objects.filter(session=session_id, pk__lte=after).delete()
+    return commands, round((time.monotonic() - started) * 1000)
+
+
 def remove(session, user_id):
+    SharedSessionCommand.objects.filter(session=session, user=user_id).delete()
     return bool(SharedSessionMember.objects.filter(session=session, user=user_id).delete()[0])
 
 
@@ -215,9 +265,27 @@ def leave(user, session_id):
     return bool(SharedSessionMember.objects.filter(user=user, session=session_id, is_in=True).update(is_in=False))
 
 
-def _version(track_id, next_track_id, playlist_id, position, is_playing, playback_rate, recorded_at):
-    """Another one with every report."""
-    heard = (track_id, next_track_id, playlist_id, position, is_playing, playback_rate, recorded_at.timestamp())
+def command(user, session_id, action, value, track_id):
+    """A guest presses something. None when they aren't in the session, False
+    when they may not."""
+    with transaction.atomic():
+        # One after the other, as the host's player asks for those after the last one it got.
+        if live_sessions().select_for_update().filter(pk=session_id).first() is None:
+            return None
+        member = SharedSessionMember.objects.filter(session=session_id, user=user, is_in=True).first()
+        if member is None or not member.can_control:
+            return None if member is None else False
+        now = timezone.now()
+        SharedSessionCommand.objects.filter(session=session_id, created_at__lt=now - COMMAND_TIMEOUT).delete()
+        SharedSessionCommand.objects.create(
+            session_id=session_id, user=user, action=action, value=value, track_id=track_id, created_at=now,
+        )
+    return True
+
+
+def _version(can_control, track_id, next_track_id, playlist_id, position, is_playing, playback_rate, recorded_at):
+    """Another one with every report, and when the guest may do more or less."""
+    heard = (can_control, track_id, next_track_id, playlist_id, position, is_playing, playback_rate, recorded_at.timestamp())
     return sha256(repr(heard).encode()).hexdigest()[:16]
 
 
@@ -225,15 +293,16 @@ _VERSION_FIELDS = ('track_id', 'next_track_id', 'playlist_id', 'position', 'is_p
 
 
 def await_news(user, session_id, known):
-    """Return when the host has reported something else than the version the
-    guest knows, when they are no longer in the session, or after a while.
+    """Return when there is something else than the version the guest knows, when they are no longer in the session, or after a while.
     Returns how long that took, in ms."""
     if not _waiting.acquire(blocking=False):
         return 0
     try:
         started = time.monotonic()
         while time.monotonic() - started < NEWS_TIMEOUT:
-            heard = _heard_by(user).filter(pk=session_id).values_list(*_VERSION_FIELDS).first()
+            heard = SharedSessionMember.objects.filter(
+                user=user, is_in=True, session=session_id, session__in=live_sessions(),
+            ).values_list('can_control', *(f'session__{name}' for name in _VERSION_FIELDS)).first()
             if heard is None or _version(*heard) != known:
                 break
             time.sleep(NEWS_STEP)
@@ -271,7 +340,7 @@ def host_dto(session):
     return {
         'id': session.id,
         'client': session.client,
-        'members': [{**person_dto(m.user), 'status': _status(m, now)} for m in _members(session)],
+        'members': [{**person_dto(m.user), 'status': _status(m, now), 'can_control': m.can_control} for m in _members(session)],
     }
 
 
@@ -284,6 +353,13 @@ def invitation_dto(member):
         'has_joined': member.joined_at is not None,
         # A new time when they are asked again.
         'invited_at_ms': _ms(member.invited_at),
+    }
+
+
+def command_dto(command):
+    return {
+        'id': command.pk, 'username': command.user.username,
+        'action': command.action, 'value': command.value, 'track_id': command.track_id,
     }
 
 
@@ -358,6 +434,7 @@ def session_dto(member):
     return {
         'id': session.id,
         'host': person_dto(session.host),
+        'can_control': member.can_control,
         # Only who is there: whom else the host invited is theirs to tell.
         'listeners': [person_dto(m.user) for m in _members(session) if m.user_id != user.id and _status(m, now) == 'listening'],
         'track': heard(session.track),
@@ -368,7 +445,7 @@ def session_dto(member):
         # Tells when to ask for queue_dto() again.
         'queue_key': _queue_key(session, is_book_told),
         # What the guest's next request waits for another one of.
-        'version': _version(*(getattr(session, name) for name in _VERSION_FIELDS)),
+        'version': _version(member.can_control, *(getattr(session, name) for name in _VERSION_FIELDS)),
         'position': finite(session.position),
         'is_playing': session.is_playing,
         'playback_rate': finite(session.playback_rate, 1),

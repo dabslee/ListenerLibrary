@@ -131,6 +131,8 @@ class SharedSessionMember(models.Model):
     session = models.ForeignKey(SharedSession, on_delete=models.CASCADE, related_name='members')
     user = models.ForeignKey(User, on_delete=models.CASCADE, related_name='+')
     invited_at = models.DateTimeField(default=timezone.now)
+    # Whether they may use the host's player: pause it, move it and so on.
+    can_control = models.BooleanField(default=False, db_default=False)
     is_in = models.BooleanField(default=False)
     # The last time they did; null when they never have.
     joined_at = models.DateTimeField(null=True, blank=True)
@@ -142,6 +144,21 @@ class SharedSessionMember(models.Model):
 
     def __str__(self):
         return f"{self.user.username} in {self.session}"
+
+
+class SharedSessionCommand(models.Model):
+    """What a guest who can_control pressed, until the host's player took it."""
+    session = models.ForeignKey(SharedSession, on_delete=models.CASCADE, related_name='commands')
+    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name='+')
+    action = models.CharField(max_length=10)
+    # Where to seek, how far to skip (seconds), or the speed.
+    value = models.FloatField(null=True)
+    # What played for the guest: a skip isn't meant for the track after it.
+    track_id = models.BigIntegerField(null=True)
+    created_at = models.DateTimeField(default=timezone.now)
+
+    def __str__(self):
+        return f"{self.action} by {self.user.username}"
 
 
 class TrackQuerySet(models.QuerySet):

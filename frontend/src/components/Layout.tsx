@@ -9,7 +9,7 @@ import { useAuth } from '../auth/AuthContext';
 import OfflineBanner from '../offline/OfflineBanner';
 import PlayerBar from '../player/PlayerBar';
 import { usePlayer } from '../player/context';
-import { useGuest } from '../sessions/context';
+import { useGuest, useSharedSessions } from '../sessions/context';
 import { PageErrorBoundary } from './ErrorBoundary';
 import AppBackground from './AppBackground';
 import { Sidebar, TabBar, TopBar } from './shell/Sidebar';
@@ -18,21 +18,23 @@ export default function Layout({ covered = false }: { covered?: boolean }) {
   const { pathname } = useLocation();
   const { user } = useAuth();
   const hasTrack = usePlayer().currentTrack !== null;
-  // Also while the host doesn't play anything yet.
+  // Also while nothing plays yet: the player says so (SessionStrip).
   const isGuest = useGuest() !== null;
+  const isShared = useSharedSessions().hosting !== null || isGuest;
 
   const bare = /^\/(login|register)\/?$/.test(pathname);
   const nav = !!user && !bare;
-  const player = nav && (hasTrack || isGuest);
+  const player = nav && (hasTrack || isShared);
+  const strip = player && isShared;
 
   // Toasts live outside the layout; keep them clear of its bars.
   useEffect(() => {
-    const bars = covered ? 0 : (player ? 88 : 0) + (nav ? 40 : 0);
+    const bars = covered ? 0 : (player ? 88 : 0) + (strip ? 40 : 0) + (nav ? 40 : 0);
     document.documentElement.style.setProperty('--ll-toast-bottom', `${16 + bars}px`);
-  }, [player, nav, covered]);
+  }, [player, strip, nav, covered]);
 
   return (
-    <div className={['app', nav && 'has-sidebar', nav && 'has-tabs', player && 'has-player'].filter(Boolean).join(' ')} inert={covered}>
+    <div className={['app', nav && 'has-sidebar', nav && 'has-tabs', player && 'has-player', strip && 'has-strip'].filter(Boolean).join(' ')} inert={covered}>
       <AppBackground />
       {nav && (
         <button type="button" className="skip-link btn btn-primary" onClick={() => document.querySelector('main')?.focus()}>

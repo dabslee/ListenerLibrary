@@ -292,6 +292,8 @@ A username matches exactly, or in other capitals if only one user has it.
 it says so and was updated in the last 60 seconds. The page asks every 10
 seconds, the rest of the app every minute (for the number of requests in the
 menu), and neither while the app is hidden (`src/friends/FriendsContext.tsx`).
+A guest of a shared session isn't listening to anything of their own, so the
+page says "In your session" (or whose) from what the session tells.
 
 A friend's place in a book is where "Resume" would take them
 (`player/progress.py`, as for the home page): the chapter played last or, when
@@ -317,7 +319,7 @@ interface SharedState {            // what the host's player reports
 interface HostedSession {
   id: number;
   client: string;                  // the browser tab it runs in: a random id
-  members: (Person & {status: 'invited' | 'listening' | 'left'})[];
+  members: (Person & {status: 'invited' | 'listening' | 'left', can_control: boolean})[];
 }
 interface SessionInvitation {
   id: number;
@@ -329,6 +331,7 @@ interface SessionInvitation {
 interface JoinedSession {
   id: number;
   host: Person;
+  can_control: boolean;            // the user may use the host's player
   listeners: Person[];             // the other guests
   track: (Track & {can_open: boolean}) | null;
   next_track: (Track & {can_open: boolean}) | null;
@@ -339,6 +342,13 @@ interface JoinedSession {
   recorded_at_ms: number; server_time_ms: number;
 }
 type QueuedTrack = Pick<Track, 'id' | 'name' | 'artist' | 'type' | 'duration' | 'icon_url'>;
+interface SessionCommand {         // what a guest who can control pressed
+  id: number;
+  username: string;
+  action: 'play' | 'pause' | 'next' | 'prev' | 'seek' | 'skip' | 'rate';
+  value: number | null;            // where to seek, how far to skip (seconds), or the speed (0.5 to 3)
+  track_id: number | null;         // what played for them
+}
 interface SessionQueue {
   track_id: number | null;         // what played then
   up_next: QueuedTrack[];
@@ -353,7 +363,11 @@ interface SessionQueue {
 | `POST /api/shared-sessions/` | `{client} & SharedState` | `201 {session: HostedSession}`; replaces the one the user hosts, and leaves the one they are in |
 | `POST /api/shared-sessions/<id>/` | `{client} & SharedState`, or `{client, leaving: true}` | `{session: HostedSession, server_time_ms}`; `404` when it is over or runs in another tab |
 | `DELETE /api/shared-sessions/<id>/` | | `{status: 'success'}`; the host ends it |
-| `PUT`, `DELETE /api/shared-sessions/<id>/members/<user id>/` | | `{session: HostedSession}`; the host invites a friend (`400` for others) or takes someone out |
+| `PUT /api/shared-sessions/<id>/members/<user id>/` | `{can_control?: boolean}` | `{session: HostedSession}`; the host invites a friend (`400` for others) |
+| `PATCH /api/shared-sessions/<id>/members/<user id>/` | `{can_control: boolean}` | `{session: HostedSession}`; changes that without asking them again |
+| `DELETE /api/shared-sessions/<id>/members/<user id>/` | | `{session: HostedSession}`; the host takes someone out |
+| `POST /api/shared-sessions/<id>/commands/` | `{action, value?, track_id?}` | `{status: 'success'}`; `404` for who isn't in it, `403` for who can't control |
+| `GET /api/shared-sessions/<id>/commands/` | `?client=&after=<command id>` | `{commands: SessionCommand[], waited_ms}`; for the host's tab. Answered when there are some after that one, or after 8 seconds |
 | `POST /api/shared-sessions/<id>/join/` | | `{session: JoinedSession}`; `404` when it is over or the user isn't invited, `409` while they host one |
 | `DELETE /api/shared-sessions/<id>/join/` | | `{status: 'success'}`; leaves. Joining again works for as long as it is open |
 | `GET /api/shared-sessions/<id>/` | `?known=<version>` | `{session: JoinedSession, waited_ms}`; `404` for who isn't in it. With `known`, answered when `session.version` is another one, or after 8 seconds |
@@ -378,6 +392,14 @@ interface SessionQueue {
   they go on with `next_track` without waiting.
 - While someone is in a session they may stream its current and next track, and
   read the transcripts and the book that go with them. They can't download them.
+- A guest with `can_control` plays, pauses, seeks, skips, goes to the next or
+  previous track and sets the speed; what else plays stays the host's to pick, and so do shuffle
+  and repeat. Their player does it at once and holds on to it for up to 4
+  seconds, until a report of the host's agrees (`SessionFollower.control`). The
+  host's tab asks for commands only while such a guest listens
+  (`sessions/commands.ts`), does them, says who it was and reports. Commands
+  are dropped after 10 seconds, and those for another track than the current one are ignored
+  (all but play, pause and the speed).
 - Guests see the host's queue and a book's chapters, without buttons. They ask
   for them when `queue_key` changes and once a minute (`sessions/queue.ts`), and
   they take the place of the lists in the player's context. The tracks in them can't be
@@ -385,8 +407,11 @@ interface SessionQueue {
 - The guest's own player stops and keeps what it had. Nothing they hear in a
   session counts as their own listening. `SharedSessionsProvider` puts what they
   hear in the player's contexts instead, with actions that only say that the
-  host decides what plays. What shows how far the user is themselves uses
+  host decides what plays, or, for who can control, act on the host's player. What shows how far the user is themselves uses
   `useOwnPlayer()`, and the e-reader doesn't save its place meanwhile.
+- A strip on both players says who listens along, for the host with a link to the
+  Friends page and for guests with a button to leave (`sessions/SessionStrip.tsx`). The
+  e-reader has a line in its controls instead.
 - One tab plays: a guest whose other tab starts to play leaves the session.
 
 ### Tracks

@@ -15,7 +15,9 @@ export interface SharedSessionsApi {
   /** They all say what went wrong themselves. */
   start(): Promise<void>;
   end(): Promise<void>;
-  invite(friend: Person): Promise<void>;
+  invite(friend: Person, canControl: boolean): Promise<void>;
+  /** Whether they can use the user's player. */
+  allowControl(person: Person, canControl: boolean): Promise<void>;
   remove(person: Person): Promise<void>;
   /** Straight from a click (follower.ts). */
   join(invitation: SessionInvitation): Promise<void>;
@@ -29,6 +31,8 @@ export interface SharedSessionsApi {
 export interface Guest {
   sessionId: number;
   host: Person;
+  /** The user may use the host's player: usePlayer()'s actions do. */
+  canControl: boolean;
   /** The others. */
   listeners: Person[];
   /** The book a chapter is from. */
@@ -48,7 +52,7 @@ export interface Guest {
 const nothing = async () => {};
 export const SharedSessionsContext = createContext<SharedSessionsApi>({
   hosting: null, hostingElsewhere: null, invitations: [], news: [],
-  start: nothing, end: nothing, invite: nothing, remove: nothing, join: nothing, leave() {}, dismiss() {}, quit: nothing,
+  start: nothing, end: nothing, invite: nothing, allowControl: nothing, remove: nothing, join: nothing, leave() {}, dismiss() {}, quit: nothing,
 });
 export const GuestContext = createContext<Guest | null>(null);
 

@@ -8,8 +8,8 @@
 // playing a little faster or slower for a while, others by a jump.
 
 import { ApiError } from '../api/client';
-import { getSharedSession, joinSharedSession, leaveSharedSession } from '../api/endpoints';
-import type { JoinedSession } from '../api/types';
+import { getSharedSession, joinSharedSession, leaveSharedSession, sendSessionCommand } from '../api/endpoints';
+import type { JoinedSession, SessionAction } from '../api/types';
 import type { PlayableTrack, PlayerTime } from '../player/context';
 import { TAB_ID } from '../player/device';
 import { displayDuration } from '../player/logic';
@@ -50,6 +50,10 @@ const LEAD = 0.3;
 const LEAD_MAX = 5;
 /** How long before its end (seconds) the host's track is as good as over. */
 const NEAR_END = 8;
+/** How long what was pressed here holds against reports that say otherwise: they may be from before the host's
+ *  player did it. And how close (seconds) they have to be to say the same. */
+const WISH_MS = 4000;
+const WISH_NEAR = 2;
 /** Between two attempts to load a track. */
 const RETRY_MS = 5000;
 
@@ -97,6 +101,8 @@ export class SessionFollower {
   private strayed = false;
   /** The track that ended here before the host's did. */
   private aheadOf: number | null = null;
+  /** Until when the anchor is what was pressed here, rather than a report. */
+  private wishedUntil = 0;
   /** The next correction is a jump, however small. */
   private jumpNext = false;
   private jumpedAt = 0;
@@ -189,6 +195,63 @@ export class SessionFollower {
     this.pollNow();
   };
 
+  /** Press something on the host's player, for who may. It is heard here at once. */
+  async control(action: SessionAction, value: number | null = null): Promise<void> {
+    const { session, track } = this.snap;
+    if (!session?.can_control) return;
+    const { run } = this;
+    if (action === 'play') this.needsTap = false;
+    this.wish(action, value ?? 0);
+    try {
+      await sendSessionCommand(session.id, { action, value, track_id: track?.id ?? null });
+    } catch (err) {
+      if (run !== this.run) return;
+      // Back to what the host does. Without a version, the answer doesn't wait for something new.
+      this.wishedUntil = 0;
+      this.update({ session: { ...this.snap.session!, version: undefined } });
+      this.pollNow();
+      throw err;
+    }
+  }
+
+  /** The play button, for who may control: it says what is heard here. */
+  toggle(): Promise<void> {
+    if (this.snap.isPlaying) return this.control('pause');
+    if (!this.anchor.playing) return this.control('play');
+    this.listen();
+    return Promise.resolve();
+  }
+
+  private wish(action: SessionAction, value: number): void {
+    const { track } = this.anchor;
+    // What the host's player goes on to is its own to tell.
+    if (!track || action === 'next' || action === 'prev') return;
+    const now = this.expected();
+    const position = action === 'seek' ? value : action === 'skip' ? now + value : now;
+    const next: Anchor = {
+      track,
+      position: Math.max(0, Math.min(position, track.duration || Infinity)),
+      atMs: this.serverNow(),
+      playing: action === 'play' || (action !== 'pause' && this.anchor.playing),
+      rate: action === 'rate' ? value : this.anchor.rate,
+    };
+    this.wishedUntil = Date.now() + WISH_MS;
+    this.takeReport(next);
+    this.update({ session: this.asWished(this.snap.session!) });
+    this.follow();
+  }
+
+  private asWished(session: JoinedSession): JoinedSession {
+    return { ...session, is_playing: this.anchor.playing, playback_rate: this.anchor.rate };
+  }
+
+  /** Whether the host's player did what was pressed here, or something else altogether. */
+  private isWish(next: Anchor): boolean {
+    const { track, playing, rate } = this.anchor;
+    if (next.track?.id !== track?.id) return true;
+    return next.playing === playing && next.rate === rate && Math.abs(this.expected(next) - this.expected()) < WISH_NEAR;
+  }
+
   setVolume(volume: number, muted: boolean): void {
     this.audio.volume = volume;
     this.audio.muted = muted;
@@ -209,6 +272,7 @@ export class SessionFollower {
     this.endNudge();
     this.anchor = NOTHING;
     this.aheadOf = null;
+    this.wishedUntil = 0;
     this.needsTap = false;
     this.joining = this.cameFrom = undefined;
     this.unload();
@@ -300,7 +364,6 @@ export class SessionFollower {
   }
 
   private apply(session: JoinedSession): void {
-    this.update({ session });
     const { track } = session;
     const next: Anchor = {
       track,
@@ -309,6 +372,12 @@ export class SessionFollower {
       playing: session.is_playing && !!track,
       rate: session.playback_rate,
     };
+    if (Date.now() < this.wishedUntil && !this.isWish(next)) {
+      this.update({ session: this.asWished(session) });
+      return;
+    }
+    this.wishedUntil = 0;
+    this.update({ session });
     if (this.aheadOf !== null) {
       // The host is about to get where this player already is.
       if (track?.id === this.aheadOf && next.playing && this.expected(next) > track.duration - NEAR_END) return;

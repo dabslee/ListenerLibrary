@@ -16,7 +16,7 @@ const SPEEDS = [0.5, 0.75, 0.9, 1, 1.1, 1.2, 1.25, 1.3, 1.4, 1.5, 1.75, 2, 2.5, 
 export function SpeedSelect() {
   const { playbackRate, setPlaybackRate } = usePlayer();
   // The host's to pick.
-  if (useGuest()) return null;
+  if (useGuest()?.canControl === false) return null;
   // A speed saved by another version may not be in the list.
   const speeds = SPEEDS.includes(playbackRate) ? SPEEDS : [...SPEEDS, playbackRate].sort((a, b) => a - b);
   return (
@@ -49,7 +49,7 @@ const KEY_STEPS: Record<string, number | undefined> = { ArrowLeft: -5, ArrowDown
 export function SeekBar() {
   const { position, duration } = usePlayerTime();
   const { seek, currentTrack } = usePlayer();
-  const isGuest = useGuest() !== null;
+  const isLocked = useGuest()?.canControl === false;
   const scrub = useScrub();
   const inputRef = useRef<HTMLInputElement>(null);
   /** Where the listener was when this bar began to be dragged; null while it isn't (the other one may be). */
@@ -103,7 +103,7 @@ export function SeekBar() {
         max={duration || 1}
         step="any"
         value={duration > 0 ? shown : 0}
-        disabled={!currentTrack || duration <= 0 || isGuest}
+        disabled={!currentTrack || duration <= 0 || isLocked}
         onChange={(e) => drag(Number(e.target.value))}
         onPointerUp={commit}
         onPointerCancel={drop}
@@ -126,23 +126,9 @@ export function SeekBar() {
   );
 }
 
-/** "Playing on <device>" while another device is playing what we show, or whose shared session it is. */
+/** "Playing on <device>" while another device is playing what we show. */
 export function RemoteDeviceNote() {
-  const { remoteDevice, currentTrack } = usePlayer();
-  const guest = useGuest();
-  if (guest) {
-    const { username } = guest.host;
-    const text = guest.failed
-      ? "This track can't be played here"
-      : !currentTrack
-        ? `${username} isn't playing anything`
-        : `${guest.isPlaying ? 'Listening along with' : 'Paused by'} ${username}`;
-    return (
-      <ScrollingLine key={text} className="session-note">
-        <i className="fas fa-headphones me-1" aria-hidden="true"></i> {text}
-      </ScrollingLine>
-    );
-  }
+  const { remoteDevice } = usePlayer();
   if (!remoteDevice?.isPlaying) return null;
   return (
     <ScrollingLine key={remoteDevice.name} id="player-remote-device">
@@ -225,43 +211,40 @@ export function ShuffleButton() {
  */
 export function Transport({ compact = false }: { compact?: boolean }) {
   const guest = useGuest();
-  return guest ? <GuestTransport guest={guest} /> : <OwnTransport compact={compact} />;
+  return guest && !guest.canControl ? <GuestTransport guest={guest} /> : <OwnTransport compact={compact} isGuest={!!guest} />;
 }
 
-/** In a friend's shared session: only the host has the buttons. */
+/** In a friend's shared session, for who can't control it: only the host has the buttons. */
 function GuestTransport({ guest }: { guest: Guest }) {
+  if (!guest.blocked) return null;
   return (
     <div className="transport guest-transport">
-      {guest.blocked && (
-        <button type="button" className="btn btn-sm btn-primary" onClick={guest.listen}>
-          <i className="fas fa-play me-2" aria-hidden="true"></i>Listen
-        </button>
-      )}
-      <button type="button" className="btn btn-sm btn-secondary" onClick={guest.leave}>
-        Leave<span className="visually-hidden"> the shared session</span>
+      <button type="button" className="btn btn-sm btn-primary" onClick={guest.listen}>
+        <i className="fas fa-play me-2" aria-hidden="true"></i>Listen
       </button>
     </div>
   );
 }
 
-function OwnTransport({ compact }: { compact: boolean }) {
+/** `isGuest`: they press the host's buttons, but shuffle and repeat aren't theirs. */
+function OwnTransport({ compact, isGuest }: { compact: boolean; isGuest: boolean }) {
   const { currentTrack, playlist, upNext, isPlaying, hasPrev, hasNext, prev, next, togglePlay } = usePlayer();
   const spoken = isSpoken(currentTrack?.type);
   const wide = compact ? ' wide-only' : '';
   // A single song has nothing to step to, so it gets the skips instead.
-  const steps = !!playlist || upNext.length > 0;
+  const steps = isGuest ? hasPrev || hasNext : !!playlist || upNext.length > 0;
   const skips = spoken || !steps;
   return (
     // After a click with the mouse Space plays and pauses, rather than pressing
     // the same button again (a click from the keyboard has detail 0).
     <div className="transport" onClick={(e) => e.detail > 0 && (document.activeElement as HTMLElement | null)?.blur()}>
-      {!skips && (
+      {!skips && !isGuest && (
         <span className={wide}>
           <ShuffleButton />
         </span>
       )}
       {/* Balances the repeat button, so that play stays in the middle. */}
-      {skips && !spoken && <span className={`icon-btn invisible${wide}`} aria-hidden="true"></span>}
+      {skips && !spoken && !isGuest && <span className={`icon-btn invisible${wide}`} aria-hidden="true"></span>}
       {steps && (
         <button
           id="prev-track-btn"
@@ -301,7 +284,7 @@ function OwnTransport({ compact }: { compact: boolean }) {
           <i className="fas fa-forward-step" aria-hidden="true"></i>
         </button>
       )}
-      {!spoken && (
+      {!spoken && !isGuest && (
         <span className={wide}>
           <RepeatButton />
         </span>

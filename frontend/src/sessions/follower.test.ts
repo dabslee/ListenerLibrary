@@ -5,8 +5,8 @@ import { ApiError } from '../api/client';
 import type { JoinedSession, Person, Track } from '../api/types';
 import { POLL_MS, SessionFollower, type Ending, type FollowerSnapshot } from './follower';
 
-vi.mock('../api/endpoints', () => ({ getSharedSession: vi.fn(), joinSharedSession: vi.fn(), leaveSharedSession: vi.fn() }));
-import { getSharedSession, joinSharedSession, leaveSharedSession } from '../api/endpoints';
+vi.mock('../api/endpoints', () => ({ getSharedSession: vi.fn(), joinSharedSession: vi.fn(), leaveSharedSession: vi.fn(), sendSessionCommand: vi.fn() }));
+import { getSharedSession, joinSharedSession, leaveSharedSession, sendSessionCommand } from '../api/endpoints';
 
 /** The server's clock is an hour ahead. */
 const OFFSET = 3_600_000;
@@ -104,12 +104,13 @@ beforeEach(() => {
   vi.useFakeTimers({ now: 1_700_000_000_000 });
   vi.stubGlobal('BroadcastChannel', undefined);
   state = {
-    id: 7, host: ann, listeners: [], track: track(1), next_track: track(2), playlist: null, book: null, queue_key: 'a',
+    id: 7, host: ann, can_control: false, listeners: [], track: track(1), next_track: track(2), playlist: null, book: null, queue_key: 'a',
     position: 50, is_playing: true, playback_rate: 1, recorded_at_ms: serverNow() - 4000, server_time_ms: 0,
   };
   vi.mocked(joinSharedSession).mockImplementation(answer);
   vi.mocked(getSharedSession).mockImplementation(answer);
   vi.mocked(leaveSharedSession).mockResolvedValue({ status: 'success' });
+  vi.mocked(sendSessionCommand).mockResolvedValue({ status: 'success' });
   audio = fakeAudio();
   endings = [];
   follower = new SessionFollower(audio.el, (s) => (snap = s), () => {}, (_, why) => endings.push(why));
@@ -150,6 +151,61 @@ describe('SessionFollower', () => {
     host({ playback_rate: 1.5 });
     await pass(POLL_MS);
     expect(audio.el.playbackRate).toBeGreaterThan(1.4);
+  });
+
+  it('does what a guest who may control presses at once, and tells the host', async () => {
+    state.can_control = true;
+    await join();
+    await follower.toggle();
+    expect(sendSessionCommand).toHaveBeenLastCalledWith(7, { action: 'pause', value: null, track_id: 1 });
+    expect(audio.el.paused).toBe(true);
+    expect(snap.session!.is_playing).toBe(false);
+    // The host's player hasn't done it yet when this report comes.
+    host({ position: 56 });
+    await pass(POLL_MS);
+    expect(audio.el.paused).toBe(true);
+    host({ is_playing: false, position: 54.5 });
+    await pass(POLL_MS);
+    expect(audio.now()).toBeCloseTo(54.5);
+
+    await follower.toggle();
+    expect(audio.el.paused).toBe(false);
+    host({ is_playing: true });
+    await pass(POLL_MS);
+    await follower.control('skip', 30);
+    await follower.control('skip', 30);
+    expect(audio.now()).toBeGreaterThan(114);
+    // Only the first of the two.
+    host({ position: 87 });
+    await pass(POLL_MS);
+    expect(audio.now()).toBeGreaterThan(114);
+    host({ position: audio.now() });
+    await pass(POLL_MS);
+    await follower.control('rate', 2);
+    expect(audio.el.playbackRate).toBe(2);
+  });
+
+  it('goes back to what the host does when that did not do what was pressed', async () => {
+    state.can_control = true;
+    await join();
+    await follower.control('pause');
+    for (let i = 0; i < 3; i++) {
+      host({ position: state.position + 2 });
+      await pass(POLL_MS);
+    }
+    expect(audio.el.paused).toBe(false);
+
+    vi.mocked(sendSessionCommand).mockRejectedValueOnce(new ApiError(403, 'no'));
+    await expect(follower.control('pause')).rejects.toThrow('no');
+    await pass(0);
+    expect(audio.el.paused).toBe(false);
+  });
+
+  it('sends nothing for who may not', async () => {
+    await join();
+    await follower.control('pause');
+    expect(sendSessionCommand).not.toHaveBeenCalled();
+    expect(audio.el.paused).toBe(false);
   });
 
   it('makes up for a little by playing faster or slower', async () => {

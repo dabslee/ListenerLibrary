@@ -26,6 +26,7 @@ import type {
   PlaylistSummary,
   ProfileInfo,
   SessionInfo,
+  SessionCommand,
   SessionInvitation,
   SessionQueue,
   SharedState,
@@ -215,7 +216,10 @@ export const startSharedSession = (client: string, state: SharedState) =>
 export const reportSharedSession = (id: number, client: string, state: SharedState | { leaving: true }, opts?: RequestOptions) =>
   api.post<{ session: HostedSession; server_time_ms: number }>(sessionUrl(id), { client, ...state }, { quiet401: true, ...opts });
 export const endSharedSession = (id: number) => api.del<{ status: string }>(sessionUrl(id));
-export const inviteToSession = (id: number, userId: number) => api.put<{ session: HostedSession }>(`${sessionUrl(id)}members/${userId}/`, {});
+export const inviteToSession = (id: number, userId: number, can_control: boolean) =>
+  api.put<{ session: HostedSession }>(`${sessionUrl(id)}members/${userId}/`, { can_control });
+export const allowSessionControl = (id: number, userId: number, can_control: boolean) =>
+  api.patch<{ session: HostedSession }>(`${sessionUrl(id)}members/${userId}/`, { can_control });
 export const removeFromSession = (id: number, userId: number) => api.del<{ session: HostedSession }>(`${sessionUrl(id)}members/${userId}/`);
 export const joinSharedSession = (id: number) => api.post<{ session: JoinedSession }>(`${sessionUrl(id)}join/`);
 export const leaveSharedSession = (id: number, opts?: RequestOptions) =>
@@ -224,6 +228,13 @@ export const leaveSharedSession = (id: number, opts?: RequestOptions) =>
  *  (`waited_ms`) for another version than that. */
 export const getSharedSession = (id: number, known?: string, opts?: RequestOptions) =>
   api.get<{ session: JoinedSession; waited_ms?: number }>(`${sessionUrl(id)}${qs({ known })}`, { quiet401: true, ...opts });
+
+/** For the host's player: what guests pressed since the command `after`. The answer waits for that for up to 8 seconds. */
+export const getSessionCommands = (id: number, client: string, after: number, opts?: RequestOptions) =>
+  api.get<{ commands: SessionCommand[] }>(`${sessionUrl(id)}commands/${qs({ client, after })}`, { quiet401: true, ...opts });
+/** A 403 when the user may not control the host's player. */
+export const sendSessionCommand = (id: number, command: Omit<SessionCommand, 'id' | 'username'>) =>
+  api.post<{ status: string }>(`${sessionUrl(id)}commands/`, command);
 
 /** What plays next in it. */
 export const getSessionQueue = (id: number, opts?: RequestOptions) =>

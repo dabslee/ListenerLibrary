@@ -1594,13 +1594,48 @@ def shared_session_join(request, session_id):
     return JsonResponse({'session': shared_sessions.session_dto(member)})
 
 
-@api_view('PUT', 'DELETE')
+@api_view('GET', 'POST')
+def shared_session_commands(request, session_id):
+    """POST: a guest who may presses something. GET: the host's player asks what
+    they pressed since the command `after`, which it waits for."""
+    if request.method == 'GET':
+        found = shared_sessions.await_commands(
+            request.user, session_id, request.GET.get('client', ''), max(0, _int(request.GET.get('after')) or 0),
+        )
+        if found is None:
+            raise _session_over()
+        commands, waited = found
+        return JsonResponse({'commands': [shared_sessions.command_dto(c) for c in commands], 'waited_ms': waited})
+    data = request.data
+    action, value = data.get('action'), None
+    if not isinstance(action, str) or action not in shared_sessions.COMMANDS:
+        raise validation_error({'action': ['Unknown action.']})
+    limits = shared_sessions.COMMANDS[action]
+    if limits:
+        value = _float(data.get('value'))
+        if value is None:
+            raise validation_error({'value': ['Expected a number.']})
+        value = min(max(value, limits[0]), limits[1])
+    done = shared_sessions.command(request.user, session_id, action, value, _optional_id(data, 'track_id'))
+    if done is None:
+        raise _session_over()
+    if not done:
+        raise ApiError(403, 'Only the host controls playback.')
+    return JsonResponse({'status': 'success'})
+
+
+@api_view('PUT', 'PATCH', 'DELETE')
 def shared_session_member(request, session_id, user_id):
-    """The host invites a friend, or takes someone out."""
+    """The host invites a friend, changes whether they can control the player,
+    or takes someone out."""
     session = _hosted_session(request, session_id)
+    can_control = _bool(request.data.get('can_control')) if request.method != 'DELETE' else False
     if request.method == 'DELETE':
         shared_sessions.remove(session, user_id)
-    elif not shared_sessions.invite(session, user_id):
+    elif request.method == 'PATCH':
+        if not shared_sessions.allow_control(session, user_id, can_control):
+            raise ApiError(404, 'They are not invited any more.')
+    elif not shared_sessions.invite(session, user_id, can_control):
         raise ApiError(400, 'You can only invite friends.')
     return JsonResponse({'session': shared_sessions.host_dto(session)})
 

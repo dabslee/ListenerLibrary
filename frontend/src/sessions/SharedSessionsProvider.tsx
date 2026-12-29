@@ -4,19 +4,22 @@
 
 import { useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { ApiError, ignoreGone } from '../api/client';
-import { endSharedSession, getSharedSessions, inviteToSession, removeFromSession, startSharedSession } from '../api/endpoints';
-import type { HostedSession, JoinedSession, Person, SessionInvitation } from '../api/types';
+import { allowSessionControl, endSharedSession, getSharedSessions, inviteToSession, removeFromSession, startSharedSession } from '../api/endpoints';
+import type { HostedSession, JoinedSession, Person, SessionCommand, SessionInvitation } from '../api/types';
 import { useAuth } from '../auth/AuthContext';
 import { useToast } from '../components/Toasts';
 import { useFriends } from '../friends/FriendsContext';
+import { isSpoken } from '../lib/media';
 import { setPlayingTitle } from '../lib/pageTitle';
 import {
   OwnPlayerContext, PlayerActionsContext, PlayerContext, PlayerEngineContext, PlayerTimeContext, usePlayer, usePlayerActions, usePlayerTime,
   type PlayableTrack, type PlayerActions, type PlayerApi, type PlayerTime,
 } from '../player/context';
 import { lockAudioJumps } from '../player/jumpBack';
+import type { PlayerEngine } from '../player/engine';
 import { documentTitleFor } from '../player/logic';
 import { setListenerHandlers, updateMediaMetadata } from '../player/mediaSession';
+import { receiveCommands } from './commands';
 import { GuestContext, SharedSessionsContext, type Guest, type SharedSessionsApi } from './context';
 import { SessionFollower, type Ending, type FollowerSnapshot } from './follower';
 import { listFor, useSessionQueue, type GuestList } from './queue';
@@ -139,6 +142,20 @@ export function SharedSessionsProvider({ children }: { children: ReactNode }) {
     [engine, close, show, refresh, toast],
   );
 
+  // --- What guests press ---
+  const hostedId = hosting?.id;
+  const client = hosting?.client;
+  const isControlled = !!hosting?.members.some((m) => m.can_control && m.status === 'listening');
+  useEffect(() => {
+    if (hostedId === undefined || !isControlled) return;
+    return receiveCommands(hostedId, client!, (command) => {
+      const done = runCommand(engine, command);
+      if (!done) return;
+      reporter.current?.check();
+      toast(`${command.username} ${done}.`);
+    });
+  }, [hostedId, client, isControlled, engine, toast]);
+
   // One goes on when the page was reloaded.
   const keptRef = useRef<ReturnType<typeof takeKeptSession>>(null);
   useEffect(() => {
@@ -190,7 +207,6 @@ export function SharedSessionsProvider({ children }: { children: ReactNode }) {
       follower.leave();
       toast(`You left ${hostName}'s session: the sleep timer ran out.`);
     });
-    setListenerHandlers(follower.listen);
     lockAudioJumps(true);
     return () => {
       setPlayingTitle(null);
@@ -200,6 +216,29 @@ export function SharedSessionsProvider({ children }: { children: ReactNode }) {
       engine.resume();
     };
   }, [engine, follower, sessionId, hostName, toast]);
+  const canControl = !!session?.can_control;
+  const control = useMemo<Control | null>(() => {
+    if (!canControl) return null;
+    const send = (...command: Parameters<SessionFollower['control']>) => void follower.control(...command).catch(failed);
+    return {
+      play: () => send('play'),
+      pause: () => send('pause'),
+      togglePlay: () => void follower.toggle().catch(failed),
+      seek: (seconds) => send('seek', seconds),
+      skip: (seconds) => send('skip', seconds),
+      next: () => send('next'),
+      prev: () => send('prev'),
+      setPlaybackRate: (rate) => send('rate', rate),
+    };
+  }, [canControl, follower, failed]);
+  // After suspend(), which takes them away.
+  useEffect(() => {
+    if (sessionId === undefined) return;
+    engine.setGuestKeys(control);
+    setListenerHandlers(follower.listen, control && {
+      play: control.togglePlay, pause: control.pause, previous: control.prev, next: control.next, seekBy: control.skip, seekTo: control.seek,
+    });
+  }, [engine, follower, sessionId, control]);
   const track = session ? snap!.track : null;
   const isPlaying = !!session && snap!.isPlaying;
   const queue = useSessionQueue(session);
@@ -284,7 +323,8 @@ export function SharedSessionsProvider({ children }: { children: ReactNode }) {
         const id = hostingId ?? listed.hosting?.id;
         if (id !== undefined) await end(id);
       },
-      invite: (friend: Person) => change(() => inviteToSession(hostingId!, friend.id)),
+      invite: (friend, canControl) => change(() => inviteToSession(hostingId!, friend.id, canControl)),
+      allowControl: (person, canControl) => change(() => allowSessionControl(hostingId!, person.id, canControl)),
       remove: (person: Person) => change(() => removeFromSession(hostingId!, person.id)),
       async join(invitation) {
         if (hostingId !== undefined) {
@@ -314,6 +354,7 @@ export function SharedSessionsProvider({ children }: { children: ReactNode }) {
       session && {
         sessionId: session.id,
         host: session.host,
+        canControl: session.can_control,
         listeners: session.listeners,
         book: session.book,
         hasChapters,
@@ -330,12 +371,45 @@ export function SharedSessionsProvider({ children }: { children: ReactNode }) {
     <SharedSessionsContext.Provider value={api}>
       <GuestContext.Provider value={guest}>
         {hosting && <ReportChanges reporter={reporter} />}
-        <SharedPlayer guest={guest} snap={snap} heard={heard} list={list} time={time}>
+        <SharedPlayer guest={guest} control={control} snap={snap} heard={heard} list={list} time={time}>
           {children}
         </SharedPlayer>
       </GuestContext.Provider>
     </SharedSessionsContext.Provider>
   );
+}
+
+type Control = Pick<PlayerActions, 'play' | 'pause' | 'togglePlay' | 'seek' | 'skip' | 'next' | 'prev' | 'setPlaybackRate'>;
+
+/** Do what a guest pressed. Returns what they did, for the user, or null when it was for another track. */
+function runCommand(engine: PlayerEngine, { action, value, track_id }: SessionCommand): string | null {
+  const now = engine.sharedState();
+  if (action !== 'play' && action !== 'pause' && action !== 'rate' && track_id !== now.track_id) return null;
+  switch (action) {
+    case 'play':
+      engine.play();
+      return 'pressed play';
+    case 'pause':
+      engine.pause();
+      return 'paused';
+    case 'next':
+      engine.next();
+      return 'went to the next track';
+    case 'prev':
+      engine.prev();
+      return 'went back';
+    case 'skip':
+      engine.skip(value!);
+      return value! < 0 ? 'skipped back' : 'skipped ahead';
+    case 'seek':
+      engine.seek(value!);
+      return value! < now.position ? 'skipped back' : 'skipped ahead';
+    case 'rate':
+      engine.setPlaybackRate(value!);
+      return `set the speed to ${value}x`;
+    default:
+      return null;
+  }
 }
 
 /** Has the reporter look whenever the player changes. (Its place says when it was moved.) */
@@ -346,9 +420,10 @@ function ReportChanges({ reporter }: { reporter: { current: SessionReporter | nu
   return null;
 }
 
-/** The user's own player, or what a guest hears, which only the host controls. */
-function SharedPlayer({ guest, snap, heard, list, time, children }: {
+/** The user's own player, or what a guest hears, which only the host controls, and who may. */
+function SharedPlayer({ guest, control, snap, heard, list, time, children }: {
   guest: Guest | null;
+  control: Control | null;
   snap: FollowerSnapshot | null;
   heard: PlayableTrack | null;
   list: GuestList;
@@ -383,7 +458,7 @@ function SharedPlayer({ guest, snap, heard, list, time, children }: {
       loadPlaybackState: refuse,
       toggleIfCurrent: (id) => {
         if (id !== trackId) return false;
-        play();
+        (control?.togglePlay ?? play)();
         return true;
       },
       play,
@@ -398,14 +473,18 @@ function SharedPlayer({ guest, snap, heard, list, time, children }: {
       setPlaybackRate: refuse,
       jumpTo: refuse,
       enqueue: refuse,
+      ...control,
     };
-  }, [ownActions, hostName, trackId, blocked, listen, refuse]);
+  }, [ownActions, hostName, control, trackId, blocked, listen, refuse]);
 
   const session = guest ? snap!.session : null;
   const playlistId = session?.playlist?.id;
   const playlistName = session?.playlist?.name;
   const isPlaying = !!guest && snap!.isPlaying;
   const rate = session?.playback_rate ?? 1;
+  const hasNext = !!control && !!session?.next_track;
+  // A song at least starts over. Without the book, there is no telling whether a chapter is the first.
+  const hasPrev = !!control && !!heard && (!isSpoken(heard.type) || !list.hasChapters || list.queueIndex > 0);
   const player = useMemo<PlayerApi>(() => {
     if (!hostName) return own;
     return {
@@ -420,15 +499,15 @@ function SharedPlayer({ guest, snap, heard, list, time, children }: {
       shuffle: false,
       repeat: 'off',
       playbackRate: rate,
-      hasPrev: false,
-      hasNext: false,
+      hasPrev,
+      hasNext,
       canShuffle: false,
       playingQueued: false,
       ended: false,
       remoteDevice: null,
       audioError: null,
     };
-  }, [own, hostName, actions, heard, list, playlistId, playlistName, isPlaying, rate]);
+  }, [own, hostName, actions, heard, list, playlistId, playlistName, isPlaying, rate, hasPrev, hasNext]);
 
   const isGuest = !!guest;
   const kept = useMemo(() => (isGuest ? { player: own, time: ownTime } : null), [isGuest, own, ownTime]);

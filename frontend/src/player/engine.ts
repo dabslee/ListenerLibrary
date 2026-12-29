@@ -13,7 +13,7 @@ import type { PlaybackResponse, PlaybackState, PlaybackUpdate, PlaybackUpdateRes
 import type { ToastKind } from '../components/Toasts';
 import { shuffleArray } from '../lib/format';
 import { isSpoken } from '../lib/media';
-import type { AudioErrorInfo, PlayableTrack, PlayerTime, PlayOptions, RemoteDevice } from './context';
+import type { AudioErrorInfo, PlayableTrack, PlayerActions, PlayerTime, PlayOptions, RemoteDevice } from './context';
 import { TAB_ID, getDeviceId, getDeviceName, setDeviceName as saveDeviceName } from './device';
 import * as L from './logic';
 import {
@@ -87,6 +87,8 @@ const STALLED_MS = 1000;
 /** How many of the tracks to come its guests see, of each kind (QUEUE_KEPT in shared_sessions.py). */
 const SHARED_QUEUE = 100;
 
+type GuestKeys = Pick<PlayerActions, 'togglePlay' | 'skip'>;
+
 export class PlayerEngine {
   readonly deviceId = getDeviceId();
   private prefs = loadPrefs();
@@ -124,6 +126,8 @@ export class PlayerEngine {
   private startClaim = 0;
   /** Set while another player has the sound (suspend). */
   private onSleep: (() => void) | null = null;
+  /** What the keyboard is for meanwhile. */
+  private guestKeys: GuestKeys | null = null;
   /** Since when the element waits for data; 0: it doesn't. */
   private waitingSince = 0;
   /** A playlist was loaded without playing it: another device's doesn't replace it (followDevices). */
@@ -264,9 +268,15 @@ export class PlayerEngine {
     setMediaHandlers(null);
   }
 
+  /** Between suspend() and resume(): the guest may control the host's player. */
+  setGuestKeys(keys: GuestKeys | null): void {
+    this.guestKeys = keys;
+  }
+
   resume(): void {
     if (!this.onSleep) return;
     this.onSleep = null;
+    this.guestKeys = null;
     if (!this.audio) return;
     this.takeMediaControls();
     updateMediaMetadata(this.snap.track, this.snap.playlist);
@@ -1098,7 +1108,8 @@ export class PlayerEngine {
   };
 
   private handleKeyDown = (event: KeyboardEvent): void => {
-    if (!this.snap.track || this.onSleep) return;
+    const player = this.onSleep ? this.guestKeys : this.snap.track && this;
+    if (!player) return;
     const active = document.activeElement as HTMLElement | null;
     // A focused row/handle/badge that handles keys itself (it may also have
     // called preventDefault): Space there must not also toggle playback.
@@ -1109,15 +1120,15 @@ export class PlayerEngine {
     switch (event.key) {
       case ' ':
         event.preventDefault();
-        this.togglePlay();
+        player.togglePlay();
         break;
       case 'ArrowLeft':
         event.preventDefault();
-        this.skip(-15);
+        player.skip(-15);
         break;
       case 'ArrowRight':
         event.preventDefault();
-        this.skip(15);
+        player.skip(15);
         break;
     }
   };

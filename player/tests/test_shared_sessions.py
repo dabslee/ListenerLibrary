@@ -10,8 +10,8 @@ from django.utils import timezone
 
 from player import shared_sessions
 from player.models import (
-    Ebook, EbookContent, Playlist, PlaylistItem, PodcastProgress, SharedSession, SharedSessionMember, Transcript,
-    UserPlaybackState,
+    Ebook, EbookContent, Playlist, PlaylistItem, PodcastProgress, SharedSession, SharedSessionCommand,
+    SharedSessionMember, Transcript, UserPlaybackState,
 )
 
 from .test_friends import FriendsTestCase
@@ -147,6 +147,84 @@ class SharedSessionTest(SharedSessionTestCase):
             waiting.acquire()
             answer = self.as_user(self.bob).get(f'{URL}{session}/', {'known': version})
             self.assertEqual((answer.status_code, answer.json()['waited_ms']), (200, 0))
+
+    def press(self, user, session, action, **fields):
+        return self.post_json(f'{URL}{session}/commands/', {'action': action, **fields}, client=self.as_user(user))
+
+    def pressed(self, session, after=0, client='tab', user=None):
+        with patch.object(shared_sessions, 'NEWS_TIMEOUT', 0):
+            return self.as_user(user or self.ann).get(f'{URL}{session}/commands/', {'client': client, 'after': after})
+
+    def allow(self, session, user, can_control):
+        return self.as_user(self.ann).patch(
+            f'{URL}{session}/members/{user.id}/', {'can_control': can_control}, content_type='application/json',
+        )
+
+    def test_a_guest_who_may_controls_the_player(self):
+        session = self.start(self.bob)
+        # Not before they are in it, nor without being allowed to.
+        self.assertEqual(self.press(self.bob, session, 'pause').status_code, 404)
+        self.assertFalse(self.join(self.bob, session).json()['session']['can_control'])
+        self.assertEqual(self.press(self.bob, session, 'pause').status_code, 403)
+        [member] = self.allow(session, self.bob, True).json()['session']['members']
+        self.assertEqual((member['can_control'], member['status']), (True, 'listening'))
+        self.assertTrue(self.listen(self.bob, session).json()['session']['can_control'])
+
+        for action, fields in (('pause', {}), ('seek', {'value': 30, 'track_id': self.track.id}), ('rate', {'value': 99})):
+            self.assertEqual(self.press(self.bob, session, action, **fields).status_code, 200)
+        commands = self.pressed(session).json()['commands']
+        self.assertEqual(
+            [(c['username'], c['action'], c['value'], c['track_id']) for c in commands],
+            [('bob', 'pause', None, None), ('bob', 'seek', 30, self.track.id), ('bob', 'rate', 3, None)],
+        )
+        # Again until the player says that it got them.
+        self.assertEqual(self.pressed(session).json()['commands'], commands)
+        self.assertEqual(self.pressed(session, after=commands[1]['id']).json()['commands'], commands[2:])
+        self.assertEqual(SharedSessionCommand.objects.count(), 1)
+        # Only the host's tab is told.
+        self.assertEqual(self.pressed(session, client='another').status_code, 404)
+        self.assertEqual(self.pressed(session, user=self.bob).status_code, 404)
+
+        self.allow(session, self.bob, False)
+        self.assertEqual(self.pressed(session).json()['commands'], [])
+        self.assertEqual(self.press(self.bob, session, 'play').status_code, 403)
+
+    def test_what_was_pressed_long_ago_is_dropped(self):
+        session = self.start(self.bob)
+        self.join(self.bob, session)
+        self.allow(session, self.bob, True)
+        self.press(self.bob, session, 'pause')
+        SharedSessionCommand.objects.update(created_at=timezone.now() - timedelta(seconds=11))
+        self.assertEqual(self.pressed(session).json()['commands'], [])
+
+    def test_invalid_commands(self):
+        session = self.start(self.bob)
+        self.join(self.bob, session)
+        self.allow(session, self.bob, True)
+        for body in ({'action': 'x'}, {'action': None}, {'action': ['play']}, {'action': 'seek'}, {'action': 'rate', 'value': 'NaN'}):
+            self.assertEqual(self.post_json(f'{URL}{session}/commands/', body, client=self.as_user(self.bob)).status_code, 400, body)
+
+    def test_an_invitation_says_whether_they_may(self):
+        session = self.start()
+        url = f'{URL}{session}/members/{self.bob.id}/'
+        self.assertEqual(self.allow(session, self.bob, True).status_code, 404)
+        client = self.as_user(self.ann)
+        [member] = client.put(url, {'can_control': True}, content_type='application/json').json()['session']['members']
+        self.assertTrue(member['can_control'])
+        invited_at = SharedSessionMember.objects.get().invited_at
+        # That alone is no new invitation.
+        self.allow(session, self.bob, False)
+        self.assertEqual(SharedSessionMember.objects.get().invited_at, invited_at)
+
+    def test_a_guest_is_told_at_once_that_they_may(self):
+        self.befriend(self.cat, self.ann)
+        session = self.start(self.bob, self.cat)
+        self.join(self.cat, session)
+        known = self.join(self.bob, session).json()['session']['version']
+        self.allow(session, self.bob, True)
+        with patch.object(shared_sessions.time, 'sleep', side_effect=AssertionError('waited')):
+            answer = self.as_user(self.bob).get(f'{URL}{session}/', {'known': known})
+        self.assertTrue(answer.json()['session']['can_control'])
 
     def test_guests_see_who_listens_but_not_who_is_invited(self):
         self.befriend(self.cat, self.ann)

@@ -107,6 +107,7 @@ export const api = {
   get: <T>(url: string, opts?: RequestOptions) => request<T>('GET', url, undefined, opts),
   post: <T>(url: string, body?: Body, opts?: RequestOptions) => request<T>('POST', url, body, opts),
   put: <T>(url: string, body: Body, opts?: RequestOptions) => request<T>('PUT', url, body, opts),
+  patch: <T>(url: string, body: Body, opts?: RequestOptions) => request<T>('PATCH', url, body, opts),
   del: <T>(url: string, opts?: RequestOptions) => request<T>('DELETE', url, undefined, opts),
 };
 

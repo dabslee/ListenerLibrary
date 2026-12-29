@@ -5,6 +5,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProp
 import { usePlayer } from '../player/context';
 import { useGuest } from '../sessions/context';
 import { RemoteDeviceNote, SleepButton, SpeedSelect, Transport } from '../player/Controls';
+import { SessionNote } from '../sessions/SessionStrip';
 
 export type PanelName = 'contents' | 'search' | 'notebook' | 'settings';
 
@@ -171,6 +172,7 @@ export function ReaderControls({ children }: { children: ReactNode }) {
     <div className="reader-controls" role="group" aria-label="Controls">
       {children}
       <RemoteDeviceNote />
+      <SessionNote />
       <div className="reader-transport">
         <SpeedSelect />
         <Transport />

@@ -5,7 +5,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ReactNode } from 'react';
 import { MemoryRouter } from 'react-router';
-import type { ContinueItem, HostedSession, JoinedSession, Person, SessionInvitation, SessionQueue } from '../api/types';
+import type { ContinueItem, HostedSession, JoinedSession, Person, SessionCommand, SessionInvitation, SessionQueue } from '../api/types';
 import { AuthProvider } from '../auth/AuthContext';
 import { AppModalsProvider } from '../components/AppModals';
 import { ContinueCard } from '../components/MediaCards';
@@ -13,6 +13,7 @@ import AccountMenu from '../components/shell/AccountMenu';
 import { ToastProvider } from '../components/Toasts';
 import { FriendsProvider } from '../friends/FriendsContext';
 import FocusPlayerPage from '../pages/FocusPlayerPage';
+import FriendsPage from '../pages/FriendsPage';
 import { usePlayer, type PlayableTrack } from '../player/context';
 import PlayerBar from '../player/PlayerBar';
 import { PlayerProvider } from '../player/PlayerProvider';
@@ -21,6 +22,7 @@ import SessionSection from './SessionSection';
 import { SharedSessionsProvider } from './SharedSessionsProvider';
 
 const ann: Person = { id: 2, username: 'ann', avatar_url: null, avatar_color: '#1a6fb0' };
+const cat: Person = { ...ann, id: 3, username: 'cat' };
 const own: PlayableTrack = { id: 11, name: 'My Song', artist: 'Me', type: 'song', duration: 200, icon_url: null, stream_url: '/track/11/stream/' };
 const theirs = { ...own, id: 21, name: 'Their Song', artist: 'Band', stream_url: '/track/21/stream/', is_owner: false };
 
@@ -28,13 +30,14 @@ let hosting: HostedSession | null;
 let invitations: SessionInvitation[];
 let joined: JoinedSession | null;
 let queue: SessionQueue;
+let commands: SessionCommand[];
 let requests: Array<{ method: string; url: string; body: Record<string, unknown> | null }>;
 
 const json = (data: unknown, status = 200) => new Response(JSON.stringify(data), { status, headers: { 'Content-Type': 'application/json' } });
 
 function server(method: string, url: string, body: Record<string, unknown> | null): Response {
   if (url === '/api/session/') return json({ authenticated: true, user: { id: 1, username: 'me', avatar_url: null } });
-  if (url === '/api/friends/') return json({ friends: [{ ...ann, status: 'visible', listening: null }], incoming: [], outgoing: [] });
+  if (url === '/api/friends/') return json({ friends: [ann, cat].map((p) => ({ ...p, status: 'idle', listening: null })), incoming: [], outgoing: [] });
   if (url === '/api/playback/') return json({ state: null, status: 'success', applied_state: true, server_time_ms: Date.now() });
   if (url === '/api/shared-sessions/') {
     if (method === 'GET') return json({ hosting, invitations });
@@ -42,13 +45,17 @@ function server(method: string, url: string, body: Record<string, unknown> | nul
     return json({ session: hosting }, 201);
   }
   if (url === '/api/shared-sessions/5/members/2/' && hosting) {
-    hosting = { ...hosting, members: method === 'PUT' ? [{ ...ann, status: 'invited' }] : [] };
+    const can_control = !!body?.can_control;
+    if (method === 'PATCH') hosting = { ...hosting, members: hosting.members.map((m) => ({ ...m, can_control })) };
+    else hosting = { ...hosting, members: method === 'PUT' ? [{ ...ann, status: 'invited', can_control }] : [] };
     return json({ session: hosting });
   }
   if (url === '/api/shared-sessions/5/') {
     if (method === 'DELETE') hosting = null;
     return hosting ? json({ session: hosting, server_time_ms: Date.now() }) : json({ status: 'success' }, method === 'DELETE' ? 200 : 404);
   }
+  if (url.startsWith('/api/shared-sessions/5/commands/')) return json({ commands: commands.splice(0) });
+  if (url === '/api/shared-sessions/7/commands/') return json({ status: 'success' });
   if (url === '/api/shared-sessions/7/queue/') return json(queue);
   if (url.startsWith('/api/shared-sessions/7/')) {
     if (method === 'DELETE') return json({ status: 'success' });
@@ -61,11 +68,12 @@ beforeEach(() => {
   hosting = null;
   invitations = [];
   joined = {
-    id: 7, host: ann, listeners: [], track: theirs as never, next_track: null, playlist: null, book: null, queue_key: 'a',
+    id: 7, host: ann, can_control: false, listeners: [], track: theirs as never, next_track: null, playlist: null, book: null, queue_key: 'a',
     position: 30, is_playing: true, playback_rate: 1, recorded_at_ms: Date.now(), server_time_ms: 0,
   };
   queue = { track_id: 21, up_next: [], rest: [], chapters: null };
   requests = [];
+  commands = [];
   vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
     const body = init?.body ? JSON.parse(String(init.body)) : null;
     const method = init?.method ?? 'GET';
@@ -144,7 +152,7 @@ describe('a friend’s shared session', () => {
 
     fireEvent.click(await screen.findByRole('button', { name: "Join ann's session" }));
     expect(await screen.findByText('Their Song')).toBeTruthy();
-    expect(screen.getByText('Listening along with ann')).toBeTruthy();
+    expect(screen.getByText('Listening with ann')).toBeTruthy();
     expect(screen.queryByText(/invites you/)).toBeNull();
     await waitFor(() => expect(ownAudio().paused).toBe(true));
 
@@ -165,6 +173,32 @@ describe('a friend’s shared session', () => {
     expect(ownAudio().paused).toBe(true);
     fireEvent.click(screen.getByRole('button', { name: 'Play' }));
     expect(ownAudio().paused).toBe(false);
+  });
+
+  it('can be controlled by who may', async () => {
+    invite();
+    joined!.can_control = true;
+    vi.spyOn(window.HTMLMediaElement.prototype, 'load').mockImplementation(function (this: HTMLMediaElement) {
+      Object.defineProperty(this, 'paused', { configurable: true, value: true });
+    });
+    await renderApp();
+    fireEvent.click(await screen.findByRole('button', { name: "Join ann's session" }));
+    await screen.findByText('Their Song');
+    const pressed = () => sent('POST', '/api/shared-sessions/7/commands/').map((r) => r.body);
+    fireEvent.click(await screen.findByRole('button', { name: 'Pause' }));
+    expect(await screen.findByRole('button', { name: 'Play' })).toBeTruthy();
+    expect(pressed()).toEqual([{ action: 'pause', value: null, track_id: 21 }]);
+    // The keyboard is for the same player.
+    fireEvent.keyDown(document.body, { key: ' ' });
+    fireEvent.change(screen.getByLabelText('Playback speed'), { target: { value: '1.5' } });
+    expect(pressed().slice(1)).toEqual([{ action: 'play', value: null, track_id: 21 }, { action: 'rate', value: 1.5, track_id: 21 }]);
+    expect((screen.getByRole('slider', { name: 'Seek' }) as HTMLInputElement).disabled).toBe(false);
+    for (const name of ['Shuffle', /^Repeat/]) expect(screen.queryByRole('button', { name })).toBeNull();
+    // What plays is still the host's to pick.
+    fireEvent.click(screen.getByText('Play mine'));
+    expect(await screen.findByText(/ann decides what plays/)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: /^Leave/ }));
+    await waitFor(() => expect(screen.queryByText('Their Song')).toBeNull());
   });
 
   it('shows an invitation within seconds, but does not ask again while an answer is on its way', async () => {
@@ -192,7 +226,7 @@ describe('a friend’s shared session', () => {
     const before = card();
     expect(before).toContain('Segment 3 · 59 min left');
     fireEvent.click(await screen.findByRole('button', { name: "Join ann's session" }));
-    await screen.findByText('Listening along with ann');
+    await screen.findByText('Listening with ann');
     expect(card()).toBe(before);
   });
 
@@ -206,7 +240,7 @@ describe('a friend’s shared session', () => {
     queue = { track_id: 21, up_next: [listed(30, 'By hand')], rest: [listed(22, 'Second'), listed(23, 'Third')], chapters: null };
     await renderApp();
     await joinIt();
-    await screen.findByText('Listening along with ann');
+    await screen.findByText('Listening with ann');
     fireEvent.click(screen.getByRole('button', { name: 'Queue' }));
     const panel = await screen.findByRole('dialog', { name: 'Queue' });
     await waitFor(() => expect(rows(panel)).toEqual(['Their Song *', 'By hand', 'Second', 'Third']));
@@ -250,6 +284,17 @@ describe('a friend’s shared session', () => {
     expect(await screen.findByRole('region', { name: 'Listen together' })).toBeTruthy();
   });
 
+  it('says on the friends page who else is in it', async () => {
+    invite();
+    joined!.listeners = [cat];
+    await renderApp(<FriendsPage />);
+    expect(await screen.findAllByText('Not listening')).toHaveLength(2);
+    fireEvent.click((await screen.findAllByRole('button', { name: "Join ann's session" }))[0]);
+    expect((await screen.findByText("In ann's session")).closest('li')!.textContent).toContain('cat');
+    fireEvent.click(screen.getByRole('button', { name: 'Leave session' }));
+    await waitFor(() => expect(screen.getAllByText('Not listening')).toHaveLength(2));
+  });
+
   it('leaves the focus alone when a session starts or ends elsewhere', async () => {
     await renderApp(<SessionSection />);
     const heading = await screen.findByRole('heading', { name: 'Listen together' });
@@ -284,7 +329,7 @@ describe('the user’s own shared session', () => {
     fireEvent.click(screen.getByRole('option', { name: /ann/ }));
     expect(await screen.findByText('Invited')).toBeTruthy();
 
-    hosting = { ...hosting!, members: [{ ...ann, status: 'listening' }] };
+    hosting = { ...hosting!, members: [{ ...ann, status: 'listening', can_control: false }] };
     fireEvent.click(screen.getByRole('button', { name: 'Pause', hidden: true }));
     await waitFor(() => expect(sent('POST', '/api/shared-sessions/5/').at(-1)?.body).toMatchObject({ track_id: 11, is_playing: false }));
     expect(await screen.findByText('Listening')).toBeTruthy();
@@ -295,11 +340,79 @@ describe('the user’s own shared session', () => {
     expect(hosting).toBeNull();
   });
 
+  it('says on the player who listens', async () => {
+    await renderApp(<SessionSection />);
+    fireEvent.click(screen.getByText('Play mine'));
+    expect(screen.queryByRole('group', { name: 'Shared session' })).toBeNull();
+    fireEvent.click(await screen.findByRole('button', { name: 'Start a session' }));
+    const strip = within(await screen.findByRole('group', { name: 'Shared session' }));
+    expect(strip.getByText('Nobody else is listening')).toBeTruthy();
+    expect(strip.getByRole('link', { name: 'Manage the shared session' }).getAttribute('href')).toBe('/friends/');
+    fireEvent.click(await screen.findByRole('combobox', { name: 'Add friends' }));
+    fireEvent.click(screen.getByRole('option', { name: /ann/ }));
+    expect(await strip.findByText('Waiting for ann')).toBeTruthy();
+
+    const listening = (p: Person) => ({ ...p, status: 'listening' as const, can_control: false });
+    const report = () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Pause', hidden: true }));
+      fireEvent.click(screen.getByRole('button', { name: 'Play', hidden: true }));
+    };
+    hosting = { ...hosting!, members: [listening(ann)] };
+    report();
+    expect(await strip.findByText('Sharing with ann')).toBeTruthy();
+    hosting = { ...hosting, members: [listening(ann), listening(cat)] };
+    report();
+    expect(await strip.findByText('Sharing with ann and cat')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'End session' }));
+    await waitFor(() => expect(screen.queryByRole('group', { name: 'Shared session' })).toBeNull());
+  });
+
+  it('lets a guest control the player', async () => {
+    await renderApp(<SessionSection />);
+    fireEvent.click(screen.getByText('Play mine'));
+    fireEvent.click(await screen.findByRole('button', { name: 'Start a session' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'New guests: Can listen' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Can control' }));
+    fireEvent.click(screen.getByRole('combobox', { name: 'Add friends' }));
+    fireEvent.click(screen.getByRole('option', { name: /ann/ }));
+    expect(await screen.findByRole('button', { name: 'ann: Can control' })).toBeTruthy();
+    expect(sent('PUT', '/api/shared-sessions/5/members/2/')[0].body).toEqual({ can_control: true });
+    // Nobody is there to press anything.
+    expect(requests.some((r) => r.url.includes('/commands/'))).toBe(false);
+
+    hosting = { ...hosting!, members: [{ ...ann, status: 'listening', can_control: true }] };
+    const command = { id: 1, username: 'ann', value: null, track_id: 11 };
+    commands = [{ ...command, action: 'pause' }, { ...command, id: 2, action: 'rate', value: 1.5 }, { ...command, id: 3, action: 'seek', value: 50, track_id: 99 }];
+    fireEvent.click(screen.getByRole('button', { name: 'Pause', hidden: true }));
+    fireEvent.click(screen.getByRole('button', { name: 'Play', hidden: true }));
+    expect(await screen.findByText('ann paused.')).toBeTruthy();
+    expect(ownAudio().paused).toBe(true);
+    expect(ownAudio().playbackRate).toBe(1.5);
+    // That was for another track.
+    expect(screen.queryByText('ann skipped ahead.')).toBeNull();
+
+    // Each has a menu of its own.
+    const row = within(screen.getByRole('list', { name: 'Invited friends' }));
+    fireEvent.click(row.getByRole('button', { name: 'ann: Can control' }));
+    fireEvent.click(await row.findByRole('button', { name: 'Can listen' }));
+    expect(await screen.findByRole('button', { name: 'ann: Can listen' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'ann: Can listen' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Remove' }));
+    await waitFor(() => expect(screen.queryByRole('button', { name: /^ann:/ })).toBeNull());
+  });
+
   it('goes on after a reload', async () => {
     hosting = { id: 5, client: 'tab', members: [] };
     sessionStorage.setItem('ll-shared-session', JSON.stringify({ id: 5, client: 'tab' }));
     await renderApp();
     await waitFor(() => expect(sent('POST', '/api/shared-sessions/5/')[0]?.body).toMatchObject({ client: 'tab', track_id: null }));
+  });
+
+  it('says on the friends page who is in it', async () => {
+    hosting = { id: 5, client: 'another', members: [{ ...ann, status: 'listening', can_control: false }, { ...cat, status: 'invited', can_control: false }] };
+    await renderApp(<FriendsPage />);
+    expect((await screen.findByText('In your session')).closest('li')!.textContent).toContain('ann');
+    expect(screen.getByText('Not listening').closest('li')!.textContent).toContain('cat');
   });
 
   it('is only ended from another tab', async () => {

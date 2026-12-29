@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { PlayableTrack } from './context';
 import {
-  keepMediaHandlers, refreshMediaHandlers, RENEW_GAP_MS, renewMediaHandlers, RENEWALS_MS, setMediaHandlers,
+  keepMediaHandlers, refreshMediaHandlers, RENEW_GAP_MS, renewMediaHandlers, RENEWALS_MS, setListenerHandlers, setMediaHandlers,
   updateMediaMetadata,
   type MediaHandlers,
 } from './mediaSession';
@@ -73,6 +73,31 @@ describe('lock-screen controls', () => {
     );
     expect(handlersSet.get('seekforward')).toBeTypeOf('function');
     expect(handlersSet.get('nexttrack')).toBeNull();
+  });
+
+  it('are a guest\'s to press only when they may', () => {
+    const play = vi.fn();
+    const pause = vi.fn();
+    const press = (action: MediaSessionAction) => handlersSet.get(action)!({ action });
+    setListenerHandlers(play);
+    updateMediaMetadata(track('audiobook'), null);
+    press('play');
+    press('pause');
+    expect(play).toHaveBeenCalledTimes(1);
+    expect(handlersSet.get('seekforward')).toBeNull();
+
+    setListenerHandlers(play, { ...h, play, pause });
+    // Setting them again for another track keeps them.
+    updateMediaMetadata({ ...track('audiobook'), id: 2 }, null);
+    press('pause');
+    expect(pause).toHaveBeenCalledTimes(1);
+    press('seekforward');
+    expect(h.seekBy).toHaveBeenCalledWith(15);
+
+    setListenerHandlers(null);
+    expect(handlersSet.get('pause')).toBeNull();
+    setMediaHandlers(h);
+    expect(handlersSet.get('pause')).toBeNull();
   });
 
   it('give audiobooks the 15-second skip buttons too', () => {

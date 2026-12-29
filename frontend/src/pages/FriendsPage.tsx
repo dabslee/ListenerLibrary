@@ -18,6 +18,7 @@ import { useFriends } from '../friends/FriendsContext';
 import { focusIfLost } from '../lib/focus';
 import { recheckSavedTracks } from '../offline';
 import { usePlayerActions } from '../player/context';
+import { useGuest, useSharedSessions } from '../sessions/context';
 import SessionSection from '../sessions/SessionSection';
 
 const SHARED_LIMIT = 12;
@@ -91,9 +92,27 @@ function PersonRow({ person, children, actions }: { person: Person; children?: R
   );
 }
 
+/** The shared session a friend listens to with the user. It is their host's
+ *  listening, so the friend counts as not listening to anything themselves. */
+function useSessionOf(friend: Friend): string | null {
+  const { hosting, hostingElsewhere } = useSharedSessions();
+  const guest = useGuest();
+  if ((hosting ?? hostingElsewhere)?.members.some((m) => m.id === friend.id && m.status === 'listening')) return 'your session';
+  return guest?.listeners.some((p) => p.id === friend.id) ? `${guest.host.username}'s session` : null;
+}
+
 /** `stale`: the server can't be reached, so what they listen to isn't known. */
 function Activity({ friend, stale }: { friend: Friend; stale: boolean }) {
+  const session = useSessionOf(friend);
   if (stale) return null;
+  if (session && !friend.listening) {
+    return (
+      <div className="person-sub is-listening">
+        <i className="fas fa-headphones" aria-hidden="true"></i>
+        <span>In {session}</span>
+      </div>
+    );
+  }
   if (friend.status === 'private') return <div className="person-sub">Private</div>;
   const { listening } = friend;
   if (!listening) return <div className="person-sub">Not listening</div>;

@@ -119,7 +119,7 @@ function draw(book = content) {
 it('leaves the place alone while a friend leads through the book in a shared session', async () => {
   mocks.notes.opened = { document: 2, sentence: 25, following: false, recorded_at_ms: 1 };
   const guest = {
-    sessionId: 7, host: { id: 2, username: 'ann', avatar_url: null, avatar_color: '#000' }, listeners: [], book: 'Rain', hasChapters: true,
+    sessionId: 7, host: { id: 2, username: 'ann', avatar_url: null, avatar_color: '#000' }, canControl: false, listeners: [], book: 'Rain', hasChapters: true,
     blocked: false, failed: false, isPlaying: true, listen() {}, leave() {},
   };
   const props = { content, sync, onClose: vi.fn(), onLeave: vi.fn(), onGone: vi.fn() };

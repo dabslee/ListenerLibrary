@@ -57,6 +57,8 @@ function setHandler(ms: MediaSession, action: MediaSessionAction, handler: Media
 }
 
 let handlers: MediaHandlers | null = null;
+/** Instead of the browser's own (setListenerHandlers). */
+let listener: { play(): void; pause(): void } | null = null;
 let isPodcast = false;
 let renewTimer: ReturnType<typeof setTimeout> | undefined;
 let renewals: number[] = [];
@@ -90,8 +92,8 @@ export function setMediaHandlers(h: MediaHandlers | null): void {
   // backgrounded page's JS shortly after audio pauses, so a JS 'play'
   // handler may not run until the page is reopened; the default action
   // drives the <audio> element directly.
-  setHandler(ms, 'play', null);
-  setHandler(ms, 'pause', null);
+  setHandler(ms, 'play', listener && (() => listener?.play()));
+  setHandler(ms, 'pause', listener && (() => listener?.pause()));
   applyTrackButtons(ms);
   setHandler(ms, 'seekbackward', h ? (d) => h.seekBy(-(d.seekOffset || 15)) : null);
   setHandler(ms, 'seekforward', h ? (d) => h.seekBy(d.seekOffset || 15) : null);
@@ -101,15 +103,11 @@ export function setMediaHandlers(h: MediaHandlers | null): void {
 /**
  * The buttons of who listens along in a shared session, in place of
  * setMediaHandlers' (null for those): play goes on listening, and pause does
- * nothing, as only the host pauses.
+ * nothing, as only the host pauses. Unless they may, too: with `controls`.
  */
-export function setListenerHandlers(listen: (() => void) | null): void {
-  const ms = session();
-  if (!ms) return;
-  setMediaHandlers(null);
-  if (!listen) return;
-  setHandler(ms, 'play', listen);
-  setHandler(ms, 'pause', () => {});
+export function setListenerHandlers(listen: (() => void) | null, controls: (MediaHandlers & { play(): void; pause(): void }) | null = null): void {
+  listener = listen && (controls ?? { play: listen, pause() {} });
+  setMediaHandlers(listen && controls);
 }
 
 /**

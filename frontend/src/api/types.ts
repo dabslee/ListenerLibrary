@@ -432,6 +432,19 @@ export interface SharedState {
 
 export interface SessionMember extends Person {
   status: 'invited' | 'listening' | 'left';
+  can_control: boolean;
+}
+
+/** What a guest who can control pressed. */
+export type SessionAction = 'play' | 'pause' | 'next' | 'prev' | 'seek' | 'skip' | 'rate';
+export interface SessionCommand {
+  id: number;
+  username: string;
+  action: SessionAction;
+  /** Where to seek, how far to skip (seconds), or the speed. */
+  value: number | null;
+  /** What played for them. */
+  track_id: number | null;
 }
 
 /** The user's own open session. */
@@ -455,6 +468,8 @@ export interface SessionInvitation {
 export interface JoinedSession {
   id: number;
   host: Person;
+  /** The user may use the host's player. */
+  can_control: boolean;
   /** The other guests. */
   listeners: Person[];
   /** `can_open`: they could play it on their own, too. */
