@@ -34,6 +34,26 @@ class DeviceTests(ApiTestCase):
         self.assertEqual([d['name'] for d in self.ask('laptop')['devices']], ['Laptop'])
         self.assertEqual(self.tell('phone', action='pause').status_code, 404)
 
+    def test_a_closing_device_is_gone_at_once(self):
+        self.ask('phone')
+        leave = lambda client: self.post_json('/api/devices/phone/leave/', {'client': client})
+        leave('another-tab')
+        self.assertEqual(len(self.ask('laptop')['devices']), 2)
+        leave('tab1')
+        self.assertEqual([d['name'] for d in self.ask('laptop')['devices']], ['Laptop'])
+
+    def test_a_playback_report_shows_that_the_device_is_there(self):
+        self.ask('phone')
+        PlaybackDevice.objects.update(seen_at=timezone.now() - timedelta(minutes=1))
+        self.post_json('/api/playback/', {'track_id': self.song.id, 'position': 1, 'device_id': 'phone'})
+        self.assertEqual(len(self.ask('laptop')['devices']), 2)
+
+    def test_answers_at_once_when_the_devices_are_others_than_it_knows(self):
+        self.ask('phone')
+        with patch.object(devices, 'NEWS_TIMEOUT', 30), patch.object(devices.time, 'sleep', side_effect=AssertionError):
+            answer = self.client.get(COMMANDS_URL, {'device_id': 'laptop', 'client': 't', 'known': 'laptop'}).json()
+        self.assertEqual(len(answer['devices']), 2)
+
     def test_a_command_reaches_the_device_until_it_has_done_it(self):
         self.ask()
         self.assertEqual(self.tell(action='seek', value=12).status_code, 200)

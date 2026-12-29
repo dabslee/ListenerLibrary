@@ -13,9 +13,10 @@ from django.utils import timezone
 from .models import DeviceCommand, Playlist, PlaybackDevice, Track
 from .serializers import playlist_ref, track_dto, track_maps
 
-# A device that hasn't asked for this long is gone. It asks every 8 seconds at
-# most, but a browser slows down a page that is out of sight.
-ONLINE_WINDOW = timedelta(seconds=25)
+# A device not heard from for this long is gone. One that closes says so; this is
+# for one that can't (it lost its network or power). An open one asks again as
+# soon as it is answered, so every NEWS_TIMEOUT seconds at most.
+ONLINE_WINDOW = timedelta(seconds=8)
 # Later than this, what was pressed would come as a surprise.
 COMMAND_TIMEOUT = timedelta(seconds=10)
 # What a command does, and the range of its value.
@@ -29,7 +30,7 @@ COMMANDS = {
     'enqueue': (0, 1),
 }
 UP_NEXT_KEPT = 100
-NEWS_TIMEOUT = 8
+NEWS_TIMEOUT = 3
 NEWS_STEP = 0.2
 # A held question takes one of the server's threads, so only so many are.
 _waiting = threading.BoundedSemaphore(6)
@@ -61,9 +62,20 @@ def online(user):
     return [{'device_id': d.device_id, 'name': d.name} for d in devices.order_by('name', 'device_id')]
 
 
-def await_commands(user, device_id, client, name, playing, after, hold):
+def heard(user, device_id):
+    """A playback report also shows that the device is there."""
+    PlaybackDevice.objects.filter(user=user, device_id=device_id).update(seen_at=timezone.now())
+
+
+def leave(user, device_id, client):
+    """The tab that took the commands is closing."""
+    PlaybackDevice.objects.filter(user=user, device_id=device_id, client=client).delete()
+
+
+def await_commands(user, device_id, client, name, playing, after, hold, known=None):
     """What the device was told since the command `after`, as soon as there is
-    something, and how long that took (ms)."""
+    something, and how long that took (ms). It doesn't wait either when the
+    devices there are no longer the ones it knows of (their ids)."""
     started = time.monotonic()
     owns = _seen(user, device_id, client, name, playing)
     holds = hold and _waiting.acquire(blocking=False)
@@ -76,7 +88,8 @@ def await_commands(user, device_id, client, name, playing, after, hold):
             commands = list(
                 waiting.filter(pk__gt=after, created_at__gte=timezone.now() - COMMAND_TIMEOUT).order_by('pk')
             ) if owns else []
-            if commands or not holds or time.monotonic() - started >= NEWS_TIMEOUT:
+            changed = known is not None and {d['device_id'] for d in online(user)} != set(known)
+            if commands or changed or not holds or time.monotonic() - started >= NEWS_TIMEOUT:
                 break
             time.sleep(NEWS_STEP)
     finally:

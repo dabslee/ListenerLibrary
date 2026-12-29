@@ -527,6 +527,23 @@ describe('other devices', () => {
     expect(snap.isPlaying).toBe(true);
   });
 
+  it('is not taken back by what a dropped device reported before it left', async () => {
+    await watchPhone();
+    engine.setDevices([{ device_id: 'phone', name: 'Phone' }]);
+    // Its last report, which this one hasn't read yet.
+    serverState = remoteState(song(7), { recorded_at_ms: serverNow() + 1 });
+    const later = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 10);
+    engine.setDevices([]);
+    await (engine as unknown as Internals).poll(false);
+    expect(snap.remoteDevice).toBeNull();
+    // One it sends afterwards shows that it is still there.
+    later.mockReturnValue(Date.now() + 2000);
+    serverState = remoteState(song(7), { recorded_at_ms: serverNow() });
+    await (engine as unknown as Internals).poll(false);
+    expect(snap.remoteDevice?.deviceId).toBe('phone');
+    later.mockRestore();
+  });
+
   it('moves playback here when this device is picked', async () => {
     await watchPhone();
     engine.transferTo(engine.deviceId);

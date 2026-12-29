@@ -138,6 +138,8 @@ export class PlayerEngine {
   /** The device that was paused from here, so that "play" is for it again. */
   private pausedThere: string | null = null;
   private playTimer: ReturnType<typeof setTimeout> | null = null;
+  /** The shown device that last left the list, and when. */
+  private gone: { deviceId: string; atMs: number } | null = null;
   private lookTimers: ReturnType<typeof setTimeout>[] = [];
   private handoverTimer: ReturnType<typeof setTimeout> | null = null;
   /** Set while another player has the sound (suspend). */
@@ -1237,7 +1239,10 @@ export class PlayerEngine {
     this.update({ devices });
     // What it had is here now, paused. Not reported: should it only have been
     // out of reach, its next report brings it back.
-    if (dropped) this.takeOver(true);
+    if (dropped) {
+      this.gone = { deviceId: shown, atMs: Date.now() };
+      this.takeOver(true);
+    }
   };
 
   /** Move what is playing (or paused) to a device, this one included. */
@@ -1626,6 +1631,9 @@ export class PlayerEngine {
     const track = state.track;
     if (!track) return;
     this.lastAdoptedMs = Math.max(this.lastAdoptedMs, state.recorded_at_ms);
+    // What a device reported before it left doesn't bring it back. (By the
+    // report's age, as the clocks may differ.)
+    if (state.device_id === this.gone?.deviceId && serverTimeMs - state.recorded_at_ms >= Date.now() - this.gone.atMs) return;
     const fromOther = L.isOtherDevice(state, this.deviceId);
     const playing = L.remoteIsPlaying(state, serverTimeMs);
     const position = L.estimateRemotePosition({ ...state, is_playing: playing }, serverTimeMs, track.duration);

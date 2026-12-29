@@ -740,7 +740,8 @@ names are those of `frontend/src/lib/homeSections.ts`.
 
 | Method + path | Body | Response |
 |---|---|---|
-| `GET /api/devices/commands/` | `?device_id=&client=&name=&playing=&after=<command id>&hold=` | `{commands: DeviceCommand[], devices: DeviceEntry[], waited_ms}`; answered when there are some after that one, or after 8 seconds (`hold=0`: at once) |
+| `GET /api/devices/commands/` | `?device_id=&client=&name=&playing=&after=<command id>&hold=&known=<device ids>` | `{commands: DeviceCommand[], devices: DeviceEntry[], waited_ms}`; answered when there are some after that one, when the devices are not those in `known`, or after 3 seconds (`hold=0`: at once). A device silent for 8 seconds is gone |
+| `POST /api/devices/<device_id>/leave/` | `{client}` | The tab is closing: the device is gone at once |
 | `POST /api/devices/<device id>/commands/` | `{action, value?, track_id?, playlist_id?, shuffle?, play?, up_next_ids?}` | `{status: 'success'}`; `404` when that device isn't there |
 
 Each open player keeps asking for its commands (`frontend/src/player/deviceLink.ts`),

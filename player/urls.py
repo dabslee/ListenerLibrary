@@ -65,6 +65,7 @@ api_patterns = [
     path('api/playback/', api.playback, name='api_playback'),
     path('api/devices/commands/', api.device_commands, name='api_device_commands'),
     path('api/devices/<str:device_id>/commands/', api.device_command, name='api_device_command'),
+    path('api/devices/<str:device_id>/leave/', api.device_leave, name='api_device_leave'),
     path('api/update_playback_state/', api.legacy_update_playback_state, name='update_playback_state'),
 
     path('api/bookmarks/', api.bookmarks, name='api_bookmarks'),

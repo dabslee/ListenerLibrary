@@ -2135,12 +2135,20 @@ def device_commands(request):
     commands, waited = devices.await_commands(
         request.user, device_id, client, query.get('name', '')[:100], _bool(query.get('playing')),
         max(0, _int(query.get('after')) or 0), query.get('hold') != '0',
+        query['known'].split(',') if 'known' in query else None,
     )
     return JsonResponse({
         'commands': [devices.command_dto(c, request.user) for c in commands],
         'devices': devices.online(request.user),
         'waited_ms': waited,
     })
+
+
+@api_view('POST')
+def device_leave(request, device_id):
+    """A player is closing."""
+    devices.leave(request.user, device_id, str(request.data.get('client') or '')[:64])
+    return JsonResponse({'status': 'success'})
 
 
 @api_view('POST')
@@ -2178,6 +2186,7 @@ def device_command(request, device_id):
 @api_view('GET', 'POST')
 def playback(request):
     if request.method == 'POST':
+        devices.heard(request.user, str(request.data.get('device_id') or '')[:64])
         return _update_playback(request)
     return _playback_response(request.user)
 

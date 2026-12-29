@@ -288,10 +288,13 @@ export const postPlayback = (update: PlaybackUpdate, opts?: RequestOptions) =>
 
 /** Says that this player is there, and asks what it was told to do. The answer waits for that for up to 8 seconds. */
 export const getDeviceCommands = (
-  ask: { device_id: string; client: string; name: string; playing: number; after: number; hold: number },
+  ask: { device_id: string; client: string; name: string; playing: number; after: number; hold: number; known?: string },
   opts?: RequestOptions,
 ) =>
   api.get<{ commands: DeviceCommand[]; devices: DeviceEntry[] }>(`/api/devices/commands/${qs(ask)}`, { quiet401: true, ...opts });
+/** As the page closes, so that the other devices know at once. */
+export const leaveDevice = (deviceId: string, client: string) =>
+  api.post<{ status: string }>(`/api/devices/${encodeURIComponent(deviceId)}/leave/`, { client }, { quiet401: true, keepalive: true });
 /** A 404 when that device is gone. */
 export const sendDeviceCommand = (deviceId: string, order: DeviceOrder) =>
   api.post<{ status: string }>(`/api/devices/${encodeURIComponent(deviceId)}/commands/`, order, { quiet401: true });
